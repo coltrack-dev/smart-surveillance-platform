@@ -1,0 +1,37 @@
+# Kafka Event Inventory
+
+Source inventory of producers, listeners and shared record contracts. Events/topics are not uniformly versioned; where the source does not establish schema/version, it is recorded as absent. Existing persisted-owner checks must remain authoritative.
+
+## Topics and contracts
+
+| Topic / event | Producer → consumers | Resource / tenant authority | Version, correlation, idempotency | Retry / sensitivity |
+|---|---|---|---|---|
+| `camera.events`: `CameraRegisteredEvent` | CameraService → StreamService, SearchService (listeners subscribe to topic) | `cameraId`; event has `tenantId`; trusted owner must be Camera DB, not event field. | No schema version, correlation/causation. No event ID. Kafka key Camera UUID; duplicate registration handling is consumer-specific. | Shared error handler fixed 1s × 3 then `.DLT`; contains RTSP URL field in contract though current producer emits empty string. High sensitivity if populated. |
+| `camera.events`: `CameraUpdatedEvent` | CameraService → StreamService, SearchService | `cameraId`, event tenant claim; persisted Camera owner remains source of truth. | No schema/event ID/correlation. Key Camera UUID; no explicit dedupe. | Same default DLT policy. Contract contains RTSP URL; potential credential leakage. |
+| `camera.events`: `CameraDeletedEvent` | CameraService → StreamService, SearchService | `cameraId`, tenant claim. Stream consumer calls ownership lookup and uses persisted owner for deletion cleanup. | No schema version/correlation; no event ID. Delete is naturally repeatable in several cleanup operations but not transactional with Kafka. | Previously focused tested forged-tenant handling and unscoped-event rejection. Error handler/DLT default. |
+| `camera.events`: `CameraStatusChangedEvent` | CameraStatusScheduler → listeners vary by service | Camera UUID; no tenant in record, persisted owner needed for SaaS fanout. | No version/tenant/correlation/event ID. Duplicate/out-of-order timestamp policy not explicit. | DLT default. Contains status only. |
+| `camera.heartbeat`: `CameraHeartbeatEvent` | CameraService → SearchService, other configured listeners | Camera UUID; no tenant, owner lookup needed. | No version/correlation/event ID. Timestamp available; stale ordering handling not established. | Producer uses keyed send. DLT handler applies if listener configured with common handler. |
+| `stream.events`: `StreamStartedEvent` | StreamManager → RecordingService and WebSocketService | Camera UUID; no tenant. Must resolve persisted owner before SaaS fanout. HLS URL included. | Has eventId, no schemaVersion, tenant, correlation/causation. No outbox/consumer dedupe demonstrated. | DLT default. HLS URL is internal-path metadata. |
+| `stream.events`: `StreamStoppedEvent` | StreamManager → RecordingService and WebSocketService | Camera UUID; no tenant; persisted lookup needed. | eventId; no schema version/tenant/correlation. | DLT default. |
+| `stream.events`: `StreamFailedEvent` | StreamManager → WebSocketService/other stream listeners | Camera UUID; no tenant. | eventId, no schema version/tenant/correlation. | `reason` may carry sensitive FFmpeg/RTSP details; websocket consumer redacts in Streaming. Verify other consumers. DLT default. |
+| `stream.events`: `StreamReconnectingEvent` | StreamManager → WebSocketService | Camera UUID; no tenant. | eventId; no schema version/tenant/correlation. | DLT default. |
+| `analytics.jobs`: `AnalyticsJob` | AnalyticsControlService → worker external to reviewed Java consumers | Camera and optional recording IDs; no tenant in contract. Trusted ownership must be resolved before processing. | Has schemaVersion and jobId, eventType/action; no correlation/causation. Job ID supports dedupe only if worker enforces it; unverified. | Retry/DLQ for worker not established by these services. Contains profile/source config; inspect sensitive URLs before SaaS enablement. |
+| `analytics.events`: `AnalyticsEvent` | Worker/external producer → AnalyticsEventConsumer | Camera and recording IDs; no tenant authority. Consumer persists by event ID before handler dispatch. | Contract has event ID/schema information, no tenant/correlation/causation envelope. | `saveIfAbsent` provides event-ID duplicate suppression; common DLT policy. Payload depends on event type. |
+| `analytics.job-status`: `AnalyticsJobStatusEvent` | Worker → AnalyticsControlEventConsumer | job, camera/recording IDs; tenant absent. | schemaVersion/eventId/jobId; no correlation/causation. | Common DLT handler. `details` is open map; potential sensitive-data/log exposure. |
+| `analytics.worker-heartbeat`: `AnalyticsWorkerHeartbeatEvent` | Worker → AnalyticsControlEventConsumer | worker ID, no tenant/resource owner. | schemaVersion/eventId; no correlation/causation. | Includes host, platform, GPU name/capability; infrastructure metadata. |
+| `recording.events`: `RecordingReadyEvent` | RecordingEventPublisher → no matching listener found in reviewed service source | cameraId and recordingId, no tenant. Persisted ownership required; recording SaaS remains gated. | schemaVersion, eventId, eventType; no correlation/causation. Dedupe consumer not identified. | DLT default where a listener exists. Metadata only in contract. |
+| `recording.events`: `RecordingStartedEvent` | Source contract; active producer not identified in reviewed source | cameraId, recordingId, no tenant. | No version/event ID/correlation. | Producer/consumer runtime path unverified; event inventory only. |
+| `motion.events`, `notification.events` | Topic constants exist; active producer/consumer contract not found in reviewed source scan. | Not established. | Not established. | No ownership/retry guarantee asserted. |
+
+## Cross-cutting Kafka controls
+
+- Topic constants: `common/common-kafka/.../KafkaTopics.java`.
+- Shared handler: `common/common-kafka/.../KafkaErrorHandlerConfig.java` uses 1 second fixed backoff for 3 retries and routes to same-partition `<topic>.DLT`.
+- Search also has a `camera.events.DLT` listener which logs record/topic details (`services/search-service/.../consumer/DltConsumer.java`). DLT retention, alerting, replay/ownership workflow and provisioning are not established by this source audit.
+- Kafka key use is generally Camera UUID for camera/stream lifecycle; stable keying helps partition order for one key, but producers are not transactional with DB state and there is no outbox evidence in reviewed paths. Cross-topic ordering is not guaranteed.
+- Java record evolution relies on JSON serialization rather than a central schema registry/compatibility gate. Analytics/recording contain version fields; camera/stream families mostly do not.
+- For tenant-sensitive routing, a tenant field in a message is an untrusted claim unless producer identity and message integrity are independently enforced. Current tested Camera deletion path correctly obtains persisted ownership; preserve and expand that rule.
+
+## Recommended envelope (proposal)
+
+Add metadata incrementally without requiring a new broker or registry: `schemaVersion`, `eventId`, `occurredAt`, `producer`, `correlationId`, optional `causationId`, and resource identifiers. Tenant claim may aid routing but never authorizes access. Consumers dedupe boundedly by event ID or naturally idempotent operation and validate current persisted ownership. Use explicit topic-specific retry class, bounded backoff, DLT provisioning/monitoring and redacted replay tooling. Version current JSON contracts compatibly; do not change all topics in one cutover.

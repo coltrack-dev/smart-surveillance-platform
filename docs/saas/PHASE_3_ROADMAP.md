@@ -67,11 +67,16 @@ Remaining before public ingress (Phase 3.2 acceptance evidence is complete):
 
 ## Phase 3.4 — Async and media isolation follow-up
 
-- Add schema versioning, actor/audit context, retries and DLQ policy; current tested listeners resolve Camera owner from persisted state and redact source media/error details.
-- Keep shared StreamManager leases and one ingest pipeline per Camera; do not duplicate domain models.
-- Define tenant/camera MediaMTX path namespace and compatibility mapping; rotate shared media credentials and add a tenant-aware workload identity lifecycle.
-- Make agent API token mandatory in Streaming mode.
-- Gate: path isolation, credential rotation, restart/lease recovery and one FFmpeg per source.
+**Phase 3.4A — architecture/security audit: complete (documentation only). Phase 3.4 implementation: NOT STARTED.** The source audit confirms UUID-only MediaMTX paths, shared publish/read credentials, a deployment-required but agent-optional token, and event contracts with inconsistent version/tenant/correlation metadata. The tested Camera deletion consumer resolves ownership from persisted state; retain that validation while improving contracts. See `docs/saas/phase-3.4/README.md` and its linked audit, architecture, risk, plan and acceptance documents. No source, schema, Compose, container, database or test changes were made for 3.4A.
+
+Proposed implementation sequence:
+1. Add mandatory token enforcement in Streaming agent startup/configuration while retaining explicit legacy optional-token mode; add focused API auth and deployment-mode tests.
+2. Define versioned async envelope and compatibility rules; add metadata to producer contracts incrementally, preserving persisted-owner validation and existing consumer compatibility.
+3. Introduce tenant/camera MediaMTX path namespace behind a compatibility mapping, then verify tenant path authorization and protected playback.
+4. Replace shared media credentials with narrowly scoped publishing/reading credentials and a documented overlap-based rotation procedure; prove rotation does not interrupt unrelated sessions.
+5. Harden restart reconciliation and validate exactly one FFmpeg pipeline per camera, including agent and Stream Service restart cases.
+
+The detailed scopes, gates and focused test proposals are in `docs/saas/phase-3.4/IMPLEMENTATION_PLAN.md` and `ACCEPTANCE_CRITERIA.md`. Keep shared StreamManager leases, existing domain models, quota enforcement, PUBLIC/PRIVATE playback semantics and Surveillance compatibility. Do not mark Phase 3.4 complete until its implementation gates pass.
 
 ## Phase 3.5 — Playback and WebSocket production hardening
 
