@@ -1,5 +1,16 @@
 # Smart Surveillance Platform — реестр тестов
 
+## Phase 3.4B — fail-closed Ingest Agent authentication (2026-11-29)
+
+**Implementation present; focused Rust verification: PASS; runtime/container acceptance: NOT RUN.** Required auth is the default. Config parsing tests cover missing, empty and whitespace-only tokens, invalid mode, valid required mode, explicit legacy mode and token enforcement configuration. Axum tests cover missing/incorrect/correct Bearer, rejected unauthenticated start/stop/get/list, protected metrics/HLS, unchanged empty pipeline state after rejected start, legacy open mode without a token, legacy token enforcement, and status-only public health.
+
+| Filtered command | Source methods | Executed test cases | Assertions | Result |
+|---|---:|---:|---:|---|
+| `CARGO_BUILD_JOBS=1 cargo test --locked config::tests` (from `agents/video-ingest-agent`) | 4 | 4 | 7 | **PASS** |
+| `CARGO_BUILD_JOBS=1 cargo test --locked api::tests` (from `agents/video-ingest-agent`) | 4 | 4 | 18 | **PASS** |
+
+No Rust parameterized tests were used. `rustfmt --check --edition 2021 src/api.rs src/config.rs` **PASS**. Full `cargo fmt --check` **NOT PASS** due existing formatting differences in `ffmpeg.rs`, `manager.rs`, `supervisor.rs` and an unrelated existing block in touched `supervisor/tests.rs`; no whole-file formatter was applied, per `agents/video-ingest-agent/AGENTS.md`. Static `docker compose ... config -q` validation **PASS** for demo; `config --no-interpolate -q` **PASS** for Streaming and the agent integration Compose file. No containers were started, and no media integration smoke tests, Java suites or Phase 3.3 acceptance tests were run. Java client source review confirmed its shared authentication callback adds Bearer to POST/GET/DELETE calls when configured; Java source is unchanged. Runtime auth acceptance against the built container remains **NOT RUN**.
+
 ## Phase 3.2D multi-tenant acceptance results (2026-11-24)
 
 **Phase 3.2D acceptance: PASS. Public ingress: NOT APPROVED.** Phase 3.2D.1 verified live encrypted playlist and AES-128 key retrieval through Gateway. Phase 3.2D.2 used a valid HMAC playback grant to verify absolute external-key URI rejection, redirect blocking, and encoded traversal rejection at the Stream HTTP boundary. No prior IDOR, Kafka/STOMP, Flyway, backup/restore, browser or load test was repeated.

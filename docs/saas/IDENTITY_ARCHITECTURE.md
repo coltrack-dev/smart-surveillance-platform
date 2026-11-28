@@ -36,7 +36,7 @@ This adds an operational component, but avoids owning password storage, recovery
 
 ## Existing boundary found in repository
 
-There is no Spring Security, OAuth2 Resource Server, JWT, or OIDC dependency/configuration in gateway, camera-service, stream-service or websocket-service. BroadcastController manually compares one global BROADCAST_MANAGEMENT_TOKEN. Playback uses a separate short-lived HMAC token. The Rust ingest-agent uses an optional static Bearer token; when AGENT_API_TOKEN is absent, its pipeline API accepts unauthenticated requests. Gateway routes Camera, Stream and WebSocket APIs without authentication. Detailed route inventory is in SECURITY_BOUNDARIES.md.
+There is no Spring Security, OAuth2 Resource Server, JWT, or OIDC dependency/configuration in gateway, camera-service, stream-service or websocket-service. BroadcastController manually compares one global BROADCAST_MANAGEMENT_TOKEN. Playback uses a separate short-lived HMAC token. The Rust ingest-agent defaults to required static Bearer authentication (`AGENT_AUTH_MODE=required`); unauthenticated operation requires explicit `legacy` mode with no configured token. Gateway routes Camera, Stream and WebSocket APIs without authentication. Detailed route inventory is in SECURITY_BOUNDARIES.md.
 
 ## Identity entities
 

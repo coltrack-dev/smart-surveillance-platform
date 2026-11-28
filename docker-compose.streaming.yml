@@ -115,6 +115,7 @@ services:
     environment:
       AGENT_ID: ${VIDEO_INGEST_AGENT_ID:-streaming-media-node}
       AGENT_BIND: 0.0.0.0:8098
+      AGENT_AUTH_MODE: required
       AGENT_DATA_DIR: /data
       AGENT_API_TOKEN: ${VIDEO_INGEST_AGENT_TOKEN:?Set a long random ingest token}
       AGENT_READY_TIMEOUT_SECONDS: ${VIDEO_INGEST_AGENT_READY_TIMEOUT_SECONDS:-30}

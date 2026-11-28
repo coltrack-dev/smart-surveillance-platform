@@ -90,6 +90,7 @@ services:
     environment:
       AGENT_ID: media-node-01
       AGENT_BIND: 0.0.0.0:8098
+      AGENT_AUTH_MODE: legacy
       AGENT_DATA_DIR: /data
       AGENT_API_TOKEN: ${VIDEO_INGEST_AGENT_TOKEN:-local-demo-token}
       AGENT_READY_TIMEOUT_SECONDS: ${VIDEO_INGEST_AGENT_READY_TIMEOUT_SECONDS:-30}

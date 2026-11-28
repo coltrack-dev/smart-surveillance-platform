@@ -1,5 +1,7 @@
 # Ingest Agent Security Audit
 
+**Audit snapshot:** Phase 3.4A reviewed the source before implementation. Its optional-token finding was addressed in Phase 3.4B: `AGENT_AUTH_MODE` now defaults to `required`, and unauthenticated compatibility requires explicit `legacy`. See the implementation plan and Phase 3.4B record in `docs/TEST_INVENTORY.md`; runtime/container acceptance remains separate.
+
 | Area | Evidence/status | Severity | Recommended action |
 |---|---|---:|---|
 | HTTP auth | `src/api.rs::authorize` allows every protected route when `Config.api_token` is `None`; absent/empty env maps to None in `src/config.rs`. Health, ready, metrics and HLS static files are intentionally unauthenticated. | High | Make auth mode explicit: Streaming requires nonempty token at startup and rejects missing/invalid bearer; legacy mode can retain optional auth only when explicitly configured. Keep health probes private/limited. |

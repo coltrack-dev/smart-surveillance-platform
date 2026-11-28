@@ -23,13 +23,51 @@ camera metadata and orchestration.
 - FFmpeg termination and reaping on stop/shutdown;
 - removal of generated HLS files on stop;
 - credentials redaction in agent-owned log fields;
-- bearer-token protection;
+- bearer-token protection for pipeline, metrics and generated-HLS endpoints;
 - health endpoint and Prometheus metrics.
 
 The agent keeps its actual pipeline state in memory. `IngestAgentStreamWorker`
 retains the desired start request and recreates a missing pipeline with the same
 `commandId` after an agent restart. Temporary connection and server errors keep
 the Java worker in `RECONNECTING` with bounded retry backoff.
+
+## HTTP authentication configuration
+
+`AGENT_AUTH_MODE` controls the policy and defaults to `required`:
+
+```dotenv
+AGENT_AUTH_MODE=required
+AGENT_API_TOKEN=<unique-long-random-secret>
+```
+
+In `required` mode the process exits before media checks, manager creation or
+HTTP listener binding if `AGENT_API_TOKEN` is missing, empty or whitespace-only.
+Invalid mode values also stop startup. Configuration errors never include the
+configured token.
+
+`AGENT_AUTH_MODE=legacy` is an explicit compatibility setting. With no token,
+pipeline, metrics and local HLS endpoints remain unauthenticated and startup
+logs a warning. With a nonblank token, those endpoints still require the
+Bearer token. Whitespace-only configured tokens are rejected in both modes.
+Use legacy mode only for a trusted existing Surveillance deployment that
+intentionally requires unauthenticated agent calls. The demo Compose file sets
+legacy explicitly and retains its existing local token default; Streaming
+Compose sets required explicitly and requires `VIDEO_INGEST_AGENT_TOKEN`.
+
+`/health` and `/ready` remain unauthenticated for container probes and expose
+only a status value; earlier agent ID/version fields were removed, so external
+clients must not depend on them. `/v1/pipelines` (GET/POST),
+`/v1/pipelines/{camera_id}` (GET/DELETE), `/metrics`, and `/hls/**` all use the
+same route-level authentication check. No separate RTSP validation or recovery
+HTTP endpoints are currently registered. Keep the agent private to the
+control-plane network; bearer authentication does not provide transport
+encryption.
+
+Existing direct clients of the local `/hls/**` handler must send the configured
+Bearer token whenever one is set, including in legacy mode. The current demo
+publishes RTSP to MediaMTX; its existing configured local token continues to
+protect agent calls. A legacy deployment that intentionally has no token keeps
+unauthenticated calls only after setting `AGENT_AUTH_MODE=legacy` explicitly.
 
 ## Architecture diagrams
 

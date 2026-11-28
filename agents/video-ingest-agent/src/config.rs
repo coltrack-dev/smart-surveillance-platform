@@ -18,7 +18,9 @@ pub struct Config {
     pub bind: SocketAddr,
     /// Стабильное имя данного media-node.
     pub agent_id: String,
-    /// `None` разрешает запросы без токена — допустимо только локально.
+    /// Выбранная политика HTTP-аутентификации.
+    pub auth_mode: AuthMode,
+    /// Отсутствует только в явно выбранном legacy-режиме.
     pub api_token: Option<String>,
     /// Корень для HLS-плейлистов и сегментов.
     pub data_dir: PathBuf,
@@ -42,8 +44,28 @@ pub struct Config {
     pub max_concurrent_probes: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthMode {
+    Required,
+    Legacy,
+}
+
 impl Config {
     pub fn from_env() -> Result<Self> {
+        let auth_mode_env = match env::var("AGENT_AUTH_MODE") {
+            Ok(mode) => Some(mode),
+            Err(env::VarError::NotPresent) => None,
+            Err(_) => anyhow::bail!("AGENT_AUTH_MODE must be valid UTF-8"),
+        };
+        let (auth_mode, api_token) = parse_auth_config(
+            auth_mode_env.as_deref(),
+            match env::var("AGENT_API_TOKEN") {
+                Ok(token) => Some(token),
+                Err(env::VarError::NotPresent) => None,
+                Err(_) => anyhow::bail!("AGENT_API_TOKEN must be valid UTF-8"),
+            },
+        )?;
+
         // `unwrap_or_else` вычисляет значение по умолчанию только тогда,
         // когда переменная отсутствует. `.into()` преобразует &str в String.
         let bind = env::var("AGENT_BIND")
@@ -107,9 +129,9 @@ impl Config {
         Ok(Self {
             bind,
             agent_id: env::var("AGENT_ID").unwrap_or_else(|_| "media-node-01".into()),
-            // `.ok()` превращает Result<String, _> в Option<String>:
-            // отсутствующая переменная становится None, а не ошибкой старта.
-            api_token: env::var("AGENT_API_TOKEN").ok().filter(|v| !v.is_empty()),
+            auth_mode,
+            // Отсутствующая переменная становится None; ниже это допустимо только при явном legacy-режиме.
+            api_token,
             data_dir: env::var("AGENT_DATA_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|_| PathBuf::from("./data")),
@@ -123,5 +145,67 @@ impl Config {
             max_pipelines,
             max_concurrent_probes,
         })
+    }
+}
+
+fn parse_auth_config(
+    mode: Option<&str>,
+    token: Option<String>,
+) -> Result<(AuthMode, Option<String>)> {
+    let auth_mode = match mode.unwrap_or("required") {
+        "required" => AuthMode::Required,
+        "legacy" => AuthMode::Legacy,
+        _ => anyhow::bail!("AGENT_AUTH_MODE must be 'required' or 'legacy'"),
+    };
+
+    if token
+        .as_deref()
+        .is_some_and(|value| value.trim().is_empty())
+    {
+        anyhow::bail!("AGENT_API_TOKEN must not be empty or whitespace-only");
+    }
+    if auth_mode == AuthMode::Required && token.is_none() {
+        anyhow::bail!("AGENT_API_TOKEN is required when AGENT_AUTH_MODE=required");
+    }
+
+    Ok((auth_mode, token))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_auth_config, AuthMode};
+
+    #[test]
+    fn required_auth_rejects_missing_empty_and_whitespace_tokens() {
+        assert!(parse_auth_config(None, None).is_err());
+        assert!(parse_auth_config(Some("required"), Some(String::new())).is_err());
+        assert!(parse_auth_config(Some("required"), Some(" \t\n ".into())).is_err());
+    }
+
+    #[test]
+    fn required_auth_is_the_default_and_accepts_a_token() {
+        assert_eq!(
+            parse_auth_config(None, Some("secret-value".into())).unwrap(),
+            (AuthMode::Required, Some("secret-value".into()))
+        );
+    }
+
+    #[test]
+    fn legacy_auth_requires_explicit_mode_and_enforces_configured_token() {
+        assert_eq!(
+            parse_auth_config(Some("legacy"), None).unwrap(),
+            (AuthMode::Legacy, None)
+        );
+        assert_eq!(
+            parse_auth_config(Some("legacy"), Some("secret-value".into())).unwrap(),
+            (AuthMode::Legacy, Some("secret-value".into()))
+        );
+    }
+
+    #[test]
+    fn invalid_auth_mode_is_rejected_without_echoing_input() {
+        let error =
+            parse_auth_config(Some("invalid-mode"), Some("sensitive-token".into())).unwrap_err();
+        assert!(!error.to_string().contains("sensitive-token"));
     }
 }

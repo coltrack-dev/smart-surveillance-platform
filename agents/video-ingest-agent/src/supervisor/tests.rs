@@ -36,6 +36,7 @@ async fn rejects_pipeline_above_configured_capacity() {
         Config {
             bind: "127.0.0.1:0".parse().unwrap(),
             agent_id: "test-agent".into(),
+            auth_mode: crate::config::AuthMode::Legacy,
             api_token: None,
             data_dir: std::env::temp_dir(),
             ffmpeg_bin: "missing-test-ffmpeg".into(),
@@ -99,6 +100,7 @@ async fn reconnects_when_fake_ffmpeg_stops_advancing_output() {
         Config {
             bind: "127.0.0.1:0".parse().unwrap(),
             agent_id: "test-agent".into(),
+            auth_mode: crate::config::AuthMode::Legacy,
             api_token: None,
             data_dir: test_dir.clone(),
             ffmpeg_bin: ffmpeg.to_string_lossy().into_owned(),
@@ -176,6 +178,7 @@ async fn reconnects_when_published_rtsp_output_is_not_ready() {
         Config {
             bind: "127.0.0.1:0".parse().unwrap(),
             agent_id: "test-agent".into(),
+            auth_mode: crate::config::AuthMode::Legacy,
             api_token: None,
             data_dir: test_dir.clone(),
             ffmpeg_bin: ffmpeg.to_string_lossy().into_owned(),
@@ -261,6 +264,7 @@ async fn reconnects_when_running_rtsp_output_disappears() {
         Config {
             bind: "127.0.0.1:0".parse().unwrap(),
             agent_id: "test-agent".into(),
+            auth_mode: crate::config::AuthMode::Legacy,
             api_token: None,
             data_dir: test_dir.clone(),
             ffmpeg_bin: ffmpeg.to_string_lossy().into_owned(),

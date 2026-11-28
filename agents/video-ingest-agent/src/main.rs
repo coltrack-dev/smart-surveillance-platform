@@ -16,11 +16,11 @@ mod supervisor;
 
 use anyhow::Result;
 use api::AppState;
-use config::Config;
+use config::{AuthMode, Config};
 use manager::PipelineManager;
 use metrics::Metrics;
 use tokio::net::TcpListener;
-use tracing::info;
+use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 /// `#[tokio::main]` превращает асинхронную функцию `main` в обычную точку
@@ -39,6 +39,9 @@ async fn main() -> Result<()> {
     // Оператор `?` немедленно возвращает ошибку из main, если операция
     // завершилась неуспешно. Это компактный аналог проверки Result и return.
     let config = Config::from_env()?;
+    if config.auth_mode == AuthMode::Legacy && config.api_token.is_none() {
+        warn!("AGENT_AUTH_MODE=legacy with no AGENT_API_TOKEN: pipeline endpoints are unauthenticated");
+    }
     // Агент завершается сразу с понятной ошибкой, если runtime-образ не содержит
     // FFmpeg/ffprobe. Иначе проблема обнаружилась бы только при старте камеры.
     ffmpeg::verify_binary(&config.ffmpeg_bin).await?;

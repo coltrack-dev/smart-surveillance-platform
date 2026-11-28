@@ -159,7 +159,7 @@ The following table records the pre-3.2A endpoint audit. Apply the Phase 3.2A st
 | /media-hls/** | Gateway direct MediaMTX compatibility proxy without user/tenant auth. MediaMTX streaming role auth is separate; demo has no auth | Do not expose publicly; remove from public routes; all player media via protected proxy |
 | /ws/** and service /ws | STOMP endpoints allow wildcard origins; global camera/stream topics; no CONNECT or SUBSCRIBE auth | Authenticate handshake/CONNECT; authorize each topic by tenant; exact origins; tenant-filtered destination |
 | Actuator | Selected health/info/metrics; some configs show detailed health | Internal-only; least detail externally; authenticate metrics or isolate network |
-| Rust agent /health,/ready,/metrics | Explicitly unauthenticated. Pipeline routes authenticate only when AGENT_API_TOKEN is configured; unset token disables auth. HLS static file route is registered. Compose Streaming supplies token but code default is optional | Fail startup in Streaming without token; private-only health/metrics and no gateway route |
+| Rust agent /health,/ready | Unauthenticated status-only probes. Pipeline, /metrics and /hls/** routes share route-level Bearer auth. AGENT_AUTH_MODE defaults to required; explicit legacy mode without token warns and allows unauthenticated protected routes. Streaming Compose selects required; demo selects legacy and retains a configured token by default. | Keep private-only; verify focused auth tests and runtime deployment acceptance before rollout |
 | MediaMTX | Streaming internal auth with separate publish/read users, API disabled; demo config unauthenticated | Private listeners and tenant/path scoped credentials; no browser credentials |
 | Kafka | Internal broker; CameraRegisteredEvent currently contains rtspUrl | Authenticated broker/ACLs; tenant/event schema; remove secrets from events and audit retention |
 
@@ -176,7 +176,7 @@ Every token is media-only, short-lived, tenant/broadcast/audience-bound and revo
 1. Camera and Stream management APIs are open.
 2. WebSocket permits wildcard Origin and global topic subscription, potentially leaking tenant status.
 3. /media-hls bypasses Broadcast visibility and token rules.
-4. Agent auth is optional in code.
+4. Agent auth is fail-closed by default in code; legacy unauthenticated mode remains explicitly selectable for compatibility and is not suitable for Streaming.
 5. CameraRegisteredEvent carries RTSP URL; credentials embedded in URL can persist in Kafka/history/logs. Replace with credential-free metadata and authenticated lookup; audit retention and rotate exposed credentials.
 6. MediaMTX users have shared UUID-wide permissions, not tenant isolation.
 7. UUID-based repository lookups/lists have no tenant predicates; UUID entropy is not authorization.

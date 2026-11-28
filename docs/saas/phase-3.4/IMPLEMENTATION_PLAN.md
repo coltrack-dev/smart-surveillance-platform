@@ -1,12 +1,12 @@
 # Phase 3.4 Implementation Plan
 
-Phase 3.4A is documentation-only and closed. The following implementation is proposed, not authorized as completed.
+Phase 3.4A documentation audit is closed. **Phase 3.4B code implementation is present; focused test execution and runtime acceptance are recorded separately in `docs/TEST_INVENTORY.md` and remain gates until explicitly marked passed.** Phase 3.4C onward is proposed, not implemented.
 
 ## Order and scope
 
-### 3.4B — Fail-closed agent authentication
+### 3.4B — Fail-closed agent authentication — implemented, runtime acceptance pending
 
-Modify Rust config/API, Streaming Compose wiring only if required by implementation review, Java client configuration/tests and agent focused tests. Add explicit auth mode; required mode fails startup for missing/empty token and every pipeline command requires valid bearer. Preserve explicit legacy mode. Keep health probes private and define whether metrics/readiness require auth. No tenant request claim.
+Rust config/API and deployment wiring now use explicit auth mode; required mode rejects missing/empty/whitespace token at config load, while legacy mode must be selected explicitly and may omit the token with a startup warning. Pipeline, metrics and local HLS routes are grouped behind one auth middleware; health/readiness return only status. Java client review confirmed it sends Bearer on POST/GET/DELETE whenever a nonblank configured token exists, so no Java change was needed. Focused Rust tests and static Compose validation passed; full formatting check reports existing unrelated differences. Runtime/container acceptance remains NOT RUN. No tenant request claim was added.
 
 ### 3.4C — Versioned event compatibility foundation
 

@@ -1,5 +1,7 @@
 # Security Risk Register
 
+This register preserves Phase 3.4A findings. R1 was addressed in Phase 3.4B implementation (required-by-default auth, explicit legacy opt-in, protected routes); focused Rust tests and Compose static checks passed. Runtime/container acceptance remains NOT RUN. Other risks below remain open unless separately stated.
+
 | ID | Risk / classification | Evidence and impact | Severity | Recommendation |
 |---|---|---|---:|---|
 | R1 | Streaming agent accepts unauthenticated commands if token unset — confirmed defect | `api.rs::authorize` returns success for missing configured token; network-reachable caller can start/stop arbitrary RTSP pipelines. Streaming Compose currently requires token, lowering current deployment likelihood. | High | Required-auth startup mode for Streaming; reject empty/missing token; focused negative tests. |

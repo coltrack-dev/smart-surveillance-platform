@@ -1,6 +1,6 @@
 # Phase 3.4 Acceptance Criteria
 
-These are proposed gates for future Phase 3.4 implementation, not results from this audit.
+Phase 3.4A audit was documentation-only. Phase 3.4B implementation is now present; the criteria below remain acceptance gates until actual results are recorded. Criteria for 3.4C and later remain proposed.
 
 ## Agent authentication
 
@@ -8,6 +8,8 @@ These are proposed gates for future Phase 3.4 implementation, not results from t
 - Missing, malformed, incorrect, and revoked bearer are rejected for start/list/get/stop; correct bearer succeeds.
 - Legacy Surveillance mode retains explicitly selected compatibility behavior.
 - No token/source/publish secret appears in response, error, status, metrics or captured logs.
+- `/metrics` and `/hls/**` reject missing/incorrect credentials in required mode; `/health` and `/ready` expose status only without credentials.
+- An unauthorized start or stop request is rejected before endpoint extraction/manager operations and leaves pipeline state unchanged.
 
 ## Media namespace and credentials
 

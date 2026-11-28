@@ -47,6 +47,7 @@ services:
     environment:
       AGENT_ID: integration-agent
       AGENT_BIND: 0.0.0.0:8098
+      AGENT_AUTH_MODE: required
       AGENT_API_TOKEN: integration-token
       AGENT_READY_TIMEOUT_SECONDS: "20"
       AGENT_OUTPUT_READY_TIMEOUT_SECONDS: "20"
