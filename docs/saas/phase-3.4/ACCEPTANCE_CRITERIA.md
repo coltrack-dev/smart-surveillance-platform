@@ -1,6 +1,6 @@
 # Phase 3.4 Acceptance Criteria
 
-Phase 3.4A audit was documentation-only. Phase 3.4B code is present; the targeted runtime probes below are partial and do not close its acceptance. Phase 3.4C code and focused tests are present; mandatory Kafka/runtime criteria remain unresolved. Later phase criteria remain proposed.
+Phase 3.4A audit was documentation-only. Phase 3.4B code and focused tests are present; Phase 3.4C.2 passes the current-source AUTH-01—09 runtime matrix, but the broader Phase 3.4B acceptance remains open pending any remaining route/revocation and secret-redaction evidence. Phase 3.4C code and focused tests are present; mandatory Kafka/runtime criteria remain unresolved. Later phase criteria remain proposed.
 
 ## Agent authentication
 
@@ -78,7 +78,25 @@ Runtime resources were created under the isolated Compose project `phase34c1-run
 
 The Search Service compile blocker was corrected by removing the stale `KafkaProducerConfig` import/`@Import`: Git history shows the class was deleted earlier, and Search has no ordinary producer use. `KafkaErrorHandlerConfig` remains imported and supplies its own producer factory/template for DLT handling. The dedicated `:services:search-service:compileJava` task and subsequent Search `bootJar` both passed. Runtime DLT publication and its secret-safe application logging were not verified here.
 
-The Kafka acceptance is incomplete. Do not close Phase 3.4C or Phase 3.4 as part of C1. Phase 3.4B also remains open; only its listed HTTP subset passed, while empty-token runtime behavior did not meet the expectation.
+The Kafka acceptance is incomplete. Do not close Phase 3.4C or Phase 3.4 as part of C1. At that checkpoint Phase 3.4B's empty-token runtime behavior was unresolved; the follow-up C2 record below resolves that specific discrepancy using a current-source image, but does not itself close all Phase 3.4B criteria.
+
+## Phase 3.4C.2 — Ingest Agent authentication/startup security (2026-11-29)
+
+**Current-source runtime matrix AUTH-01—09: PASS. No source correction was necessary.** C1 used the pre-auth Streaming image (`surveillance/video-ingest-agent:streaming`, image ID `sha256:fc72e52693da265f148b520b69007df13ca721500614bdebb560caf687945e36`, created 2026-11-24). Fail-closed auth was added later in commit `723435a` on 2026-11-29. The C1 `--rm` container no longer exists, so its effective environment and post-start state cannot be independently inspected. The command explicitly set an empty token; the old image's startup log is explained by its stale binary, not a defect in current source.
+
+Current-source image: tag `surveillance/video-ingest-agent:phase34c2-acceptance-20261129`, ID `sha256:a1528a81d61010eda2e3238e5d1268c1a1c4e23ddc427c43fd724698da966156`, built at `2026-11-29T02:14:58+07:00` from Dockerfile `agents/video-ingest-agent/Dockerfile`, source revision `4bab602b034958aac28948e76d8163415e262437`. No uncommitted changes existed under the agent source directory. Build completed `cargo build --release --locked`.
+
+| ID | Observed result | Status |
+|---|---|---|
+| AUTH-01—03 | Missing, empty and whitespace-only token each exited 1 with a non-secret configuration error; inspected container state was `exited`, no port bindings, and containers were removed | PASS |
+| AUTH-04 | Required mode with synthetic token reached `running` state | PASS |
+| AUTH-05—07 | Protected `/v1/pipelines`: missing Bearer 401, incorrect Bearer 401, correct Bearer 200 | PASS |
+| AUTH-08 | `/health` and `/ready` without Bearer each returned 200 | PASS |
+| AUTH-09 | Explicit `legacy` without token returned 200 for protected pipeline listing and emitted the documented warning; `legacy` with a token returned 401 without Bearer and 200 with it | PASS |
+
+Streaming mode is explicitly `required` in `docker-compose.streaming.yml`, and source defaults to `required`; demo Surveillance explicitly chooses `legacy` and retains its existing local token default. Explicit legacy with no token remains a warned compatibility option; the two deployment modes intentionally have different policy requirements. Startup reads token only from `AGENT_API_TOKEN`; Dockerfile does not bake in a token or token file. An equivalent Compose `run -e AGENT_API_TOKEN=` probe against the old image printed only `AGENT_API_TOKEN=present-empty` and `AGENT_AUTH_MODE=required`, confirming that the CLI override does pass an empty value. The original C1 `--rm` container is gone, so its exact runtime environment cannot be independently inspected; the stale binary predates validation regardless.
+
+The matrix is a focused startup/auth acceptance, not full Phase 3.4B closure. Existing focused Rust tests remain historical PASS and were not rerun because source did not change. No Kafka acceptance was performed. Streaming remains private and Phase 3.4C/Phase 3.4 remain open.
 
 ## Audit execution record
 

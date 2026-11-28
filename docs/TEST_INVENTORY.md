@@ -2,14 +2,35 @@
 
 ## Phase 3.4B — fail-closed Ingest Agent authentication (2026-11-29)
 
-**Implementation present; focused Rust verification: PASS; runtime/container acceptance: NOT RUN.** Required auth is the default. Config parsing tests cover missing, empty and whitespace-only tokens, invalid mode, valid required mode, explicit legacy mode and token enforcement configuration. Axum tests cover missing/incorrect/correct Bearer, rejected unauthenticated start/stop/get/list, protected metrics/HLS, unchanged empty pipeline state after rejected start, legacy open mode without a token, legacy token enforcement, and status-only public health.
+**Implementation present; focused Rust verification: PASS; Phase 3.4C.2 runtime matrix AUTH-01—09: PASS.** Required auth is the default. Config parsing tests cover missing, empty and whitespace-only tokens, invalid mode, valid required mode, explicit legacy mode and token enforcement configuration. Axum tests cover missing/incorrect/correct Bearer, rejected unauthenticated start/stop/get/list, protected metrics/HLS, unchanged empty pipeline state after rejected start, legacy open mode without a token, legacy token enforcement, and status-only public health.
 
 | Filtered command | Source methods | Executed test cases | Assertions | Result |
 |---|---:|---:|---:|---|
-| `CARGO_BUILD_JOBS=1 cargo test --locked config::tests` (from `agents/video-ingest-agent`) | 4 | 4 | 7 | **PASS** |
-| `CARGO_BUILD_JOBS=1 cargo test --locked api::tests` (from `agents/video-ingest-agent`) | 4 | 4 | 18 | **PASS** |
+| `CARGO_BUILD_JOBS=1 cargo test --locked config::tests` (from `agents/video-ingest-agent`; historical 2026-11-29) | 4 | 4 | 7 | **PASS** |
+| `CARGO_BUILD_JOBS=1 cargo test --locked api::tests` (from `agents/video-ingest-agent`; historical 2026-11-29) | 4 | 4 | 18 | **PASS** |
 
-No Rust parameterized tests were used. `rustfmt --check --edition 2021 src/api.rs src/config.rs` **PASS**. Full `cargo fmt --check` **NOT PASS** due existing formatting differences in `ffmpeg.rs`, `manager.rs`, `supervisor.rs` and an unrelated existing block in touched `supervisor/tests.rs`; no whole-file formatter was applied, per `agents/video-ingest-agent/AGENTS.md`. Static `docker compose ... config -q` validation **PASS** for demo; `config --no-interpolate -q` **PASS** for Streaming and the agent integration Compose file. No containers were started, and no media integration smoke tests, Java suites or Phase 3.3 acceptance tests were run. Java client source review confirmed its shared authentication callback adds Bearer to POST/GET/DELETE calls when configured; Java source is unchanged. Runtime auth acceptance against the built container remains **NOT RUN**.
+No Rust parameterized tests were used. `rustfmt --check --edition 2021 src/api.rs src/config.rs` **PASS**. Full `cargo fmt --check` **NOT PASS** due existing formatting differences in `ffmpeg.rs`, `manager.rs`, `supervisor.rs` and an unrelated existing block in touched `supervisor/tests.rs`; no whole-file formatter was applied, per `agents/video-ingest-agent/AGENTS.md`. Static `docker compose ... config -q` validation **PASS** for demo; `config --no-interpolate -q` **PASS** for Streaming and the agent integration Compose file. At this 2026-11-29 focused-test checkpoint, no containers were started; C2 runtime evidence below supersedes the earlier NOT RUN statement for agent authentication. No media integration smoke tests, Java suites or Phase 3.3 acceptance tests were run. Java client source review confirmed its shared authentication callback adds Bearer to POST/GET/DELETE calls when configured; Java source is unchanged.
+
+### Phase 3.4C.2 — current-source runtime authentication acceptance (2026-11-29)
+
+**Current-source image built successfully; AUTH-01—09: PASS.** Source revision: `4bab602b034958aac28948e76d8163415e262437` (no uncommitted changes under `agents/video-ingest-agent`). Dockerfile: `agents/video-ingest-agent/Dockerfile`. Unique tag: `surveillance/video-ingest-agent:phase34c2-acceptance-20261129`; image ID `sha256:a1528a81d61010eda2e3238e5d1268c1a1c4e23ddc427c43fd724698da966156`; image Created timestamp `2026-11-29T02:14:58.23892543+07:00`. Builder ran `cargo build --release --locked`. No source changes were required.
+
+Previous C1 evidence: `surveillance/video-ingest-agent:streaming` was image `sha256:fc72e52693da265f148b520b69007df13ca721500614bdebb560caf687945e36`, created `2026-11-24T22:40:19+07:00`, five days before auth implementation commit `723435a` (2026-11-29). That old image predates current fail-closed source. Its `--rm` one-off container is gone, so the effective token value and post-start container state cannot now be independently inspected. The previous command passed `-e AGENT_API_TOKEN=`; Compose CLI environment overrides the service environment with an explicit empty value, and the current source has no alternate token file/default. The stale binary is the confirmed explanation for the startup log; there is no evidence the current source bypassed validation.
+
+| ID | Configuration / action | Expected | Observed evidence | Result |
+|---|---|---|---|---|
+| AUTH-01 | `AGENT_AUTH_MODE=required`, `AGENT_API_TOKEN` absent | Nonzero exit before listener | Container state `exited`, exit 1; message says token required; no port bindings (`--network none`) | PASS |
+| AUTH-02 | Required mode, empty token | Nonzero exit before listener | Container state `exited`, exit 1; message rejects empty token; no port bindings | PASS |
+| AUTH-03 | Required mode, whitespace-only token | Nonzero exit before listener | Container state `exited`, exit 1; message rejects whitespace-only token; no port bindings | PASS |
+| AUTH-04 | Required mode, synthetic nonempty token | Startup successful | Named container state `running`; then stopped/removed | PASS |
+| AUTH-05 | GET protected `/v1/pipelines`, no Bearer | 401 | HTTP 401 | PASS |
+| AUTH-06 | GET protected endpoint, invalid Bearer | 401 | HTTP 401 | PASS |
+| AUTH-07 | GET protected endpoint, correct Bearer | 200 | HTTP 200 | PASS |
+| AUTH-08 | GET `/health` and `/ready` without Bearer | Public, status only | Both HTTP 200 | PASS |
+| AUTH-09a | Explicit `legacy`, no token | Legacy unauthenticated compatibility | `/v1/pipelines` HTTP 200; startup warning states endpoints are unauthenticated | PASS |
+| AUTH-09b | Explicit `legacy`, token configured | Authentication still enforced | Missing Bearer HTTP 401; correct Bearer HTTP 200 | PASS |
+
+Test credentials were synthetic and never recorded. The three rejected-start containers had no network or port bindings and were removed after their exit state was captured. Required/legacy HTTP containers were bound only to loopback and stopped/removed after checks. No volumes or existing deployments were used. Historical focused Rust config/API tests above remain the relevant source-level PASS; they were not repeated because no Rust source changed. No Kafka tests were run.
 
 ## Phase 3.2D multi-tenant acceptance results (2026-11-24)
 
