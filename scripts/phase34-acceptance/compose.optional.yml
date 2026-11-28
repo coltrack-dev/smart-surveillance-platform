@@ -1,0 +1,131 @@
+services:
+  recording-postgres:
+    profiles: [optional]
+    image: postgres:16.13-alpine
+    environment:
+      POSTGRES_DB: recording
+      POSTGRES_USER: recording_admin
+      POSTGRES_PASSWORD: ${RECORDING_DB_PASSWORD:?Run harness.py prepare first}
+    volumes:
+      - phase34c3-recording-db-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${PHASE34_RECORDING_DB_PORT}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U recording_admin -d recording"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  opensearch:
+    profiles: [optional]
+    image: opensearchproject/opensearch:2.19.4
+    environment:
+      discovery.type: single-node
+      plugins.security.disabled: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+      bootstrap.memory_lock: "true"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - phase34c3-opensearch-data:/usr/share/opensearch/data
+    ports:
+      - "127.0.0.1:${PHASE34_OPENSEARCH_PORT}:9200"
+      # Search Service currently hardcodes localhost:9200 for OpenSearch. Its
+      # separate HTTP API is exposed through the same network namespace.
+      - "127.0.0.1:${PHASE34_SEARCH_PORT}:8093"
+    healthcheck:
+      test: ["CMD-SHELL", "curl --silent --fail http://localhost:9200/_cluster/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 40
+    restart: unless-stopped
+
+  search-service:
+    profiles: [optional]
+    image: ${PHASE34_IMAGE_SEARCH:?Run harness.py build --optional first}
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args:
+        GRADLE_MODULE: services:search-service
+        MODULE_DIR: services/search-service
+      labels:
+        com.coltrack.acceptance.context-sha256: ${PHASE34_CONTEXT_SEARCH:?Run harness.py build --optional first}
+        com.coltrack.acceptance.source-revision: ${PHASE34_SOURCE_REVISION:?Run harness.py build first}
+        com.coltrack.acceptance.built-at: ${PHASE34_BUILD_TIMESTAMP:?Run harness.py build first}
+        com.coltrack.acceptance.working-tree: ${PHASE34_WORKTREE_STATUS:?Run harness.py build first}
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      JAVA_OPTS: "-Xms128m -Xmx320m"
+    network_mode: service:opensearch
+    depends_on:
+      kafka:
+        condition: service_started
+      opensearch:
+        condition: service_healthy
+    restart: unless-stopped
+
+  recording-service:
+    profiles: [optional]
+    image: ${PHASE34_IMAGE_RECORDING:?Run harness.py build --optional first}
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args:
+        GRADLE_MODULE: services:recording-service
+        MODULE_DIR: services/recording-service
+      labels:
+        com.coltrack.acceptance.context-sha256: ${PHASE34_CONTEXT_RECORDING:?Run harness.py build --optional first}
+        com.coltrack.acceptance.source-revision: ${PHASE34_SOURCE_REVISION:?Run harness.py build first}
+        com.coltrack.acceptance.built-at: ${PHASE34_BUILD_TIMESTAMP:?Run harness.py build first}
+        com.coltrack.acceptance.working-tree: ${PHASE34_WORKTREE_STATUS:?Run harness.py build first}
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://recording-postgres:5432/recording
+      SPRING_DATASOURCE_USERNAME: recording_admin
+      SPRING_DATASOURCE_PASSWORD: ${RECORDING_DB_PASSWORD:?Run harness.py prepare first}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      CAMERA_SERVICE_URL: http://camera-service:8091
+      STREAM_SERVICE_URL: http://stream-service:8094
+      RECORDING_STORAGE_PATH: /data/recordings
+      RECORDING_EXPORT_ENABLED: "false"
+      RECORDING_S3_ENABLED: "false"
+      RECORDING_S3_DELETION_ENABLED: "false"
+      RECORDING_S3_AUTOMATIC_CLEANUP_ENABLED: "false"
+      WASABI_ENDPOINT: ${WASABI_ENDPOINT:?Run harness.py prepare first}
+      WASABI_BUCKET: ${WASABI_BUCKET:?Run harness.py prepare first}
+      WASABI_ACCESS_KEY: ${WASABI_ACCESS_KEY:?Run harness.py prepare first}
+      WASABI_SECRET_KEY: ${WASABI_SECRET_KEY:?Run harness.py prepare first}
+      WASABI_REGION: us-central-1
+      JAVA_OPTS: "-Xms128m -Xmx384m"
+    ports:
+      - "127.0.0.1:${PHASE34_RECORDING_PORT}:8095"
+    volumes:
+      - phase34c3-recording-data:/data/recordings
+      - phase34c3-recording-cache:/app/data/playback-cache
+    depends_on:
+      recording-postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+      camera-service:
+        condition: service_started
+      stream-service:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8095/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+    restart: unless-stopped
+
+volumes:
+  phase34c3-recording-db-data:
+  phase34c3-opensearch-data:
+  phase34c3-recording-data:
+  phase34c3-recording-cache:

@@ -813,3 +813,30 @@ An initial common-kafka test attempt exposed a missing JUnit Platform launcher d
 - FAIL observation: empty-token `docker compose run` using the available local image logged agent startup in required mode. The source-built Rust binary/image was not rebuilt during C1, so investigate image provenance and configuration override before deciding whether this reproduces current source behavior.
 - NOT RUN/BLOCKED: Kafka legacy/v1 consumer processing, old Search/Recording consumers, tenant mismatch/missing/partial/unsupported rejection at runtime, event lifecycle/correlation trace, bounded retries and DLT retention/log redaction, real STOMP tenant routing, legacy Surveillance runtime.
 - Cleanup: stopped only `phase34c1-runtime` containers. Its three dedicated volumes remain preserved. No unrelated containers or volumes were removed. Existing 20 focused C test cases were not repeated.
+# Phase 3.4C.3 — runtime acceptance harness (2026-11-29 local)
+
+**Mandatory ENV-01—10: PASS** on the final `scripts/phase34-acceptance` harness/Compose files. Source revision `521edaf667fc726b4038e2b6427275f84f1b0a36`; five uniquely tagged application images carry content fingerprints and source revision labels. Runtime evidence is JSONL at `/tmp/phase34c3-acceptance/evidence.jsonl`, final lines 59—68. Detailed design, commands, cleanup and limitations: `docs/saas/phase-3.4/RUNTIME_ACCEPTANCE_HARNESS.md`.
+
+| Scenario | Result | Evidence |
+|---|---|---|
+| ENV-01 isolated Kafka, Keycloak discovery and Streaming PostgreSQL readiness | PASSED | `evidence.jsonl:59` |
+| ENV-02 Identity, Camera, Stream, WebSocket and Ingest Agent readiness | PASSED | `evidence.jsonl:60`; Camera was verified through its protected read-only list route (401), since it does not include Actuator |
+| ENV-03 image IDs and source-content provenance match | PASSED | `evidence.jsonl:61`, `images.json`; five current-source unique tags |
+| ENV-04 two tenants/users and OWNER memberships provisioned through Keycloak/Identity APIs | PASSED | `evidence.jsonl:62`, ID-only `fixtures.json`; tokens were not persisted |
+| ENV-05 Camera A/B persisted against matching tenants and owner memberships | PASSED | `evidence.jsonl:63`; read-only isolated PostgreSQL assertions |
+| ENV-06 valid tenant access tokens accepted by Identity | PASSED | `evidence.jsonl:64`; token values redacted/not recorded |
+| ENV-07 acceptance Kafka record published and consumed with event/correlation filters | PASSED | `evidence.jsonl:65`; dedicated topic/group, not application lifecycle acceptance |
+| ENV-08 authenticated STOMP CONNECT and Tenant A subscription established | PASSED | `evidence.jsonl:66`; `/ws`, existing Tenant A destination, 1.5 s stable window; no event delivery tested |
+| ENV-09 fixture provisioning rerun safely | PASSED | `evidence.jsonl:67`; stable IDs and idempotency key |
+| ENV-10 dedicated Compose project stopped without changing unrelated running states | PASSED | `evidence.jsonl:68`; 10 containers stopped; volumes preserved |
+
+## Verification performed for the harness
+
+- `python3 -m py_compile scripts/phase34-acceptance/*.py` — PASS.
+- `node --check scripts/phase34-acceptance/stomp-smoke.mjs` — PASS.
+- `docker compose --project-name phase34c3-20261128193746 --env-file /tmp/phase34c3-acceptance/compose.env -f docker-compose.streaming.yml -f scripts/phase34-acceptance/compose.override.yml -f scripts/phase34-acceptance/compose.optional.yml config -q` — PASS; no containers started by this static validation.
+- `git diff --check` — PASS.
+- The final smoke run exercised the actual isolated services and acceptance utility. No Java Gradle, Rust Cargo, full regression, Phase 3.4C lifecycle, DLT, fanout or AUTH-01—09 test suite was repeated.
+- Optional Search/Recording/OpenSearch profile was statically validated but not built or started. The final dedicated containers/network were removed with harness `cleanup`; four dedicated volumes and five unique application images were retained. Pre-existing project `phase33b1-saas-acceptance-dashboard-it` remained untouched.
+
+The JSONL log also retains superseded failed attempts. The initial loopback HTTP timeout was caused by inherited proxy use; Camera readiness was first incorrectly assumed to be Actuator; initial OIDC fixture setup requested unattached scopes; Kafka header publishing initially passed a literal backslash-t delimiter; STOMP's simple broker did not provide a SUBSCRIBE receipt. The harness was corrected and the final ENV-01—10 matrix passed. Do not treat the early harness failures as current application acceptance failures; preserve them as test-harness history.

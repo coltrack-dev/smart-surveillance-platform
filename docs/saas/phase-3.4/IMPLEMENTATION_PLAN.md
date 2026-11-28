@@ -1,6 +1,6 @@
 # Phase 3.4 Implementation Plan
 
-Phase 3.4A documentation audit is closed. **Phase 3.4B code implementation is present; runtime acceptance remains open (partial HTTP probes passed, empty-token container observation failed). Phase 3.4C implementation and focused tests are present; runtime acceptance remains open.** C1 fixed Search production compilation; its actual broker acceptance remains pending. Phases after 3.4C remain proposed, not implemented.
+Phase 3.4A documentation audit is closed. **Phase 3.4B implementation and current-source AUTH-01—09 matrix pass; broader B closure remains open. Phase 3.4C implementation/focused tests are present; the C.3 acceptance harness ENV-01—10 passes, while application lifecycle/Kafka/DLT runtime acceptance remains open.** C1 fixed Search production compilation. C.3 added an isolated optional profile for later Search/Recording/OpenSearch work; that profile is statically validated but not runtime-tested. Phases after 3.4C remain proposed, not implemented.
 
 ## Order and scope
 
@@ -15,6 +15,14 @@ Scope: `camera.events` Camera Registered/Updated/Deleted/StatusChanged, `stream.
 `common-kafka` creates/parses additive v1 Kafka headers (`eventId`, `eventType`, `schemaVersion`, `resourceId`, optional `tenantId`, `correlationId`, optional `causationId`, `eventCreatedAt`). Existing JSON payload records are unchanged; historic headerless (and correlation-only) messages remain legacy. Partial metadata is invalid; unsupported versions have a distinct safe exception. Existing bounded 1s × 3 retry and `.DLT` routing is retained. No registry, broker or topic change is introduced.
 
 Streaming Camera events use persisted Camera ownership and reject mismatching payload/header tenant claims; missing tenant on v1 events is rejected. Stream events carry session tenant and correlation/causation context. WebSocket fanout compares v1 claims against persisted Camera owner and redacts status details. Legacy Surveillance keeps its existing global destinations. Search and Recording consumers receive unchanged JSON and ignore headers; they are not tenant-migrated here. Focused metadata, Stream tenant-consumer/session propagation, Camera status and WebSocket routing tests passed. Runtime Kafka rollout, broker DLT behavior and end-to-end correlation tracing remain NOT RUN. RTSP URL fields remain in Camera payload for compatibility and require a separate migration.
+
+### 3.4C.3 — Reproducible runtime acceptance harness — implemented, ENV smoke PASS
+
+Reusable scripts under `scripts/phase34-acceptance/` compose the maintained Streaming baseline with isolated overrides, content-fingerprinted image tags, synthetic API-provisioned tenants/users/Cameras, Kafka publish/read helpers, and an authenticated existing-route STOMP client. Final ENV-01—10 all passed on the final harness and Compose merge. Four isolated volumes and five unique app images were retained; generated containers/network were removed. The optional Search/Recording/OpenSearch group is statically validated but not built or started. The smoke does not constitute C lifecycle, tenant fanout, retry/DLT or Surveillance acceptance. Commands, evidence and limitations are in `RUNTIME_ACCEPTANCE_HARNESS.md`.
+
+### 3.4C.4 — Application Kafka lifecycle and tenant-safe fanout acceptance — next
+
+Use the C.3 harness and evidence schema to exercise legacy/v1 Camera and Stream lifecycle records, persisted-owner validation, correlation/causation, retry/DLT and authorized tenant-specific STOMP destinations. Keep the Search/Recording/OpenSearch group out of the required control-plane run unless the relevant compatibility scenario needs it. Preserve Surveillance compatibility and separate Phase 3.4B status; do not infer application event delivery from C.3 utility smoke.
 
 ### 3.4D — Media path namespace and proxy mapping
 

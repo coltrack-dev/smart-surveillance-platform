@@ -1,0 +1,82 @@
+services:
+  keycloak:
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+
+  identity-service:
+    image: ${PHASE34_IMAGE_IDENTITY:?Run harness.py build first}
+    build:
+      labels:
+        com.coltrack.acceptance.context-sha256: ${PHASE34_CONTEXT_IDENTITY:?Run harness.py build first}
+        com.coltrack.acceptance.source-revision: ${PHASE34_SOURCE_REVISION:?Run harness.py build first}
+        com.coltrack.acceptance.built-at: ${PHASE34_BUILD_TIMESTAMP:?Run harness.py build first}
+        com.coltrack.acceptance.working-tree: ${PHASE34_WORKTREE_STATUS:?Run harness.py build first}
+    ports:
+      - "127.0.0.1:${PHASE34_IDENTITY_PORT}:8099"
+
+  camera-service:
+    image: ${PHASE34_IMAGE_CAMERA:?Run harness.py build first}
+    build:
+      labels:
+        com.coltrack.acceptance.context-sha256: ${PHASE34_CONTEXT_CAMERA:?Run harness.py build first}
+        com.coltrack.acceptance.source-revision: ${PHASE34_SOURCE_REVISION:?Run harness.py build first}
+        com.coltrack.acceptance.built-at: ${PHASE34_BUILD_TIMESTAMP:?Run harness.py build first}
+        com.coltrack.acceptance.working-tree: ${PHASE34_WORKTREE_STATUS:?Run harness.py build first}
+    ports:
+      - "127.0.0.1:${PHASE34_CAMERA_PORT}:8091"
+    healthcheck:
+      # Camera does not ship Spring Actuator. An unauthenticated request to
+      # its protected list route must reach the running security chain and get
+      # 401; migrations finish before Spring binds the HTTP listener.
+      test: ["CMD-SHELL", "test \"$(curl --silent --output /dev/null --write-out '%{http_code}' http://localhost:8091/api/cameras)\" = 401"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+
+  stream-service:
+    image: ${PHASE34_IMAGE_STREAM:?Run harness.py build first}
+    build:
+      labels:
+        com.coltrack.acceptance.context-sha256: ${PHASE34_CONTEXT_STREAM:?Run harness.py build first}
+        com.coltrack.acceptance.source-revision: ${PHASE34_SOURCE_REVISION:?Run harness.py build first}
+        com.coltrack.acceptance.built-at: ${PHASE34_BUILD_TIMESTAMP:?Run harness.py build first}
+        com.coltrack.acceptance.working-tree: ${PHASE34_WORKTREE_STATUS:?Run harness.py build first}
+    ports:
+      - "127.0.0.1:${PHASE34_STREAM_PORT}:8094"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8094/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+
+  websocket-service:
+    image: ${PHASE34_IMAGE_WEBSOCKET:?Run harness.py build first}
+    build:
+      labels:
+        com.coltrack.acceptance.context-sha256: ${PHASE34_CONTEXT_WEBSOCKET:?Run harness.py build first}
+        com.coltrack.acceptance.source-revision: ${PHASE34_SOURCE_REVISION:?Run harness.py build first}
+        com.coltrack.acceptance.built-at: ${PHASE34_BUILD_TIMESTAMP:?Run harness.py build first}
+        com.coltrack.acceptance.working-tree: ${PHASE34_WORKTREE_STATUS:?Run harness.py build first}
+    ports:
+      - "127.0.0.1:${PHASE34_WEBSOCKET_PORT}:8096"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8096/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+
+  video-ingest-agent:
+    image: ${PHASE34_IMAGE_AGENT:?Run harness.py build first}
+    build:
+      labels:
+        com.coltrack.acceptance.context-sha256: ${PHASE34_CONTEXT_AGENT:?Run harness.py build first}
+        com.coltrack.acceptance.source-revision: ${PHASE34_SOURCE_REVISION:?Run harness.py build first}
+        com.coltrack.acceptance.built-at: ${PHASE34_BUILD_TIMESTAMP:?Run harness.py build first}
+        com.coltrack.acceptance.working-tree: ${PHASE34_WORKTREE_STATUS:?Run harness.py build first}
+    ports:
+      - "127.0.0.1:${PHASE34_AGENT_PORT}:8098"
+
+volumes: {}

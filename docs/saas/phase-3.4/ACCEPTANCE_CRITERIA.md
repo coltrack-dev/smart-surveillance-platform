@@ -1,6 +1,6 @@
 # Phase 3.4 Acceptance Criteria
 
-Phase 3.4A audit was documentation-only. Phase 3.4B code and focused tests are present; Phase 3.4C.2 passes the current-source AUTH-01—09 runtime matrix, but the broader Phase 3.4B acceptance remains open pending any remaining route/revocation and secret-redaction evidence. Phase 3.4C code and focused tests are present; mandatory Kafka/runtime criteria remain unresolved. Later phase criteria remain proposed.
+Phase 3.4A audit was documentation-only. Phase 3.4B implementation and current-source AUTH-01—09 runtime matrix pass; broader B acceptance remains open pending any remaining route/revocation and secret-redaction evidence. Phase 3.4C implementation/focused tests are present; C.3 harness ENV-01—10 pass, while application lifecycle/Kafka/DLT acceptance remains unresolved. Later phase criteria remain proposed.
 
 ## Agent authentication
 
@@ -97,6 +97,27 @@ Current-source image: tag `surveillance/video-ingest-agent:phase34c2-acceptance-
 Streaming mode is explicitly `required` in `docker-compose.streaming.yml`, and source defaults to `required`; demo Surveillance explicitly chooses `legacy` and retains its existing local token default. Explicit legacy with no token remains a warned compatibility option; the two deployment modes intentionally have different policy requirements. Startup reads token only from `AGENT_API_TOKEN`; Dockerfile does not bake in a token or token file. An equivalent Compose `run -e AGENT_API_TOKEN=` probe against the old image printed only `AGENT_API_TOKEN=present-empty` and `AGENT_AUTH_MODE=required`, confirming that the CLI override does pass an empty value. The original C1 `--rm` container is gone, so its exact runtime environment cannot be independently inspected; the stale binary predates validation regardless.
 
 The matrix is a focused startup/auth acceptance, not full Phase 3.4B closure. Existing focused Rust tests remain historical PASS and were not rerun because source did not change. No Kafka acceptance was performed. Streaming remains private and Phase 3.4C/Phase 3.4 remain open.
+
+## Phase 3.4C.3 — reproducible runtime acceptance harness (2026-11-29 local)
+
+**ENV-01—10: PASS on the final harness/Compose configuration.** Evidence is on the host at `/tmp/phase34c3-acceptance/evidence.jsonl`, final run lines 59—68. Timestamps are UTC 2026-11-28 20:55:48—20:56:43. Source revision was `521edaf667fc726b4038e2b6427275f84f1b0a36`; relevant app build inputs were clean. Image IDs, content fingerprints, unique tags and build metadata are in `images.json` and repeated in each scenario record.
+
+| ID | Preconditions | Expected | Observed | Evidence | Status |
+|---|---|---|---|---|---|
+| ENV-01 | Generated project, synthetic env file, isolated volumes | Kafka, Keycloak realm discovery and Streaming PostgreSQL ready | All three probes ready; 21.786 s | `evidence.jsonl:59` | PASSED |
+| ENV-02 | ENV-01 ready; five current-source images | Identity, Camera, Stream, WebSocket and Ingest Agent report operational readiness | All five ready; Camera readiness was a protected read-only route returning its expected 401 because Camera has no Actuator; 16.145 s | `evidence.jsonl:60` | PASSED |
+| ENV-03 | Five unique content-addressed images built/reused | Running containers use image IDs with matching source fingerprint/revision labels | All five IDs/fingerprint labels matched; 0.977 s | `evidence.jsonl:61`, `images.json` | PASSED |
+| ENV-04 | Isolated Keycloak/Identity available | Tenant A/B, user A/B and active OWNER memberships provisioned through supported APIs | Two separate identities, tenants and OWNER memberships returned; token values not saved; 1.373 s | `evidence.jsonl:62`, `fixtures.json` (identifiers only) | PASSED |
+| ENV-05 | ENV-04 fixture IDs | Cameras persist under their matching tenants and owners | Read-only SQL verified Camera A/Tenant A and Camera B/Tenant B plus OWNER rows; 0.624 s | `evidence.jsonl:63` | PASSED |
+| ENV-06 | Test users and direct-grant client exist | Both users obtain valid tenant access tokens accepted by Identity | Both Identity membership endpoints returned 200; token values not persisted; 0.015 s | `evidence.jsonl:64` | PASSED |
+| ENV-07 | Isolated Kafka ready | Acceptance utility publishes and consumes one filtered record | One record with v1 headers was read; eventId and correlationId matched. This is not application lifecycle acceptance; 28.869 s | `evidence.jsonl:65` | PASSED |
+| ENV-08 | User A token and Tenant A fixture | Authenticated STOMP CONNECT and authorized tenant subscription are established | `/ws` CONNECTED; Tenant A camera-status SUBSCRIBE submitted and socket remained stable for 1.5 s. No application message was published/delivery tested; simple broker did not provide a receipt; 2.737 s | `evidence.jsonl:66` | PASSED |
+| ENV-09 | ENV-04/05 fixtures exist | Re-running fixture provisioning is safe/idempotent | Stable user/tenant/Camera IDs returned; Camera Idempotency-Key reused; no duplicate ownership rows; 0.283 s | `evidence.jsonl:67` | PASSED |
+| ENV-10 | Dedicated project containers have been used | Stop only this project, preserve volumes and other running states | 10 project containers stopped; unrelated state unchanged; 3.489 s | `evidence.jsonl:68` | PASSED |
+
+Final optional Search/Recording/OpenSearch Compose configuration passed `docker compose ... config -q` but was not built or started. The final smoke containers were removed by `runtime.py cleanup`; the four generated Streaming/Kafka/Keycloak volumes and five uniquely tagged app images remain for reuse. The pre-existing `phase33b1-saas-acceptance-dashboard-it` project remained running and unchanged. Earlier harness failures and corrected causes remain in the evidence log and `RUNTIME_ACCEPTANCE_HARNESS.md`; they do not replace the final passing attempt.
+
+ENV-07 proves Kafka utility operation only; ENV-08 proves authenticated connection/subscription stability only. Kafka application event compatibility, tenant mismatch/missing/partial/unsupported event handling, consumer retry/DLT, cross-tenant message delivery, lifecycle correlation, media pipeline behavior and legacy Surveillance runtime were **NOT RUN**. Phase 3.4C and Phase 3.4 remain open. Phase 3.4B closure status is unchanged by C.3.
 
 ## Audit execution record
 

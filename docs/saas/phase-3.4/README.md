@@ -1,6 +1,6 @@
 # Phase 3.4A — Async and Media Isolation Architecture Audit
 
-**Phase 3.4A audit complete. Phase 3.4B implementation and AUTH-01—09 current-source runtime matrix pass; overall B closure remains open. Phase 3.4C implementation/focused tests complete; runtime acceptance remains open. Phase 3.4C.1 fixed Search compilation; its mandatory real-broker lifecycle, tenant and DLT matrix remains unaccepted.** C2 traced the earlier empty-token startup observation to an image built before the auth implementation; current-source image rejected missing, empty and whitespace-only tokens before listener binding. Detailed evidence is in the acceptance criteria and test inventory. The original 3.4A audit below records its read-only baseline; later phase status and evidence are tracked in the implementation plan, acceptance criteria and test inventory.
+**Phase 3.4A audit complete. Phase 3.4B and its current-source AUTH-01—09 runtime matrix pass; overall B closure remains open. Phase 3.4C implementation/focused tests are complete; the application lifecycle/Kafka/DLT acceptance remains open. Phase 3.4C.1 recovered Search compilation, C.2 passed the current-source agent auth matrix, and C.3 delivered a reusable harness with ENV-01—10 PASS.** The C.3 run was loopback-only and isolated; it proves harness readiness, not application lifecycle fanout, retries/DLT, tenant cross-delivery or Surveillance runtime acceptance. Streaming remains private. Detailed evidence is in the acceptance criteria and test inventory. The original 3.4A audit below records its read-only baseline; later phase status and evidence are tracked in the implementation plan, acceptance criteria and test inventory.
 
 ## Scope and method
 
@@ -31,6 +31,7 @@ Reviewed the repository instructions, Phase 3 roadmap, security boundaries, iden
 - [Target architecture](TARGET_ARCHITECTURE.md)
 - [Implementation plan](IMPLEMENTATION_PLAN.md)
 - [Acceptance criteria](ACCEPTANCE_CRITERIA.md)
+- [Runtime acceptance harness](RUNTIME_ACCEPTANCE_HARNESS.md)
 
 ## Baselines and constraints
 
