@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.UUID;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class CameraStatusTenantEventTest {
     @Test
@@ -27,7 +28,11 @@ class CameraStatusTenantEventTest {
 
         verify(cameras).updateStatus(eq(cameraId), eq(tenantId), eq(CameraStatus.ONLINE), isNull(), any());
         verify(cameras, never()).updateStatus(eq(cameraId), eq(CameraStatus.ONLINE), any(), any());
-        verify(kafka).send(eq(WebSocketTopics.CAMERA_EVENTS), eq(cameraId.toString()), any(CameraStatusEventWs.class));
+        org.mockito.ArgumentCaptor<org.apache.kafka.clients.producer.ProducerRecord<String, Object>> record =
+                org.mockito.ArgumentCaptor.forClass(org.apache.kafka.clients.producer.ProducerRecord.class);
+        verify(kafka).send(record.capture());
+        assertEquals(WebSocketTopics.CAMERA_EVENTS, record.getValue().topic());
+        assertEquals(tenantId.toString(), new String(record.getValue().headers().lastHeader("tenantId").value()));
     }
 
     @Test

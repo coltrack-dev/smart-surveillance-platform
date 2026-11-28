@@ -10,6 +10,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import com.coltrack.kafka.KafkaEventMetadata;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.record.TimestampType;
 import static org.mockito.Mockito.*;
 
 class WebSocketEventTenantRoutingTest {
@@ -69,6 +72,24 @@ class WebSocketEventTenantRoutingTest {
         verify(broker).convertAndSend("/topic/cameras/status", cameraEvent);
         verify(broker).convertAndSend("/topic/streams", streamEvent);
         verifyNoInteractions(lookup);
+    }
+
+    @Test
+    void versionedWebSocketEventsRequirePersistedOwnerToMatchTenantClaim() {
+        UUID cameraId = UUID.randomUUID(), owner = UUID.randomUUID(), forged = UUID.randomUUID();
+        CameraTenantLookup lookup = mock(CameraTenantLookup.class);
+        when(lookup.findAssignedTenant(cameraId)).thenReturn(Optional.of(owner));
+        SimpMessagingTemplate broker = mock(SimpMessagingTemplate.class);
+        CameraStatusEventListener listener = cameraListener(broker, lookup, "oidc");
+        CameraStatusEventWs payload = new CameraStatusEventWs(cameraId, "ONLINE", null, Instant.now());
+        var metadata = KafkaEventMetadata.create(payload, cameraId, forged, null, payload.changedAt(), "corr");
+        var produced = KafkaEventMetadata.record("camera.websocket.events", cameraId.toString(), payload, metadata);
+
+        listener.onCameraStatusEvent(new ConsumerRecord<>(produced.topic(), 0, 0L, 0L, TimestampType.CREATE_TIME,
+                -1, -1, produced.key(), produced.value(), produced.headers(), Optional.empty()));
+
+        verify(lookup).findAssignedTenant(cameraId);
+        verifyNoInteractions(broker);
     }
 
     @SuppressWarnings("unchecked")

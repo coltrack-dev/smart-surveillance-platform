@@ -1,6 +1,6 @@
 # Phase 3.4 Acceptance Criteria
 
-Phase 3.4A audit was documentation-only. Phase 3.4B implementation is now present; the criteria below remain acceptance gates until actual results are recorded. Criteria for 3.4C and later remain proposed.
+Phase 3.4A audit was documentation-only. Phase 3.4B code is present; the targeted runtime probes below are partial and do not close its acceptance. Phase 3.4C code and focused tests are present; mandatory Kafka/runtime criteria remain unresolved. Later phase criteria remain proposed.
 
 ## Agent authentication
 
@@ -29,7 +29,9 @@ Phase 3.4A audit was documentation-only. Phase 3.4B implementation is now presen
 
 ## Kafka and async processing
 
-- Old and new contract versions deserialize during rollout; unknown future version is rejected or quarantined, not silently misrouted.
+- Headerless legacy and v1 events deserialize during rollout; lifecycle JSON payload shapes are unchanged and Jackson round-trip is tested. Unsupported future versions are rejected without echoing values and use bounded retry/DLT; broker DLT delivery remains unverified.
+- Deploy dual-read consumers before v1 producers; old consumers receive unchanged JSON and ignore additive headers. Keep headerless Surveillance compatibility.
+- V1 metadata has eventId, matching eventType/resourceId, schemaVersion=1, eventCreatedAt and correlationId; tenantId is present for Streaming tenant-owned events, and causationId links derived events where available.
 - Forged tenant claim, missing tenant, unknown Camera, unassigned legacy Camera, duplicate event and out-of-order event are covered; ownership always comes from persisted Camera state.
 - Retry bounds, DLT topic, retained original metadata, alert visibility and authorized replay are proven for each changed listener.
 - Duplicates do not duplicate externally visible work; DLQ replay is safe and redacts source URL/tokens.
@@ -44,6 +46,39 @@ Phase 3.4A audit was documentation-only. Phase 3.4B implementation is now presen
 - Kafka consumers: forged/missing tenant, duplicate/out-of-order, retry-to-DLT behavior in isolated Kafka, and replay idempotency.
 - Playback: existing PUBLIC/PRIVATE HTTP isolation methods focused to changed path-resolution code, plus quota enforcement.
 - MediaMTX integration: isolated Compose project only, exact ACL/rotation and unrelated-stream continuity. This integration may be resource intensive and needs separate approval if broad; no existing deployment resources.
+
+## Phase 3.4C focused execution record
+
+- PASS: `KafkaEventMetadataTest` (4 methods): v1 metadata and unchanged Jackson payload round-trip; legacy correlation-only parsing; hard-coded legacy JSON deserialization; unsupported/partial metadata safe rejection.
+- PASS: `CameraEventsConsumerTenantTest` (4 methods): legacy unscoped deletion, forged claim rejection, matching v1 claim accepted, missing v1 tenant rejected.
+- PASS: `WebSocketEventTenantRoutingTest` (5 methods): persisted owner routing, tenant mismatch rejection, redaction, unknown/unassigned drops, Surveillance global fanout.
+- PASS: `CameraStatusTenantEventTest` (2 methods): persisted owner mutation and tenant header publishing; unassigned Camera remains unchanged.
+- PASS: `StreamManagerLeaseTest` (5 methods, including `lifecycleEventCarriesSessionTenantCorrelationAndCausationHeaders`): emitted lifecycle record contains the session tenant, inherited correlation, source causation and schema version; existing shared lease behavior remains passing.
+- Production compilation passed for common-kafka, Camera, Stream and WebSocket source. Search Service compilation was attempted but is blocked by the repository's unresolved `com.coltrack.kafka.KafkaProducerConfig`; this is unrelated to this change. Search DLT logger code is not independently compiled.
+- NOT RUN: live Kafka rollout, broker retry/DLT verification, end-to-end trace, duplicate/out-of-order delivery and runtime Surveillance check. Phase 3.4B runtime acceptance remains pending.
+
+## Phase 3.4C.1 runtime acceptance record (2026-11-29)
+
+Runtime resources were created under the isolated Compose project `phase34c1-runtime`, using test-only credentials, a dedicated Kafka broker and fresh dedicated PostgreSQL volumes. The project containers were stopped after the checks; volumes were preserved. The existing Surveillance and other Compose projects were not modified. The streaming application migrations below were applied only to this newly created database.
+
+| Scenario | Preconditions | Expected | Observed / evidence | Status |
+|---|---|---|---|---|
+| C1-BUILD | Current source and isolated infra | Changed services compile | Identity, Camera, Stream, WebSocket and Search `bootJar` tasks completed successfully; Search stale import fix is included | PASSED |
+| C1-AUTH-HTTP | Isolated streaming agent image and dummy bearer | health/readiness public; protected endpoint denies missing/wrong bearer and accepts correct bearer; authorized start/stop works | `/health` and `/ready` returned 200; pipeline list returned 401 without and with wrong bearer, 200 with configured bearer; a loopback-invalid RTSP pipeline returned 401 without bearer, 202 with bearer, then authorized DELETE returned 200 | PASSED (HTTP subset) |
+| C1-AUTH-EMPTY-START | Fresh isolated agent with required mode and empty token | Process exits before listener bind with configuration error | One-off container logged `video ingest agent started` despite empty-token override; local image/runtime did not demonstrate fail-closed startup. This is a failed acceptance observation, not proof about source-built image | FAILED / investigate image provenance and env override |
+| C1-AUTH-SECRET | Agent errors/logs and responses | No secret values disclosed | No secret was printed in captured command output; full log-redaction matrix not exercised | NOT RUN |
+| C1-A-LEGACY | Live camera lifecycle consumer and persisted owner | Headerless event deserializes and legacy flow works | Broker and apps became available, but no lifecycle event was published; no persisted camera fixture was provisioned | NOT RUN |
+| C1-B-V1 | Persisted tenant-owned camera and live consumers | V1 headers validated, correlation propagated and JSON unchanged | No v1 lifecycle event was published | NOT RUN |
+| C1-C-OLD-CONSUMERS | Unchanged Search and Recording consumers against real broker | Existing JSON remains consumable with additive headers | Search requires OpenSearch, which is not present in the maintained Streaming Compose set; Recording was not started. No compatibility record was delivered | BLOCKED |
+| C1-TENANT | Two persisted tenants/cameras, Kafka producers, authenticated WS clients | Correct claim routes to owner; mismatch/missing/partial/unsupported claims rejected without cross-tenant side effect | WebSocket application started with health 200 on a local port, but no tenant fixtures, signed clients, events or STOMP subscriptions were provisioned; an initial attempt with an incorrect DB role failed and was superseded by a successful health-only startup | NOT RUN |
+| C1-LIFECYCLE | Camera → Stream → agent → Stream event → WS | Event metadata and causal continuity observed end-to-end | Services compiled and connected to isolated Kafka; no source camera event / media pipeline / lifecycle record trace was run | NOT RUN |
+| C1-RETRY-DLT | Live listener and deterministic poison record | One initial attempt, 3 bounded retries ~1s apart, then corresponding DLT; next valid record processes; DLT retains original payload; app logs redact values | No poison or subsequent valid record was published; no DLT evidence captured | NOT RUN |
+| C1-WS | Two authorized browser/STOMP clients and persisted tenants | Tenant-specific delivery, no cross-tenant delivery; Surveillance destination preserved | Runtime listener started, but no authorized clients or messages were used | NOT RUN |
+| C1-SURVEILLANCE | Isolated Surveillance runtime and legacy fixture | Existing legacy route and behavior remain functional | Surveillance environment was intentionally not started or modified | NOT RUN |
+
+The Search Service compile blocker was corrected by removing the stale `KafkaProducerConfig` import/`@Import`: Git history shows the class was deleted earlier, and Search has no ordinary producer use. `KafkaErrorHandlerConfig` remains imported and supplies its own producer factory/template for DLT handling. The dedicated `:services:search-service:compileJava` task and subsequent Search `bootJar` both passed. Runtime DLT publication and its secret-safe application logging were not verified here.
+
+The Kafka acceptance is incomplete. Do not close Phase 3.4C or Phase 3.4 as part of C1. Phase 3.4B also remains open; only its listed HTTP subset passed, while empty-token runtime behavior did not meet the expectation.
 
 ## Audit execution record
 

@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.kafka.core.KafkaTemplate;
+import com.coltrack.kafka.KafkaEventMetadata;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -97,15 +98,13 @@ public class CameraStatusScheduler {
         );
 
 
-        kafkaTemplate.send(
-                KafkaTopics.CAMERA_EVENTS,
-                camera.getId().toString(),
-                new CameraStatusChangedEvent(
+        CameraStatusChangedEvent event = new CameraStatusChangedEvent(
                         camera.getId(),
                         CameraStatus.OFFLINE.name(),
                         now
-                )
-        );
+                );
+        kafkaTemplate.send(KafkaEventMetadata.record(KafkaTopics.CAMERA_EVENTS, camera.getId().toString(), event,
+                KafkaEventMetadata.create(event, camera.getId(), camera.getTenantId(), null, now)));
 
     }
 

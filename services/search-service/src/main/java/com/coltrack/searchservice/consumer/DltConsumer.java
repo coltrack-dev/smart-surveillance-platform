@@ -5,7 +5,6 @@ import com.coltrack.kafka.KafkaTopics;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.kafka.annotation.KafkaListener;
-import org.springframework.kafka.annotation.TopicPartition;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -29,22 +28,20 @@ public class DltConsumer {
                 partition={}
                 offset={}
                 key={}
-                value={}
+                value=<redacted>
                 """,
                 record.topic(),
                 record.partition(),
                 record.offset(),
-                record.key(),
-                record.value()
+                record.key()
         );
 
 
         record.headers()
                 .forEach(header ->
                         log.error(
-                                "header {}={}",
-                                header.key(),
-                                new String(header.value())
+                        "header {}=<redacted>",
+                        header.key()
                         )
                 );
     }

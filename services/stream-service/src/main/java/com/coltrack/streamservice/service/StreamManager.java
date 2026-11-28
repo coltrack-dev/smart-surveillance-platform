@@ -1,6 +1,8 @@
 package com.coltrack.streamservice.service;
 
 import com.coltrack.kafka.KafkaTopics;
+import com.coltrack.kafka.KafkaEventMetadata;
+import com.coltrack.kafka.KafkaHeaders;
 import com.coltrack.streamservice.client.CameraClient;
 import com.coltrack.streamservice.client.IngestAgentClient;
 import com.coltrack.streamservice.client.MediaHlsClient;
@@ -42,6 +44,7 @@ import com.coltrack.events.StreamFailedEvent;
 import com.coltrack.events.StreamReconnectingEvent;
 
 import java.time.Instant;
+import org.slf4j.MDC;
 
 /**
  * Manages camera streams lifecycle.
@@ -103,6 +106,12 @@ public class StreamManager implements StreamListener {
     }
 
     public synchronized StreamSession acquire(UUID cameraId, UUID tenantId, String consumerId, String consumerType) {
+        return acquire(cameraId, tenantId, consumerId, consumerType, null, null);
+    }
+
+    public synchronized StreamSession acquire(UUID cameraId, UUID tenantId, String consumerId, String consumerType,
+            String correlationId, UUID causationId) {
+        if (correlationId == null || correlationId.isBlank()) correlationId = MDC.get(KafkaHeaders.CORRELATION_ID);
         if (consumerId == null || consumerId.isBlank() || consumerId.length() > 160) {
             throw new IllegalArgumentException("consumerId must contain 1 to 160 characters");
         }
@@ -110,7 +119,7 @@ public class StreamManager implements StreamListener {
             throw new IllegalStateException("Tenant context is required for Streaming stream leases");
         }
         leaseRepository.acquire(cameraId, tenantId, consumerId, consumerType);
-        return ensureWorker(cameraId, tenantId);
+        return ensureWorker(cameraId, tenantId, correlationId, causationId);
     }
 
     private StreamSession ensureWorker(UUID cameraId) {
@@ -118,6 +127,10 @@ public class StreamManager implements StreamListener {
     }
 
     private StreamSession ensureWorker(UUID cameraId, UUID tenantId) {
+        return ensureWorker(cameraId, tenantId, null, null);
+    }
+
+    private StreamSession ensureWorker(UUID cameraId, UUID tenantId, String correlationId, UUID causationId) {
         StreamSession existing = sessions.get(cameraId);
         if (existing != null) {
             /*
@@ -142,6 +155,9 @@ public class StreamManager implements StreamListener {
                 .rtspUrl(camera.rtspUrl())
                 .videoProcessingMode(camera.videoProcessingMode())
                 .status(StreamStatus.STARTING)
+                .tenantId(tenantId)
+                .correlationId(correlationId)
+                .causationId(causationId)
                 .agentManaged(ingestAgentProperties.isEnabled())
                 .build();
         if (session.isAgentManaged()) session.setHlsUrl(ingestAgentProperties.publicHlsUrl(cameraId));
@@ -218,10 +234,14 @@ public class StreamManager implements StreamListener {
     }
 
     public synchronized void reconcileAutoStart(UUID cameraId, UUID tenantId) {
+        reconcileAutoStart(cameraId, tenantId, null, null);
+    }
+
+    public synchronized void reconcileAutoStart(UUID cameraId, UUID tenantId, String correlationId, UUID causationId) {
         CameraDto camera = tenantId == null ? cameraClient.findById(cameraId) : cameraClient.findById(cameraId, tenantId);
         if (camera.autoStart()) {
-            if (tenantId == null) acquire(cameraId, CAMERA_AUTO_START_CONSUMER_ID, CAMERA_AUTO_START_CONSUMER_TYPE);
-            else acquire(cameraId, tenantId, CAMERA_AUTO_START_CONSUMER_ID, CAMERA_AUTO_START_CONSUMER_TYPE);
+            acquire(cameraId, tenantId, CAMERA_AUTO_START_CONSUMER_ID, CAMERA_AUTO_START_CONSUMER_TYPE,
+                    correlationId, causationId);
         } else {
             if (tenantId == null) release(cameraId, CAMERA_AUTO_START_CONSUMER_ID);
             else release(cameraId, tenantId, CAMERA_AUTO_START_CONSUMER_ID);
@@ -354,12 +374,9 @@ public class StreamManager implements StreamListener {
                         Instant.now()
                 );
 
-        publishEvent(
-                event,
-                cameraId
-        );
+        publishEvent(event, session);
 
-        streamWebSocketPublisher.onStreamStarted(event);
+        streamWebSocketPublisher.onStreamStarted(event, session.getTenantId(), session.getCorrelationId());
     }
 
 
@@ -382,12 +399,9 @@ public class StreamManager implements StreamListener {
                         Instant.now()
                 );
 
-        publishEvent(
-                event,
-                cameraId
-        );
+        publishEvent(event, session);
 
-        streamWebSocketPublisher.onStreamStopped(event);
+        streamWebSocketPublisher.onStreamStopped(event, session.getTenantId(), session.getCorrelationId());
     }
 
 
@@ -419,12 +433,9 @@ public class StreamManager implements StreamListener {
                         Instant.now()
                 );
 
-        publishEvent(
-                event,
-                cameraId
-        );
+        publishEvent(event, session);
 
-        streamWebSocketPublisher.onStreamFailed(event);
+        streamWebSocketPublisher.onStreamFailed(event, session.getTenantId(), session.getCorrelationId());
     }
 
 
@@ -452,12 +463,9 @@ public class StreamManager implements StreamListener {
                         Instant.now()
                 );
 
-        publishEvent(
-                event,
-                cameraId
-        );
+        publishEvent(event, session);
 
-        streamWebSocketPublisher.onStreamReconnecting(event);
+        streamWebSocketPublisher.onStreamReconnecting(event, session.getTenantId(), session.getCorrelationId());
     }
 
     /**
@@ -468,8 +476,9 @@ public class StreamManager implements StreamListener {
      */
     private void publishEvent(
             Object event,
-            UUID cameraId
+            StreamSession session
     ) {
+        UUID cameraId = session.getCameraId();
 
         log.debug(
                 "Publishing stream event={} camera={}",
@@ -477,11 +486,13 @@ public class StreamManager implements StreamListener {
                 cameraId
         );
 
-        kafkaTemplate.send(
-                KafkaTopics.STREAM_EVENTS,
-                cameraId.toString(),
-                event
-        ).whenComplete(
+        Instant createdAt = event instanceof StreamStartedEvent e ? e.startedAt()
+                : event instanceof StreamStoppedEvent e ? e.stoppedAt()
+                : event instanceof StreamFailedEvent e ? e.failedAt()
+                : event instanceof StreamReconnectingEvent e ? e.reconnectingAt() : Instant.now();
+        var metadata = KafkaEventMetadata.create(event, cameraId, session.getTenantId(), session.getCausationId(),
+                createdAt, session.getCorrelationId());
+        kafkaTemplate.send(KafkaEventMetadata.record(KafkaTopics.STREAM_EVENTS, cameraId.toString(), event, metadata)).whenComplete(
                 (result, error) -> {
 
                     if (error != null) {

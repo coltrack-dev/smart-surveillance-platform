@@ -12,6 +12,8 @@ import com.coltrack.streamservice.websocket.StreamWebSocketPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.header.Header;
 
 import java.lang.reflect.Field;
 import java.util.Map;
@@ -25,6 +27,7 @@ import static org.mockito.Mockito.*;
 class StreamManagerLeaseTest {
     private StreamConsumerLeaseRepository leases;
     private StreamManager manager;
+    private KafkaTemplate<String, Object> kafka;
     private Map<UUID, StreamSession> sessions;
     private UUID cameraId;
     private StreamSession active;
@@ -33,8 +36,9 @@ class StreamManagerLeaseTest {
     @SuppressWarnings("unchecked")
     void setUp() throws Exception {
         leases = mock(StreamConsumerLeaseRepository.class);
+        kafka = mock(KafkaTemplate.class);
         manager = new StreamManager(
-                mock(CameraClient.class), mock(HlsService.class), mock(KafkaTemplate.class),
+                mock(CameraClient.class), mock(HlsService.class), kafka,
                 mock(StreamMetricsService.class), mock(RtspStreamProperties.class),
                 mock(IngestAgentProperties.class), mock(IngestAgentClient.class),
                 mock(MediaHlsClient.class), mock(StreamWebSocketPublisher.class), leases);
@@ -86,9 +90,33 @@ class StreamManagerLeaseTest {
                     .toList();
             for (var task : tasks) assertSame(active, task.get());
         }
-        verify(leases, times(count)).acquire(eq(cameraId), anyString(), eq("TEST"));
+        verify(leases, times(count)).acquire(eq(cameraId), isNull(), anyString(), eq("TEST"));
         verifyNoInteractions(findCameraClient());
         assertSame(active, sessions.get(cameraId));
+    }
+
+    @Test
+    void lifecycleEventCarriesSessionTenantCorrelationAndCausationHeaders() {
+        UUID tenantId = UUID.randomUUID(), causeId = UUID.randomUUID();
+        active.setTenantId(tenantId);
+        active.setCorrelationId("request-correlation");
+        active.setCausationId(causeId);
+        when(kafka.send(any(ProducerRecord.class))).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(null));
+
+        manager.started(active);
+
+        org.mockito.ArgumentCaptor<ProducerRecord<String, Object>> record =
+                org.mockito.ArgumentCaptor.forClass(ProducerRecord.class);
+        verify(kafka).send(record.capture());
+        assertEquals(tenantId.toString(), header(record.getValue(), "tenantId"));
+        assertEquals("request-correlation", header(record.getValue(), "correlationId"));
+        assertEquals(causeId.toString(), header(record.getValue(), "causationId"));
+        assertEquals("1", header(record.getValue(), "schemaVersion"));
+    }
+
+    private static String header(ProducerRecord<?, ?> record, String name) {
+        Header header = record.headers().lastHeader(name);
+        return header == null ? null : new String(header.value(), java.nio.charset.StandardCharsets.UTF_8);
     }
 
     private CameraClient findCameraClient() throws Exception {

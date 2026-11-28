@@ -1,6 +1,6 @@
 # Phase 3.4A — Async and Media Isolation Architecture Audit
 
-**Audit status: Phase 3.4A complete. Phase 3.4 implementation: not started.** This is a read-only audit of the latest committed source (`2957ff7`, 2026-11-29) and documented Phase 3.2D/3.3 evidence. It makes no claim that untested runtime behavior has been verified.
+**Phase 3.4A audit complete. Phase 3.4B implementation complete; runtime acceptance remains open. Phase 3.4C implementation/focused tests complete; runtime acceptance remains open. Phase 3.4C.1 fixed Search compilation and performed only partial runtime probes; the mandatory real-broker lifecycle, tenant and DLT matrix is not accepted.** The original 3.4A audit below records its read-only baseline; later phase status and evidence are tracked in the implementation plan, acceptance criteria and test inventory. This document makes no claim that untested runtime behavior has been verified.
 
 ## Scope and method
 
@@ -19,7 +19,7 @@ Reviewed the repository instructions, Phase 3 roadmap, security boundaries, iden
 - Stream Service derives the MediaMTX path and HLS URL from Camera UUID only. Streaming's current MediaMTX regex authorizes every UUID-shaped path to shared publish and read principals; it is not tenant-aware. API and protected HLS authorization mitigate ordinary user access, but the media namespace/credential boundary itself does not encode tenant ownership.
 - StreamManager is synchronized and keyed by Camera UUID, keeps one active worker/session per camera in a process, and consumer leases share it. The Rust manager separately allows one pipeline per Camera UUID in that agent process. This supports one pipeline per camera under the tested/normal single-instance assumptions; cross-replica fencing and restart races are not proven.
 - The Phase 3.4A audit found that an absent token disabled Rust agent auth. Phase 3.4B changes the default to required and retains unauthenticated compatibility only under explicit `AGENT_AUTH_MODE=legacy`; focused test and runtime status is tracked in `docs/TEST_INVENTORY.md`.
-- Camera deletion handling in Streaming looks up persisted Camera ownership and uses that owner for cleanup; a forged event tenant claim is not trusted. Other event families remain inconsistent: some include tenant IDs, some version fields, and most omit tenant, correlation, causation and idempotency metadata.
+- Camera deletion handling in Streaming looks up persisted Camera ownership. Phase 3.4C adds v1 Kafka headers to the agreed Camera/Stream lifecycle and status fanout path; claims are compared with persisted owner. Other event families remain outside scope and retain their prior inconsistency.
 - Shared Kafka error handling retries three times with a fixed one-second backoff and publishes to `<topic>.DLT`; this is not a uniform, operationally evidenced retry/DLQ policy, and topic provisioning/monitoring/retention are not established by these source findings.
 
 ## Documents

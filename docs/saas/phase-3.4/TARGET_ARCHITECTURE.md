@@ -25,7 +25,7 @@ Near term: mandatory shared bearer in Streaming, explicit compatibility mode in 
 
 ## Async contracts
 
-Use an additive JSON event envelope with schema version, event ID, timestamp, producer, correlation and optional causation metadata. Preserve existing fields and consumers during transition; dual-read old records where needed. Keep tenant claim as routing hint only. Consumer must resolve resource owner from persisted source before side effects or tenant fanout. Make handlers idempotent; add topic-specific bounded retries and provisioned DLT with monitoring/replay controls. A schema registry or broker replacement is not required for this incremental phase.
+Phase 3.4C implements an additive Kafka-header metadata convention for Camera/Stream lifecycle and tenant-facing status fanout: event ID/type, schema version, resource ID, optional tenant claim, correlation ID, optional causation ID and creation time. JSON payloads and topic names remain unchanged so old Jackson consumers continue deserializing existing fields and ignore metadata headers. Headerless legacy events remain supported; partial header sets and unsupported versions are explicit failures handled by the existing bounded retry/DLT configuration. Keep tenant claim as a routing consistency hint only. Consumers must resolve resource owner from persisted state before side effects or tenant fanout. Existing idempotent behavior is preserved, but no universal dedupe/outbox or topic-specific retry redesign is introduced in this phase.
 
 ## Stream ownership and restart
 

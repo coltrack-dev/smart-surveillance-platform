@@ -17,6 +17,15 @@ public class StreamSession {
 
     private UUID cameraId;
 
+    @JsonIgnore
+    private UUID tenantId;
+
+    @JsonIgnore
+    private String correlationId;
+
+    @JsonIgnore
+    private UUID causationId;
+
 
     /**
      * Источник RTSP камеры.

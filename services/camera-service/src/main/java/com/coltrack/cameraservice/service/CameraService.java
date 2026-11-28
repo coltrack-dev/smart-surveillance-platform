@@ -24,6 +24,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.kafka.core.KafkaTemplate;
+import com.coltrack.kafka.KafkaEventMetadata;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
@@ -167,9 +168,12 @@ public class CameraService {
         if (tenantId != null && idempotencyRepository != null && keyHash != null)
             idempotencyRepository.save(tenantId, keyHash, fingerprint, camera.getId());
 
-        Runnable publish = () -> kafkaTemplate.send(KafkaTopics.CAMERA_EVENTS,
-                camera.getId().toString(), new CameraRegisteredEvent(camera.getId(), camera.getName(), "",
-                        camera.getRtspUrl(), camera.isAutoStart(), camera.getCreatedAt(), camera.getTenantId()));
+        CameraRegisteredEvent registered = new CameraRegisteredEvent(camera.getId(), camera.getName(), "",
+                camera.getRtspUrl(), camera.isAutoStart(), camera.getCreatedAt(), camera.getTenantId());
+        var metadata = KafkaEventMetadata.create(registered, camera.getId(), camera.getTenantId(), null,
+                camera.getCreatedAt());
+        Runnable publish = () -> kafkaTemplate.send(KafkaEventMetadata.record(KafkaTopics.CAMERA_EVENTS,
+                camera.getId().toString(), registered, metadata));
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override public void afterCommit() { publish.run(); }
@@ -296,10 +300,7 @@ public class CameraService {
         repository.save(camera);
 
 
-        kafkaTemplate.send(
-                KafkaTopics.CAMERA_EVENTS,
-                camera.getId().toString(),
-                new CameraUpdatedEvent(
+        CameraUpdatedEvent updated = new CameraUpdatedEvent(
                         camera.getId(),
                         camera.getName(),
                         lbsLocation != null
@@ -308,8 +309,9 @@ public class CameraService {
                         camera.getRtspUrl(),
                         Instant.now(),
                         camera.getTenantId()
-                )
-        );
+                );
+        kafkaTemplate.send(KafkaEventMetadata.record(KafkaTopics.CAMERA_EVENTS, camera.getId().toString(), updated,
+                KafkaEventMetadata.create(updated, camera.getId(), camera.getTenantId(), null, updated.updatedAt())));
 
 
         return camera;
@@ -348,8 +350,10 @@ public class CameraService {
             throw new IllegalStateException("Camera deletion tombstone store is required for tenant-owned Cameras");
         }
         repository.delete(camera);
-        Runnable publish = () -> kafkaTemplate.send(KafkaTopics.CAMERA_EVENTS, camera.getId().toString(),
-                new CameraDeletedEvent(camera.getId(), deletedAt, camera.getTenantId()));
+        CameraDeletedEvent deleted = new CameraDeletedEvent(camera.getId(), deletedAt, camera.getTenantId());
+        var metadata = KafkaEventMetadata.create(deleted, camera.getId(), camera.getTenantId(), null, deletedAt);
+        Runnable publish = () -> kafkaTemplate.send(KafkaEventMetadata.record(KafkaTopics.CAMERA_EVENTS,
+                camera.getId().toString(), deleted, metadata));
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override public void afterCommit() { publish.run(); }

@@ -3,6 +3,8 @@ package com.coltrack.streamservice.websocket;
 import com.coltrack.events.*;
 import com.coltrack.events.websocket.StreamEventWs;
 import com.coltrack.events.websocket.WebSocketTopics;
+import com.coltrack.kafka.KafkaEventMetadata;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -18,7 +20,7 @@ public class StreamWebSocketPublisher {
     @Value("${app.security.mode:legacy}")
     private String securityMode;
 
-    public void onStreamStarted(StreamStartedEvent event) {
+    public void onStreamStarted(StreamStartedEvent event, UUID tenantId, String correlationId) {
 
         log.info( "onStreamStarted" );
 
@@ -31,15 +33,12 @@ public class StreamWebSocketPublisher {
                         null
                 );
 
-        kafkaTemplate.send(
-                WebSocketTopics.STREAM_EVENTS,
-                event.cameraId().toString(),
-                eventWs
-        );
+        kafkaTemplate.send(KafkaEventMetadata.record(WebSocketTopics.STREAM_EVENTS, event.cameraId().toString(), eventWs,
+                KafkaEventMetadata.create(eventWs, event.cameraId(), tenantId, event.eventId(), event.startedAt(), correlationId)));
 
     }
 
-    public void onStreamStopped(StreamStoppedEvent event) {
+    public void onStreamStopped(StreamStoppedEvent event, UUID tenantId, String correlationId) {
 
         log.info( "onStreamStopped" );
 
@@ -52,14 +51,11 @@ public class StreamWebSocketPublisher {
                         null
                 );
 
-        kafkaTemplate.send(
-                WebSocketTopics.STREAM_EVENTS,
-                event.cameraId().toString(),
-                eventWs
-        );
+        kafkaTemplate.send(KafkaEventMetadata.record(WebSocketTopics.STREAM_EVENTS, event.cameraId().toString(), eventWs,
+                KafkaEventMetadata.create(eventWs, event.cameraId(), tenantId, event.eventId(), event.stoppedAt(), correlationId)));
     }
 
-    public void onStreamFailed(StreamFailedEvent  event) {
+    public void onStreamFailed(StreamFailedEvent  event, UUID tenantId, String correlationId) {
 
         log.info( "onStreamFailed" );
 
@@ -71,14 +67,11 @@ public class StreamWebSocketPublisher {
                         null
                 );
 
-        kafkaTemplate.send(
-                WebSocketTopics.STREAM_EVENTS,
-                event.cameraId().toString(),
-                eventWs
-        );
+        kafkaTemplate.send(KafkaEventMetadata.record(WebSocketTopics.STREAM_EVENTS, event.cameraId().toString(), eventWs,
+                KafkaEventMetadata.create(eventWs, event.cameraId(), tenantId, event.eventId(), event.failedAt(), correlationId)));
     }
 
-    public void onStreamReconnecting(StreamReconnectingEvent  event) {
+    public void onStreamReconnecting(StreamReconnectingEvent  event, UUID tenantId, String correlationId) {
 
         log.info( "onStreamReconnecting" );
 
@@ -90,10 +83,7 @@ public class StreamWebSocketPublisher {
                         null
                 );
 
-        kafkaTemplate.send(
-                WebSocketTopics.STREAM_EVENTS,
-                event.cameraId().toString(),
-                eventWs
-        );
+        kafkaTemplate.send(KafkaEventMetadata.record(WebSocketTopics.STREAM_EVENTS, event.cameraId().toString(), eventWs,
+                KafkaEventMetadata.create(eventWs, event.cameraId(), tenantId, event.eventId(), event.reconnectingAt(), correlationId)));
     }
 }

@@ -5,6 +5,8 @@ import com.coltrack.cameraservice.service.CameraStatusService;
 import com.coltrack.events.*;
 
 import com.coltrack.kafka.KafkaTopics;
+import com.coltrack.kafka.KafkaEventMetadata;
+import org.springframework.beans.factory.annotation.Value;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -29,19 +31,30 @@ public class StreamEventConsumer {
     public void consume(ConsumerRecord<String, Object> record) {
 
         Object event = record.value();
+        KafkaEventMetadata metadata = KafkaEventMetadata.from(record);
         Object cameraId = event instanceof StreamStartedEvent e ? e.cameraId()
                 : event instanceof StreamRecoveredEvent e ? e.cameraId()
                 : event instanceof StreamStoppedEvent e ? e.cameraId()
                 : event instanceof StreamFailedEvent e ? e.cameraId()
                 : event instanceof StreamReconnectingEvent e ? e.cameraId() : "unknown";
         log.info("Received stream event type={} cameraId={}", event.getClass().getSimpleName(), cameraId);
+        if (!metadata.legacy() && (!java.util.Objects.equals(cameraId, metadata.resourceId())
+                || !event.getClass().getSimpleName().equals(metadata.eventType()))) {
+            log.warn("Ignoring stream event with inconsistent metadata cameraId={}", cameraId);
+            return;
+        }
+        if ("oidc".equalsIgnoreCase(securityMode) && !metadata.legacy() && metadata.tenantId() == null) {
+            log.warn("Ignoring versioned stream event without tenant metadata cameraId={}", cameraId);
+            return;
+        }
 
         if (event instanceof StreamStartedEvent e) {
 
             cameraStatusService.updateStatus(
                     e.cameraId(),
                     CameraStatus.ONLINE,
-                    null
+                    null,
+                    metadata
             );
 
 
@@ -50,7 +63,8 @@ public class StreamEventConsumer {
             cameraStatusService.updateStatus(
                     e.cameraId(),
                     CameraStatus.ONLINE,
-                    null
+                    null,
+                    metadata
             );
 
 
@@ -59,7 +73,8 @@ public class StreamEventConsumer {
             cameraStatusService.updateStatus(
                     e.cameraId(),
                     CameraStatus.OFFLINE,
-                    null
+                    null,
+                    metadata
             );
 
 
@@ -68,7 +83,8 @@ public class StreamEventConsumer {
             cameraStatusService.updateStatus(
                     e.cameraId(),
                     CameraStatus.ERROR,
-                    e.reason()
+                    e.reason(),
+                    metadata
             );
 
 
@@ -77,7 +93,8 @@ public class StreamEventConsumer {
             cameraStatusService.updateStatus(
                     e.cameraId(),
                     CameraStatus.ERROR,
-                    "Reconnecting"
+                    "Reconnecting",
+                    metadata
             );
 
 
@@ -89,4 +106,7 @@ public class StreamEventConsumer {
             );
         }
     }
+
+    @Value("${app.security.mode:legacy}")
+    private String securityMode = "legacy";
 }

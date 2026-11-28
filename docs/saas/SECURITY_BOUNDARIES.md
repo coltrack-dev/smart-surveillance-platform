@@ -1,5 +1,13 @@
 # Phase 3.2A — Security boundary implementation status (historical snapshot)
 
+## Phase 3.4C — Versioned Camera/Stream event metadata and tenant fanout
+
+Implementation adds v1 Kafka headers without changing lifecycle JSON payloads or topic names. Headerless legacy messages remain readable; payload and header tenant identifiers are untrusted claims. Streaming Camera lifecycle consumers compare claims with Camera Service's persisted owner/tombstone. Stream status and Camera/Stream WebSocket fanout use persisted Camera ownership; a v1 missing or mismatched tenant claim is dropped before tenant-side effects or delivery. Surveillance retains the existing legacy global fanout. Unsupported schema versions and malformed partial headers raise safe metadata exceptions and enter the existing bounded retry/DLT policy.
+
+The DLT monitor now redacts payload and header values in application logs. The broker DLT still stores the original record, so broker ACLs, retention, alerting and replay authorization remain operational controls outside this code change. Existing `CameraRegisteredEvent`/`CameraUpdatedEvent` payloads still contain `rtspUrl`, and `StreamStartedEvent` retains `hlsUrl` for existing consumers; no new secret fields were added. Remove or tokenize these values only in a later coordinated contract migration after checking Search/Recording compatibility.
+
+Focused common-kafka, Camera, Stream and WebSocket tests passed. Phase 3.4C.1 started isolated Kafka and application processes, confirmed service health/compilation and tested an HTTP subset of agent auth, but did not publish lifecycle events or exercise authorized tenant STOMP clients. No broker tenant-routing, retry/DLT observation or runtime Surveillance acceptance passed. The required-mode empty-token one-off run against the available agent image logged startup rather than demonstrating fail-fast behavior; image provenance/override behavior must be resolved before Phase 3.4B closes. Streaming remains private.
+
 **Streaming database target:** PostgreSQL 16.13 (`postgres:16.13-alpine`) for application and Keycloak databases. Historical PostgreSQL 17 test runs below describe the environment used at that time; they do not define the current target or a required acceptance gate. Identity V1/V2 have passed isolated PostgreSQL 16.13 Flyway and concurrency acceptance.
 
 ## Phase 3.2D multi-tenant security acceptance (2026-11-24)
