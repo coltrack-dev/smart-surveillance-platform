@@ -2,7 +2,7 @@
 
 ## Purpose and status
 
-The reusable harness lives in `scripts/phase34-acceptance/`. It composes the maintained `docker-compose.streaming.yml` baseline with test-only overrides; it does not alter demo or Streaming Compose files. ENV-01—10, C.4 KAFKA-01—10 and C.5 WS-01—03 passed in isolated projects. KAFKA-07's prior evidence gap was a harness false negative: its partial-metadata fixture intentionally has no correlation header, but DLT matching incorrectly required one. The corrected harness correlates the unique eventId header and verifies source topic/partition/offset against the DLT original-offset header. Phase 3.4B, Phase 3.4C overall and Phase 3.4 remain open for their separate criteria.
+The reusable C harness lives in `scripts/phase34-acceptance/`. It composes the maintained `docker-compose.streaming.yml` baseline with test-only overrides; it does not alter demo or Streaming Compose files. ENV-01—10, C.4 KAFKA-01—10 and C.5 WS-01—03 passed in isolated projects. Phase 3.4B and the scoped Phase 3.4C gates are now PASS / closed. KAFKA-07's prior evidence gap was a harness false negative: its partial-metadata fixture intentionally has no correlation header, but DLT matching incorrectly required one. The corrected harness correlates the unique eventId header and verifies source topic/partition/offset against the DLT original-offset header. Phase 3.4 overall remains open for 3.4D—F.
 
 The ENV smoke proves isolated infrastructure/app readiness, image provenance, API-provisioned fixtures, Kafka utility publish/read, authenticated STOMP connection/subscription, fixture repeatability and project-scoped stop. C.4 proves application lifecycle/DLT processing; C.5 proves actual tenant-specific WebSocket delivery, persisted-owner routing, forged-claim rejection and redaction. These control-plane acceptance runs do not prove media isolation or live Surveillance deployment behavior.
 
@@ -85,6 +85,14 @@ python3 scripts/phase34-acceptance/runtime.py kafka-acceptance --remaining
 ```
 
 After a specific failed scenario, the harness also accepts repeated `--scenario KAFKA-NN` flags; selective retries require a prior failed result and a passing KAFKA-01 for the same project. The Spring JSON `__TypeId__` serializer header is separate from application-level v1 lifecycle metadata. The runtime utility emits the production payload type header as well as whichever lifecycle metadata mode is under test.
+
+## Phase 3.4B final authentication acceptance
+
+The C2 current-source image evidence for AUTH-01—09 remains valid for unchanged auth/startup code. The final review found that `PipelineStatus.outputUrl` could expose RTSP publish credentials. After changing only `agents/video-ingest-agent/src/ffmpeg.rs`, the Ingest Agent alone was rebuilt as `surveillance/video-ingest-agent:phase34b-final-20261129` (`sha256:726b1856a06d61218aaa89c56b2254d00a8e66044945676b10b48e95c235aadb`). Its output URL now uses the existing URL redaction helper.
+
+The focused loopback runtime matrix is implemented by `scripts/phase34-acceptance/agent_auth_runtime.py`; it creates no volumes and only binds dynamically selected ports to `127.0.0.1`. It checks missing, malformed and incorrect Bearer on start/list/get/stop; confirms unauthorized requests with invalid body and path are rejected before extraction; verifies rejected start/stop leave pipeline state unchanged; checks protected metrics/HLS and public status-only health/readiness; exercises legacy mode with and without a configured token; and verifies that a replaced agent rejects its old token on every protected pipeline route. Synthetic source, publisher and bearer markers are scanned in responses, error/status bodies, metrics and captured container logs. Output JSONL contains status codes, image/source digests and boolean outcomes only.
+
+Generated containers were stopped and removed; no images, volumes or existing projects were removed. Final evidence: `acceptance-evidence/phase34b-auth-20261129/evidence.jsonl`. One early helper attempt sampled status before `outputUrl` populated; that superseded harness failure remains in JSONL and corrected final runs passed. Agent bearer replacement is restart/reconfiguration-based; live token revocation is not implemented.
 
 ### C.4 initial runtime result (2026-11-29; superseded below)
 

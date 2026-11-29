@@ -1,5 +1,19 @@
 # Smart Surveillance Platform — реестр тестов
 
+## Phase 3.4B final auth and secret-redaction acceptance (2026-11-29)
+
+**Phase 3.4B: PASS / closed for its documented criteria.** Existing current-source AUTH-01—09 evidence was reused: required startup rejects missing/empty/whitespace tokens; required and explicit legacy startup behavior passed on the C2 image. The Rust auth configuration and middleware were unchanged. One real status-redaction gap was found in the final review: `PipelineStatus.outputUrl` exposed the RTSP publishing URL. `ffmpeg::output_url` now uses the existing URL redactor.
+
+| Check | Scope / count | Result |
+|---|---|---|
+| `CARGO_BUILD_JOBS=1 cargo test --locked ffmpeg::tests::publish_credentials_are_redacted_from_pipeline_status_url` | 1 source method, 1 final executed test case, 3 assertions; first assertion expectation was corrected after URL percent-encoding was observed | **PASS**; 0 failed in the final exact run |
+| `docker build --tag surveillance/video-ingest-agent:phase34b-final-20261129 --file Dockerfile .` | Only Ingest Agent; reused Docker layer cache; image `sha256:726b1856a06d61218aaa89c56b2254d00a8e66044945676b10b48e95c235aadb` | **PASS** (`cargo build --release --locked`) |
+| `python3 scripts/phase34-acceptance/agent_auth_runtime.py` | Fresh loopback-only containers; missing/malformed/incorrect Bearer for start/list/get/stop; body/path extractor ordering; start/stop side effects; metrics/HLS; status-only probes; retired token after reconfiguration; both explicit legacy modes; marker scans | **PASS** on final complete runs; statuses and booleans only in `acceptance-evidence/phase34b-auth-20261129/evidence.jsonl` |
+| Runtime evidence credential-pattern scan | 12 retained rows, including superseded harness attempts | **PASS**, no credential-pattern matches |
+| `git diff --check` | Current source/docs/scripts changes | **PASS** |
+
+The evidence file retains one superseded harness failure: its first pass read the accepted pipeline's initial status before the supervisor filled `outputUrl`. The helper was corrected to wait for that field; the final publish-secret redaction check passed. No raw responses, source/publish URLs, tokens or password values were written. Generated test containers were stopped and removed; they used no volumes. Startup AUTH-01—03, C3 ENV-01—10, C4 KAFKA-01—10 and C5 WS-01—03 were reused and not repeated. No full regression, Java test, optional Search/Recording/OpenSearch runtime, Surveillance deployment, public ingress, migration, browser or load/stress check ran.
+
 ## Phase 3.4C.5 tenant-safe WebSocket fanout (2026-11-29)
 
 **Final focused runtime matrix WS-01—03: PASS** in fresh isolated project `phase34c5-20261129064055`. Valid v1 `camera.websocket.events` status reached the persisted owner's authenticated STOMP destination exactly once; the other tenant received zero messages and the sensitive reason was redacted. A forged tenant claim generated no delivery to either tenant. A headerless legacy event was resolved using persisted ownership and delivered to the owner only with reason redacted. Ten project containers were stopped, unrelated container state was unchanged, and dedicated volumes were retained. All five image IDs were verified; C.4 images were reused for unchanged services, and Camera/WebSocket images were built for the V6 migration and lookup-code changes.

@@ -1,6 +1,18 @@
 # Phase 3.4 Acceptance Criteria
 
-Phase 3.4A audit was documentation-only. Phase 3.4B implementation and current-source AUTH-01—09 runtime matrix pass; broader B acceptance remains open pending remaining route, revocation and secret-redaction evidence. Phase 3.4C implementation/focused tests are present; C.3 ENV-01—10, C.4 KAFKA-01—10 and C.5 WS-01—03 pass. C.5 is complete; Phase 3.4B, overall Phase 3.4C and Phase 3.4 remain open for their separate criteria.
+Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed for its documented criteria. Phase 3.4C: PASS / closed for the C.3, C.4 and C.5 acceptance gates.** The C2 AUTH-01—09, C3 ENV-01—10, C4 KAFKA-01—10 and C5 WS-01—03 evidence remains valid and was reused. Final B route/revocation/side-effect/redaction results are below. Phase 3.4 overall remains open for 3.4D—F.
+
+## Phase 3.4 closure status and remaining scope (2026-11-29)
+
+| Classification | Scope | Status |
+|---|---|---|
+| Completed mandatory B | AUTH-01—09 plus final missing/malformed/incorrect/retired bearer matrix across start/list/get/stop; pre-extraction rejection; side-effect checks; metrics/HLS protection; health/readiness; legacy behavior; secret redaction | **PASS**; evidence in `acceptance-evidence/phase34b-auth-20261129/evidence.jsonl` |
+| Completed mandatory C | C3 ENV-01—10, C4 KAFKA-01—10, C5 WS-01—03, focused metadata/payload compatibility tests and existing Surveillance global-route compatibility test | **PASS**; prior evidence retained, no C4/C5 matrix repeated |
+| Pending later phases | Tenant/camera MediaMTX namespace and ACL/playback mapping (3.4D); scoped media credentials and overlap rotation (3.4E); deduplication/out-of-order handling, DLT operational ownership/replay and distributed recovery/fencing (3.4F) | **NOT STARTED**; not part of the B or C.3/C.4/C.5 closure gates |
+| Optional / not run | Search/Recording/OpenSearch runtime group; full Surveillance deployment runtime; broad regression, browser and load/stress runs | **NOT RUN**; no scoped B/C gate depends on these runs |
+| Blocked / gated | Public Streaming ingress and production data migration | **NOT APPROVED / NOT RUN**; separate release and migration gates remain |
+
+The broad async and media checklist below is phased: media namespace/credential items belong to 3.4D/3.4E, and duplicate/out-of-order/replay/operational recovery items belong to 3.4F. This keeps the closed B/C decisions tied to their documented implementation-plan gates.
 
 ## Phase 3.4C.5 — tenant-safe WebSocket fanout runtime acceptance
 
@@ -36,6 +48,22 @@ Initial C.5 attempts remain in the evidence JSONL as harness/debug history; the 
 - No token/source/publish secret appears in response, error, status, metrics or captured logs.
 - `/metrics` and `/hls/**` reject missing/incorrect credentials in required mode; `/health` and `/ready` expose status only without credentials.
 - An unauthorized start or stop request is rejected before endpoint extraction/manager operations and leaves pipeline state unchanged.
+
+### Phase 3.4B final runtime result (2026-11-29)
+
+The reused C2 image passed AUTH-01—09. The final focused matrix used only rebuilt Ingest Agent image `surveillance/video-ingest-agent:phase34b-final-20261129`, ID `sha256:726b1856a06d61218aaa89c56b2254d00a8e66044945676b10b48e95c235aadb`. It found that the status `outputUrl` returned the raw RTSP publish URL; `ffmpeg::output_url` now returns the existing URL with credentials redacted. The focused test `ffmpeg::tests::publish_credentials_are_redacted_from_pipeline_status_url` passed.
+
+| Check | Result |
+|---|---|
+| Missing, malformed and incorrect Bearer for start/list/get/stop | PASS; all 12 route/action combinations returned 401 |
+| Rejection before body/path extraction and side effects | PASS; invalid POST shape and invalid DELETE UUID returned 401; unauthorized start left list empty; unauthorized stop left an accepted pipeline present |
+| Correct and retired credentials | PASS; replacement credential completed start/list/get/stop (202/200/200/200); prior credential returned 401 on all four after reconfiguration |
+| `/metrics` and `/hls/**` | PASS; missing and incorrect credentials returned 401; authorized metrics returned 200 |
+| Legacy mode | PASS; explicit no-token mode listed pipelines and logged the warning; explicit mode with token enforced Bearer |
+| Status and secret redaction | PASS; health/readiness returned status-only bodies; synthetic source, publish and bearer markers were absent from checked responses, errors, pipeline status, metrics and captured logs |
+| Startup missing/empty/whitespace token | PASS (reused AUTH-01—03 from C2; auth configuration code was unchanged) |
+
+Evidence stores only statuses, booleans, image ID and source digest. Failed harness probes are retained: one early runtime assertion sampled the initial status before the supervisor populated `outputUrl`; the polling condition was corrected, then the redaction scenario passed. No test credentials or raw URLs are persisted. The required-mode matrix containers were stopped and removed; no volumes were used. No C4/C5 scenario was repeated.
 
 ## Media namespace and credentials
 

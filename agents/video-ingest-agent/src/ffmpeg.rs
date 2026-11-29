@@ -265,7 +265,7 @@ pub fn output_url(request: &StartPipelineRequest) -> Option<String> {
     // В текущей модели URL существует для обоих вариантов, но Option оставляет
     // возможность позднее добавить output без публичного URL, например S3.
     match &request.output {
-        Output::Rtsp { url } => Some(url.clone()),
+        Output::Rtsp { url } => Some(redact_url(url)),
         Output::Hls { .. } => Some(format!("/hls/{}/index.m3u8", request.camera_id)),
     }
 }
@@ -337,7 +337,8 @@ mod tests {
     use crate::model::{Output, RtspTransport, StartPipelineRequest, VideoMode};
 
     use super::{
-        build_args, effective_video_mode, parse_frame_rate, redact_url, sanitize_message,
+        build_args, effective_video_mode, output_url, parse_frame_rate, redact_url,
+        sanitize_message,
     };
 
     fn request() -> StartPipelineRequest {
@@ -360,6 +361,19 @@ mod tests {
         let value = redact_url("rtsp://admin:secret@nvr.local/live");
         assert!(!value.contains("admin"));
         assert!(!value.contains("secret"));
+    }
+
+    #[test]
+    fn publish_credentials_are_redacted_from_pipeline_status_url() {
+        let mut request = request();
+        request.output = Output::Rtsp {
+            url: "rtsp://publisher:publish-secret@mediamtx.local/live".into(),
+        };
+
+        let value = output_url(&request).unwrap();
+        assert!(value.contains("mediamtx.local/live"));
+        assert!(!value.contains("publisher"));
+        assert!(!value.contains("publish-secret"));
     }
 
     #[test]

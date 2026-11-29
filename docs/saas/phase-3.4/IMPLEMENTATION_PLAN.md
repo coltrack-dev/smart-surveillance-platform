@@ -1,20 +1,20 @@
 # Phase 3.4 Implementation Plan
 
-Phase 3.4A documentation audit is closed. **Phase 3.4B implementation and current-source AUTH-01—09 matrix pass; broader B closure remains open. Phase 3.4C implementation/focused tests are present; C.3 ENV-01—10, C.4 KAFKA-01—10 and C.5 WS-01—03 pass.** C1 fixed Search production compilation. C.3 added an isolated optional profile for later Search/Recording/OpenSearch work; that profile is statically validated but not runtime-tested. Phases after 3.4C remain proposed, not implemented.
+Phase 3.4A documentation audit is closed. **Phase 3.4B is PASS / closed for its documented criteria. Phase 3.4C is PASS / closed for its defined C.3, C.4 and C.5 gates.** The final B runtime matrix found and fixed publish-credential exposure in the Agent's returned `outputUrl`; only the Ingest Agent was rebuilt. C2 AUTH-01—09, C3 ENV-01—10, C4 KAFKA-01—10 and C5 WS-01—03 remain valid and were reused. The optional Search/Recording/OpenSearch runtime profile is statically validated but NOT RUN. Broader media namespace/ACL work is 3.4D, credential isolation/rotation is 3.4E, and async deduplication/replay/operations are 3.4F; those do not belong to B or the scoped C gates. Overall Phase 3.4 remains open.
 
 ## Order and scope
 
-### 3.4B — Fail-closed agent authentication — implemented, runtime acceptance pending
+### 3.4B — Fail-closed agent authentication — complete for documented B criteria
 
-Rust config/API and deployment wiring now use explicit auth mode; required mode rejects missing/empty/whitespace token at config load, while legacy mode must be selected explicitly and may omit the token with a startup warning. Pipeline, metrics and local HLS routes are grouped behind one auth middleware; health/readiness return only status. Java client review confirmed it sends Bearer on POST/GET/DELETE whenever a nonblank configured token exists, so no Java change was needed. Focused Rust tests and static Compose validation passed; full formatting check reports existing unrelated differences. Runtime/container acceptance remains NOT RUN. No tenant request claim was added.
+Rust config/API and deployment wiring use explicit auth mode; required mode rejects missing/empty/whitespace token at config load, while legacy mode must be selected explicitly and may omit the token with a startup warning. Pipeline, metrics and local HLS routes share auth middleware; health/readiness return only status. The current-source AUTH-01—09 results were reused. The final focused runtime matrix verified missing/malformed/incorrect/retired credentials across start/list/get/stop, authorized route success, unauthorized start/stop ordering and unchanged pipeline state, metrics/HLS protection, explicit legacy modes, and source/publish/token redaction in responses, errors, status, metrics and captured logs. It exposed a raw RTSP publish URL in `PipelineStatus.outputUrl`; `ffmpeg::output_url` now redacts credentials, covered by one focused Rust test. A unique Ingest Agent image was rebuilt and the matrix passed. Bearer retirement requires agent reconfiguration/restart; hot token revocation is not implemented. No Java change or tenant request claim was added.
 
-### 3.4C — Versioned event compatibility foundation — implemented, focused runtime acceptance complete
+### 3.4C — Versioned event compatibility foundation — complete for documented C gates
 
 Scope: `camera.events` Camera Registered/Updated/Deleted/StatusChanged, `stream.events` Stream Started/Stopped/Failed/Reconnecting, and their tenant-facing Camera/Stream WebSocket status fanout topics. Heartbeat, Recording, Analytics and other Kafka contracts are unchanged.
 
 `common-kafka` creates/parses additive v1 Kafka headers (`eventId`, `eventType`, `schemaVersion`, `resourceId`, optional `tenantId`, `correlationId`, optional `causationId`, `eventCreatedAt`). Existing JSON payload records are unchanged; historic headerless (and correlation-only) messages remain legacy. Partial metadata is invalid; unsupported versions have a distinct safe exception. Existing bounded 1s × 3 retry and `.DLT` routing is retained. No registry, broker or topic change is introduced.
 
-Streaming Camera events use persisted Camera ownership and reject mismatching payload/header tenant claims; missing tenant on v1 events is rejected. Stream events carry session tenant and correlation/causation context. WebSocket fanout compares v1 claims against persisted Camera owner and redacts status details. Legacy Surveillance keeps its existing global destinations. Search and Recording consumers receive unchanged JSON and ignore headers; they are not tenant-migrated here. Focused metadata, Stream tenant-consumer/session propagation, Camera status and WebSocket routing tests passed. Runtime Kafka rollout, broker DLT behavior and end-to-end correlation tracing remain NOT RUN. RTSP URL fields remain in Camera payload for compatibility and require a separate migration.
+Streaming Camera events use persisted Camera ownership and reject mismatching payload/header tenant claims; missing tenant on v1 events is rejected. Stream events carry session tenant and correlation/causation context. WebSocket fanout compares v1 claims against persisted Camera owner and redacts status details. Legacy Surveillance keeps its existing global destinations. Search and Recording consumers receive unchanged JSON and ignore headers; they are not tenant-migrated here. Focused metadata, Stream tenant-consumer/session propagation, Camera status and WebSocket routing tests passed. C3 ENV-01—10, C4 KAFKA-01—10 and C5 WS-01—03 passed in isolated environments; existing focused Surveillance global-route compatibility evidence was reused. The optional Search/Recording/OpenSearch runtime group remains NOT RUN. RTSP URL fields remain in Camera payload for compatibility and require a separate migration.
 
 ### 3.4C.3 — Reproducible runtime acceptance harness — implemented, ENV smoke PASS
 
@@ -38,7 +38,7 @@ Narrow principals/network access, document secret source, rotation overlap and r
 
 ### 3.4F — Async reliability and recovery
 
-Define topic-specific retry/backoff, DLT creation/retention/alerts/replay ownership; add dedupe for non-idempotent side effects. Reconcile durable leases with agent state and test single pipeline through restart. Add distributed fencing only if deployment has multiple active managers.
+Define topic-specific retry/backoff, DLT creation/retention/alerts/replay ownership; define duplicate/out-of-order handling and add dedupe for non-idempotent side effects. Reconcile durable leases with agent state and test single pipeline through restart. Add distributed fencing only if deployment has multiple active managers.
 
 ## Preserved-owner policy
 
@@ -46,7 +46,7 @@ An event tenant ID is not authorization. For Camera/Broadcast/Stream mutations, 
 
 ## Exit gates
 
-All focused acceptance cases in `ACCEPTANCE_CRITERIA.md` pass in isolated environments. No broad suite, load test, migration against existing data, public exposure or live deployment operation is implied. Any schema migration requires separate reviewed migration/backup plan.
+Apply exit gates by subphase: B uses the Agent auth checklist; C uses ENV-01—10, KAFKA-01—10, WS-01—03 and the listed focused compatibility tests; D/E/F use their own path, credential and async reliability gates. Optional profiles and broad suites are not implicit gates. No production migration, public exposure or live deployment operation is implied. Any schema migration requires a separate reviewed migration/backup plan.
 # Phase 3.4C.1 checkpoint (2026-11-29)
 
 - Search root cause: `SearchServiceApplication` imported `KafkaProducerConfig`, removed earlier in Git history, despite no regular Search producer use. Search DLT publication is independently configured by `KafkaErrorHandlerConfig`; retain it and remove only the stale import/registration. Search `compileJava` and `bootJar` passed.
