@@ -528,6 +528,16 @@ def kafka_exec(config: dict, executable: str, args: list[str], *,
     return run(command, input_text=input_text, timeout=timeout, check=check)
 
 
+def kafka_topic_end_offset(config: dict, topic: str, partition: int = 0) -> int:
+    output = kafka_exec(config, "kafka-get-offsets.sh", ["--bootstrap-server", "kafka:29092",
+                         "--topic", topic, "--time", "-1"], timeout=20).stdout
+    pairs = re.findall(rf"^{re.escape(topic)}:(\d+):(\d+)\s*$", output, re.MULTILINE)
+    offsets = {int(part): int(offset) for part, offset in pairs}
+    if partition not in offsets:
+        raise HarnessError(f"Kafka topic partition unavailable for {topic}")
+    return offsets[partition]
+
+
 def wait_infrastructure(config: dict) -> dict:
     keycloak_port = config["ports"]["keycloak"]
     discovery = f"http://127.0.0.1:{keycloak_port}/realms/streaming/.well-known/openid-configuration"
@@ -858,13 +868,22 @@ def acceptance_event(config: dict, fixture: dict, *, scenario: str, camera_suffi
         headers["schemaVersion"] = 1
     if tenant_claim is not None:
         headers["tenantId"] = tenant_claim
+    source_offset = kafka_topic_end_offset(config, "stream.events", 0)
     published = publish_record(config, {
         "topic": "stream.events", "key": camera_id, "mode": mode,
         "typeId": f"com.coltrack.events.{event_type}",
         "metadata": headers, "payload": payload,
     }, allow_application_topics=True)
+    deadline = time.monotonic() + 5
+    observed_end = kafka_topic_end_offset(config, "stream.events", 0)
+    while observed_end <= source_offset and time.monotonic() < deadline:
+        time.sleep(0.1)
+        observed_end = kafka_topic_end_offset(config, "stream.events", 0)
+    if observed_end != source_offset + 1:
+        raise HarnessError("isolated stream.events publication did not append exactly one record")
     return {"topic": published["topic"], "partition": published["partition"],
-            "key": camera_id, "event_id": event_id, "correlation_id": correlation_id,
+            "offset": source_offset, "key": camera_id, "event_id": event_id,
+            "correlation_id": None if mode == "partial" else correlation_id,
             "payload_event_type": event_type, "metadata_mode": mode}
 
 
@@ -887,12 +906,27 @@ def recent_camera_log(config: dict, camera_id: str, needle: str, timeout: float 
     return False
 
 
-def dlt_observed(config: dict, event_id: str, correlation_id: str) -> bool:
+def dlt_observed(config: dict, event_id: str, correlation_id: str | None,
+                 source_offset: int) -> dict:
     # Account for the application's bounded retries and asynchronous DLT publication.
     observed = read_records(config, "stream.events.DLT", timeout_ms=20000, max_messages=200,
                             event_id=event_id, correlation_id=correlation_id,
                             allow_application_topics=True)
-    return observed["event_id_matched"] and observed["correlation_id_matched"]
+    if not observed["event_id_matched"] or not observed["correlation_id_matched"]:
+        raise HarnessError("unique rejected record was not observed in the application DLT")
+    positions = observed["event_id_match_positions"]
+    if (observed["event_id_header_match_count"] != 1 or len(positions) != 1):
+        raise HarnessError("DLT eventId header did not resolve to exactly one partition and offset")
+    original_offsets = observed["event_id_dlt_original_offsets"]
+    if original_offsets != [source_offset]:
+        raise HarnessError("DLT original-offset header did not match the rejected source record")
+    return {"topic": "stream.events.DLT", "match_count": observed["event_id_match_count"],
+            "partition": positions[0]["partition"] if len(positions) == 1 else None,
+            "offset": positions[0]["offset"] if len(positions) == 1 else None,
+            "original_topic": "stream.events", "original_partition": 0,
+            "original_offset": original_offsets[0],
+            "event_id_header_matched": True,
+            "correlation_header_present": correlation_id is not None}
 
 
 def verify_kafka_topic_offset(config: dict, expected_end_offset: int) -> dict:
@@ -922,6 +956,7 @@ def run_kafka_scenario(config: dict, fixture: dict, scenario: str, *, camera_suf
         owner if mode == "v1" else None)
     mismatch_id = str(uuid.uuid4()) if resource_mismatch else None
     event: dict | None = None
+    dlt_evidence: dict | None = None
     try:
         event = acceptance_event(config, fixture, scenario=scenario, camera_suffix=camera_suffix,
                                  mode=mode, status=event_status, tenant_claim=tenant_claim,
@@ -939,8 +974,12 @@ def run_kafka_scenario(config: dict, fixture: dict, scenario: str, *, camera_suf
                 raise HarnessError("expected persisted Camera status side effect was not observed")
         else:
             if expect_dlt:
-                if not dlt_observed(config, event["event_id"], event["correlation_id"]):
-                    raise HarnessError("unique rejected record was not observed in the application DLT")
+                # KAFKA-07 intentionally omits correlationId; its unique eventId is the
+                # correlation key. Requiring the absent header made the previous harness
+                # reject a matching DLT record as a false negative.
+                dlt_evidence = dlt_observed(config, event["event_id"],
+                                             None if mode == "partial" else event["correlation_id"],
+                                             event["offset"])
             elif rejection_log:
                 if not recent_camera_log(config, camera_id, rejection_log):
                     raise HarnessError("consumer did not emit the expected sanitized rejection/receipt log")
@@ -959,6 +998,7 @@ def run_kafka_scenario(config: dict, fixture: dict, scenario: str, *, camera_suf
                         preconditions=[f"camera={camera_id}", f"tenant={owner}",
                                        f"baseline_status={before_status}"],
                         details={"kafka_topic": event["topic"], "kafka_partition": event["partition"],
+                                 "kafka_offset": event["offset"],
                                  "kafka_key": event["key"], "event_id": event["event_id"],
                                  "correlation_id": event["correlation_id"],
                                  "payload_event_type": event["payload_event_type"],
@@ -966,7 +1006,8 @@ def run_kafka_scenario(config: dict, fixture: dict, scenario: str, *, camera_suf
                                  "persisted_owner_tenant_id": before_owner,
                                  "persisted_status_before": before_status,
                                  "persisted_status_after": camera_state(config, camera_id)[0],
-                                 "observation_window_seconds": 3 if not positive else 15})
+                                 "observation_window_seconds": 3 if not positive else 15,
+                                 "dlt_evidence": dlt_evidence})
         print(f"{scenario}: PASSED")
         return True
     except Exception as error:
@@ -976,6 +1017,7 @@ def run_kafka_scenario(config: dict, fixture: dict, scenario: str, *, camera_suf
                         preconditions=[f"camera={camera_id}", f"tenant={owner}",
                                        f"baseline_status={before_status}"],
                         details=({"kafka_topic": event["topic"], "kafka_partition": event["partition"],
+                                  "kafka_offset": event["offset"],
                                   "kafka_key": event["key"], "event_id": event["event_id"],
                                   "correlation_id": event["correlation_id"]} if event else None))
         print(f"{scenario}: FAILED ({type(error).__name__})")
@@ -1081,6 +1123,10 @@ def kafka_acceptance(*, first_only: bool = False, remaining_only: bool = False,
                            event_status=event_status, claim_suffix=claim,
                            resource_mismatch=res_mismatch, rejection_log=reject_log,
                            expect_dlt=dlt, positive=positive))
+        if selected_scenarios and "KAFKA-07" in selected_scenarios and results and results[-1]:
+            results.append(run_kafka_scenario(config, fixtures, "KAFKA-07-RECOVERY",
+                           camera_suffix="B", mode="v1", expected_status="ERROR",
+                           event_status="failed", positive=True))
     except Exception as error:
         print(f"KAFKA-01—KAFKA-10: BLOCKED ({type(error).__name__})", file=sys.stderr)
     finally:
@@ -1094,7 +1140,8 @@ def kafka_acceptance(*, first_only: bool = False, remaining_only: bool = False,
         except Exception as error:
             print(f"dedicated project stop verification failed: {type(error).__name__}", file=sys.stderr)
             return False
-    required_count = len(selected_scenarios) if selected_scenarios else 1 if first_only else 11 if remaining_only else 12
+    required_count = len(selected_scenarios) + (1 if "KAFKA-07" in selected_scenarios else 0) \
+        if selected_scenarios else 1 if first_only else 11 if remaining_only else 12
     return ready and len(results) == required_count and all(results)
 
 

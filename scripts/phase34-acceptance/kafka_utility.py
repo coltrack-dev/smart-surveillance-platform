@@ -118,15 +118,48 @@ def read_records(config: dict, topic: str, *, timeout_ms: int = 10000,
     result = _kafka(config, "kafka-console-consumer.sh",
                     ["--bootstrap-server", "kafka:29092", "--topic", topic,
                      "--group", group, "--from-beginning", "--max-messages", str(max_messages),
-                     "--timeout-ms", str(timeout_ms), "--property", "print.headers=true"],
+                     "--timeout-ms", str(timeout_ms), "--property", "print.headers=true",
+                     "--property", "print.partition=true", "--property", "print.offset=true"],
                     timeout=max(30, timeout_ms // 1000 + 15))
     records = [line for line in result.stdout.splitlines() if line and not line.startswith("Processed a total of")]
     matches = [line for line in records
                if (event_id is None or event_id in line)
                and (correlation_id is None or correlation_id in line)]
+    event_matches = [line for line in records if event_id is None or event_id in line]
+    header_matches = []
+    header_original_offsets = []
+    if event_id is not None:
+        header_pattern = re.compile(rf"(?:^|[,\s])eventId[:=]{re.escape(event_id)}(?:[,\s]|$)")
+        header_matches = [line for line in records
+                          if header_pattern.search(line.split("Value:", 1)[0])
+                          and ("Headers:" in line or re.search(r"Partition:\d+\s+Offset:\d+", line))]
+        position_indices = [i for i, line in enumerate(records)
+                            if re.search(r"Partition:\d+\s+Offset:\d+", line)]
+        for line in header_matches:
+            index = records.index(line)
+            next_positions = [position for position in position_indices if position > index]
+            end = next_positions[0] if next_positions else len(records)
+            segment = "\n".join(records[index:end])
+            raw_offset = re.search(r"kafka_dlt-original-offset:([^,\t\r\n]*)", segment)
+            if raw_offset:
+                try:
+                    raw_bytes = bytes(ord(char) for char in raw_offset.group(1))
+                    if len(raw_bytes) == 8:
+                        header_original_offsets.append(int.from_bytes(raw_bytes, "big", signed=True))
+                except (ValueError, OverflowError):
+                    pass
+    positions = []
+    for line in (header_matches if event_id is not None else event_matches):
+        match = re.search(r"Partition:(\d+)\s+Offset:(\d+)", line)
+        if match:
+            positions.append({"partition": int(match.group(1)), "offset": int(match.group(2))})
     return {"topic": topic, "consumer_group": group, "records_read": len(records),
             "match_count": len(matches), "event_id_matched": event_id is None or bool(matches),
             "correlation_id_matched": correlation_id is None or bool(matches),
+            "event_id_match_count": len(event_matches),
+            "event_id_header_match_count": len(header_matches),
+            "event_id_match_positions": positions,
+            "event_id_dlt_original_offsets": header_original_offsets,
             "payload_values_recorded": False}
 
 
