@@ -2,11 +2,13 @@ package com.coltrack.streamservice.client;
 
 import com.coltrack.streamservice.config.IngestAgentProperties;
 import com.coltrack.streamservice.config.BroadcastProperties;
+import com.coltrack.streamservice.media.MediaPath;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.util.Arrays;
 import java.util.Optional;
@@ -38,37 +40,61 @@ public class MediaHlsClient {
      * playlist and at least one referenced segment to be available.
      */
     public boolean isReady(UUID cameraId) {
-        try {
-            String cameraPath = "/" + cameraId + "/";
-            String master = getText(cameraPath + "index.m3u8");
-            Optional<String> mediaName = safeReference(master, ".m3u8");
-            if (mediaName.isEmpty()) {
+        return isReady(null, cameraId);
+    }
+
+    public boolean isReady(UUID persistedTenantId, UUID cameraId) {
+        for (String path : MediaPath.readCandidates(persistedTenantId, cameraId)) {
+            String master;
+            try {
+                master = getText("/" + path + "/index.m3u8");
+            } catch (RestClientResponseException error) {
+                // Only a missing canonical master selects the bounded UUID alias.
+                if (error.getStatusCode().value() != 404) {
+                    log.debug("MediaMTX HLS is not ready path={}: {}", path, error.getMessage());
+                    return false;
+                }
+                continue;
+            } catch (RestClientException error) {
+                log.debug("MediaMTX HLS is not ready path={}: {}", path, error.getMessage());
                 return false;
             }
-
-            String media = getText(cameraPath + mediaName.get());
-            Optional<String> segmentName = safeReference(media, ".ts", ".m4s");
-            if (segmentName.isEmpty()) {
+            try {
+                return isReadyAt(path, master);
+            } catch (RestClientException error) {
+                log.debug("MediaMTX HLS is not ready path={}: {}", path, error.getMessage());
                 return false;
             }
+        }
+        return false;
+    }
 
-            // MediaMTX 1.13.x returns 404 for HEAD on an existing MPEG-TS
-            // segment. A one-byte range GET validates the segment without
-            // downloading it completely and matches the browser access path.
-            restClient.get()
-                    .uri(cameraPath + segmentName.get())
-                    .header(HttpHeaders.RANGE, "bytes=0-0")
-                    .headers(headers -> headers.setBasicAuth(
-                            broadcastProperties.getMediaReadUsername(),
-                            broadcastProperties.getMediaReadPassword()
-                    ))
-                    .retrieve()
-                    .toBodilessEntity();
-            return true;
-        } catch (RestClientException error) {
-            log.debug("MediaMTX HLS is not ready camera={}: {}", cameraId, error.getMessage());
+    private boolean isReadyAt(String mediaPath, String master) {
+        String cameraPath = "/" + mediaPath + "/";
+        Optional<String> mediaName = safeReference(master, ".m3u8");
+        if (mediaName.isEmpty()) {
             return false;
         }
+
+        String media = getText(cameraPath + mediaName.get());
+        Optional<String> segmentName = safeReference(media, ".ts", ".m4s");
+        if (segmentName.isEmpty()) {
+            return false;
+        }
+
+        // MediaMTX 1.13.x returns 404 for HEAD on an existing MPEG-TS
+        // segment. A one-byte range GET validates the segment without
+        // downloading it completely and matches the browser access path.
+        restClient.get()
+                .uri(cameraPath + segmentName.get())
+                .header(HttpHeaders.RANGE, "bytes=0-0")
+                .headers(headers -> headers.setBasicAuth(
+                        broadcastProperties.getMediaReadUsername(),
+                        broadcastProperties.getMediaReadPassword()
+                ))
+                .retrieve()
+                .toBodilessEntity();
+        return true;
     }
 
     private String getText(String path) {

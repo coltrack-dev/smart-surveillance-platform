@@ -93,7 +93,7 @@ public class IngestAgentStreamWorker implements Runnable {
                         if (hlsReadyDeadline == null) {
                             hlsReadyDeadline = now.plus(properties.getHlsReadyTimeout());
                         }
-                        if (mediaHlsClient.isReady(session.getCameraId())) {
+                        if (mediaHlsClient.isReady(session.getTenantId(), session.getCameraId())) {
                             hlsReady = true;
                             consecutiveHlsFailures = 0;
                             nextHlsHealthCheck = now.plus(properties.getHlsHealthInterval());
@@ -112,7 +112,7 @@ public class IngestAgentStreamWorker implements Runnable {
                         }
                     } else if (!now.isBefore(nextHlsHealthCheck)) {
                         nextHlsHealthCheck = now.plus(properties.getHlsHealthInterval());
-                        if (mediaHlsClient.isReady(session.getCameraId())) {
+                        if (mediaHlsClient.isReady(session.getTenantId(), session.getCameraId())) {
                             consecutiveHlsFailures = 0;
                         } else {
                             consecutiveHlsFailures++;
@@ -188,7 +188,7 @@ public class IngestAgentStreamWorker implements Runnable {
                 session.getRtspUrl(),
                 "TCP",
                 agentVideoMode(session.getVideoProcessingMode()),
-                AgentOutput.rtsp(properties.publishUrl(cameraId)),
+                AgentOutput.rtsp(properties.publishUrl(session.getTenantId(), cameraId)),
                 true
         );
     }

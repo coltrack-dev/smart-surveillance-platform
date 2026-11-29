@@ -1,6 +1,7 @@
 package com.coltrack.streamservice.service;
 
 import com.coltrack.streamservice.client.CameraClient;
+import com.coltrack.streamservice.client.dto.CameraConnectionDto;
 import com.coltrack.streamservice.client.IngestAgentClient;
 import com.coltrack.streamservice.client.MediaHlsClient;
 import com.coltrack.streamservice.config.IngestAgentProperties;
@@ -93,6 +94,25 @@ class StreamManagerLeaseTest {
         verify(leases, times(count)).acquire(eq(cameraId), isNull(), anyString(), eq("TEST"));
         verifyNoInteractions(findCameraClient());
         assertSame(active, sessions.get(cameraId));
+    }
+
+    @Test
+    void forgedTenantIsRejectedBeforeLeaseOrPipelineSideEffects() throws Exception {
+        UUID callerTenant = UUID.randomUUID(), persistedTenant = UUID.randomUUID();
+        sessions.clear();
+        Field mode = StreamManager.class.getDeclaredField("securityMode");
+        mode.setAccessible(true);
+        mode.set(manager, "oidc");
+        when(findCameraClient().connection(cameraId, callerTenant)).thenReturn(
+                new CameraConnectionDto(cameraId, "rtsp://camera/source",
+                        com.coltrack.streamservice.model.VideoProcessingMode.AUTO, persistedTenant));
+
+        assertThrows(IllegalStateException.class,
+                () -> manager.acquire(cameraId, callerTenant, "forged", "TEST"));
+
+        verify(leases, never()).acquire(any(), any(), anyString(), anyString());
+        verify(findCameraClient()).connection(cameraId, callerTenant);
+        assertTrue(sessions.isEmpty());
     }
 
     @Test

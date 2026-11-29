@@ -322,14 +322,15 @@ public class CameraService {
         return new CameraConnectionResponse(
                 camera.getId(),
                 rtspUrlResolver.resolve(camera),
-                camera.getVideoProcessingMode()
+                camera.getVideoProcessingMode(),
+                camera.getTenantId()
         );
     }
 
     public CameraConnectionResponse connection(UUID id, UUID tenantId) {
         CameraEntity camera = findById(id, tenantId);
         return new CameraConnectionResponse(camera.getId(), rtspUrlResolver.resolve(camera),
-                camera.getVideoProcessingMode());
+                camera.getVideoProcessingMode(), camera.getTenantId());
     }
 
     @Transactional

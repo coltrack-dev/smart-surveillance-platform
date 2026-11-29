@@ -118,6 +118,16 @@ public class StreamManager implements StreamListener {
         if ("oidc".equalsIgnoreCase(securityMode) && tenantId == null) {
             throw new IllegalStateException("Tenant context is required for Streaming stream leases");
         }
+        if ("oidc".equalsIgnoreCase(securityMode)) {
+            StreamSession current = sessions.get(cameraId);
+            CameraConnectionDto ownership = current == null ? cameraClient.connection(cameraId, tenantId) : null;
+            UUID persistedTenant = current == null
+                    ? ownership == null || !cameraId.equals(ownership.id()) ? null : ownership.tenantId()
+                    : current.getTenantId();
+            if (persistedTenant == null || !tenantId.equals(persistedTenant)) {
+                throw new IllegalStateException("Camera ownership does not match the authorized tenant");
+            }
+        }
         leaseRepository.acquire(cameraId, tenantId, consumerId, consumerType);
         return ensureWorker(cameraId, tenantId, correlationId, causationId);
     }
@@ -150,17 +160,29 @@ public class StreamManager implements StreamListener {
         CameraConnectionDto camera = tenantId == null
                 ? cameraClient.connection(cameraId)
                 : cameraClient.connection(cameraId, tenantId);
+        if (camera == null || !cameraId.equals(camera.id())) {
+            throw new IllegalStateException("Camera Service returned an invalid Camera connection");
+        }
+        UUID persistedTenantId = camera.tenantId();
+        if ("oidc".equalsIgnoreCase(securityMode)
+                && (tenantId == null || persistedTenantId == null || !tenantId.equals(persistedTenantId))) {
+            throw new IllegalStateException("Camera ownership does not match the authorized tenant");
+        }
+        if (tenantId != null && !tenantId.equals(persistedTenantId)) {
+            throw new IllegalStateException("Camera ownership does not match the authorized tenant");
+        }
+        UUID mediaTenantId = "oidc".equalsIgnoreCase(securityMode) ? persistedTenantId : null;
         StreamSession session = StreamSession.builder()
                 .cameraId(camera.id())
                 .rtspUrl(camera.rtspUrl())
                 .videoProcessingMode(camera.videoProcessingMode())
                 .status(StreamStatus.STARTING)
-                .tenantId(tenantId)
+                .tenantId("oidc".equalsIgnoreCase(securityMode) ? persistedTenantId : tenantId)
                 .correlationId(correlationId)
                 .causationId(causationId)
                 .agentManaged(ingestAgentProperties.isEnabled())
                 .build();
-        if (session.isAgentManaged()) session.setHlsUrl(ingestAgentProperties.publicHlsUrl(cameraId));
+        if (session.isAgentManaged()) session.setHlsUrl(ingestAgentProperties.publicHlsUrl(mediaTenantId, cameraId));
 
         // Reserve the camera before the virtual thread starts. Otherwise a
         // concurrent second start can observe workerRunning=false in this gap.

@@ -1,5 +1,17 @@
 # Smart Surveillance Platform — реестр тестов
 
+## Phase 3.4D focused media path checks (2026-11-29)
+
+Scope was limited to path derivation, ownership validation before lease side effects, bounded UUID compatibility, HLS proxy path selection and the Camera internal ownership response. No full regression was run.
+
+- PASS — Stream Service filtered Gradle invocation: 21 test cases across `MediaPathTest` (5), `IngestAgentPropertiesTest` (1), `MediaHlsClientTest` (4), `BroadcastPlaybackHttpIsolationTest` (9), `StreamManagerLeaseTest.forgedTenantIsRejectedBeforeLeaseOrPipelineSideEffects` (1), and `IngestAgentStreamWorkerTest.publishesToCanonicalPathDerivedFromPersistedTenant` (1).
+- PASS — Camera Service `CameraInternalWorkloadSecurityTest` (2 test methods) verifies signed workload authorization and persisted owner response. Its WebMvcTest slice now supplies the required quota-guard mock.
+- PASS — Stream Service authorization regression slice: `BroadcastTenantOwnershipTest` (6), `ViewerSessionServiceTest` (6), and `PlaybackTokenServiceTest` (2), 14 executed cases total; JUnit XML reported 0 failures/errors/skips and only the three selected classes. These verify PUBLIC/PRIVATE session grant issuance, binding/revocation/tenant ownership decisions and token validation. They do not explain the live 401 because they use mocked persistence.
+- PASS — `docker compose ... config -q` for Streaming plus acceptance overlays; canonical-only publish ACL and canonical/legacy read ACL are syntactically valid. Runtime enforcement is not proven by static config.
+- FAIL / blocked — isolated MEDIA-D-01 was attempted repeatedly. The final attempts observed both tenant-owned canonical RTSP publish paths at MediaMTX, but the authorized tenant A HLS request returned HTTP 401 before a playlist was served. Therefore PUBLIC/PRIVATE live playback, cross-tenant substitution, revocation with live media, and remaining ACL probes are not accepted as passed. The repeated failed attempts are retained in `acceptance-evidence/phase34d-20261129/evidence.jsonl`; do not close 3.4D until the authorization failure is fixed and the complete scenario passes.
+- Reused historical evidence — Phase 3.2D PUBLIC/PRIVATE, HLS proxy/grant, membership/revocation, quota and lease tests; Phase 3.4B AUTH-01—09; C3 ENV-01—10; C4 KAFKA-01—10; C5 WS-01—03. No authentication/Kafka/WebSocket matrix was rerun.
+- NOT RUN — browser E2E (not required by the current 3.4D criteria), full regression, load/stress, production migration or production stream restart.
+
 ## Phase 3.4B final auth and secret-redaction acceptance (2026-11-29)
 
 **Phase 3.4B: PASS / closed for its documented criteria.** Existing current-source AUTH-01—09 evidence was reused: required startup rejects missing/empty/whitespace tokens; required and explicit legacy startup behavior passed on the C2 image. The Rust auth configuration and middleware were unchanged. One real status-redaction gap was found in the final review: `PipelineStatus.outputUrl` exposed the RTSP publishing URL. `ffmpeg::output_url` now uses the existing URL redactor.

@@ -24,7 +24,7 @@ class BroadcastTenantOwnershipTest {
         UUID cameraId = UUID.randomUUID(), tenantId = UUID.randomUUID(), broadcastId = UUID.randomUUID();
         when(repository.findByCamera(cameraId, tenantId)).thenReturn(Optional.empty());
         when(cameras.connection(cameraId, tenantId)).thenReturn(new CameraConnectionDto(cameraId,
-                "rtsp://private/source", com.coltrack.streamservice.model.VideoProcessingMode.AUTO));
+                "rtsp://private/source", com.coltrack.streamservice.model.VideoProcessingMode.AUTO, tenantId));
         when(repository.create(any(), eq(cameraId), any(), eq(BroadcastVisibility.PRIVATE), eq(tenantId), any()))
                 .thenReturn(new Broadcast(broadcastId, cameraId, UUID.randomUUID(), BroadcastVisibility.PRIVATE,
                         false, 0, Instant.now(), Instant.now(), tenantId));

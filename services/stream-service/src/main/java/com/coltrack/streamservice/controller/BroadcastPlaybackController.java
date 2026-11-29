@@ -4,6 +4,7 @@ import com.coltrack.streamservice.config.BroadcastProperties;
 import com.coltrack.streamservice.security.BroadcastRateLimiter;
 import com.coltrack.streamservice.service.BroadcastService;
 import com.coltrack.streamservice.service.ViewerSessionService;
+import com.coltrack.streamservice.media.MediaPath;
 import com.coltrack.identity.security.AuthenticatedPrincipal;
 import com.coltrack.identity.security.TenantAuthorization;
 import com.coltrack.identity.security.TenantContext;
@@ -24,6 +25,7 @@ import org.springframework.beans.factory.annotation.Value;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
 import java.util.regex.Matcher;
@@ -104,18 +106,7 @@ public class BroadcastPlaybackController {
 
         byte[] body;
         try {
-            body = restClientBuilder
-                    .baseUrl(trimSlash(properties.getMediaHlsBaseUrl()))
-                    .build()
-                    .get()
-                    .uri("/{cameraId}/{fileName}", broadcast.cameraId(), fileName)
-                    .headers(headers -> headers.setBasicAuth(properties.getMediaReadUsername(), properties.getMediaReadPassword()))
-                    .retrieve()
-                    .onStatus(HttpStatusCode::is3xxRedirection, (upstreamRequest, response) -> {
-                        throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                                "HLS upstream redirects are not allowed");
-                    })
-                    .body(byte[].class);
+            body = fetchAuthorizedMedia(broadcast, fileName);
         } catch (ResponseStatusException error) {
             throw error;
         } catch (Exception error) {
@@ -138,6 +129,64 @@ public class BroadcastPlaybackController {
                 .header("X-Content-Type-Options", "nosniff")
                 .header("Referrer-Policy", "no-referrer")
                 .body(body);
+    }
+
+    private byte[] fetchAuthorizedMedia(com.coltrack.streamservice.model.Broadcast broadcast, String fileName) {
+        List<String> candidates;
+        if ("oidc".equalsIgnoreCase(securityMode)) {
+            if (broadcast.tenantId() == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+            candidates = MediaPath.readCandidates(broadcast.tenantId(), broadcast.cameraId());
+        } else {
+            candidates = List.of(MediaPath.legacy(broadcast.cameraId()));
+        }
+
+        RestClient client = restClientBuilder.baseUrl(trimSlash(properties.getMediaHlsBaseUrl())).build();
+        String selectedPath = candidates.get(0);
+        if (candidates.size() == 2 && !"index.m3u8".equals(fileName)) {
+            ResponseEntity<byte[]> canonicalMaster = getMedia(client, selectedPath, "index.m3u8");
+            if (canonicalMaster.getStatusCode().value() == 404) {
+                ResponseEntity<byte[]> legacyMaster = getMedia(client, candidates.get(1), "index.m3u8");
+                if (legacyMaster.getStatusCode().value() == 404) return null;
+                requireSuccessfulMedia(legacyMaster);
+                selectedPath = candidates.get(1);
+            } else {
+                requireSuccessfulMedia(canonicalMaster);
+            }
+        }
+        ResponseEntity<byte[]> upstream;
+        if ("index.m3u8".equals(fileName) && candidates.size() == 2) {
+            for (String path : candidates) {
+                upstream = getMedia(client, path, fileName);
+                if (upstream.getStatusCode().value() == 404) continue;
+                requireSuccessfulMedia(upstream);
+                return upstream.getBody();
+            }
+            return null;
+        }
+        upstream = getMedia(client, selectedPath, fileName);
+        if (upstream.getStatusCode().value() == 404) return null;
+        requireSuccessfulMedia(upstream);
+        return upstream.getBody();
+    }
+
+    private ResponseEntity<byte[]> getMedia(RestClient client, String path, String fileName) {
+        return client.get()
+                .uri("/" + path + "/" + fileName)
+                .headers(headers -> headers.setBasicAuth(properties.getMediaReadUsername(), properties.getMediaReadPassword()))
+                .retrieve()
+                .onStatus(status -> status.value() == 404, (request, response) -> {})
+                .onStatus(HttpStatusCode::is3xxRedirection, (request, response) -> {
+                    throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                            "HLS upstream redirects are not allowed");
+                })
+                .toEntity(byte[].class);
+    }
+
+    private void requireSuccessfulMedia(ResponseEntity<?> response) {
+        if (!response.getStatusCode().is2xxSuccessful()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Live media is temporarily unavailable");
+        }
     }
 
     private void checkRateLimit(String keyPrefix, HttpServletRequest request) {

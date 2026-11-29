@@ -2,6 +2,7 @@ package com.coltrack.streamservice.config;
 
 import lombok.Getter;
 import lombok.Setter;
+import com.coltrack.streamservice.media.MediaPath;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
@@ -38,11 +39,19 @@ public class IngestAgentProperties {
     private int hlsFailureThreshold = 2;
 
     public String publishUrl(UUID cameraId) {
-        return withoutTrailingSlash(publishRtspBaseUrl) + "/" + cameraId;
+        return publishUrl(null, cameraId);
+    }
+
+    public String publishUrl(UUID persistedTenantId, UUID cameraId) {
+        return withoutTrailingSlash(publishRtspBaseUrl) + "/" + MediaPath.publishPath(persistedTenantId, cameraId);
     }
 
     public String publicHlsUrl(UUID cameraId) {
-        return withoutTrailingSlash(publicHlsPrefix) + "/" + cameraId + "/index.m3u8";
+        return publicHlsUrl(null, cameraId);
+    }
+
+    public String publicHlsUrl(UUID persistedTenantId, UUID cameraId) {
+        return withoutTrailingSlash(publicHlsPrefix) + "/" + MediaPath.publishPath(persistedTenantId, cameraId) + "/index.m3u8";
     }
 
     private String withoutTrailingSlash(String value) {

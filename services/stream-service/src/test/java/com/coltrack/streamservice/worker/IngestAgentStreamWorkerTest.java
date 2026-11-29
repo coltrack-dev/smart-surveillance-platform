@@ -5,6 +5,7 @@ import com.coltrack.streamservice.client.MediaHlsClient;
 import com.coltrack.streamservice.client.dto.agent.AgentPipelineState;
 import com.coltrack.streamservice.client.dto.agent.AgentPipelineStatus;
 import com.coltrack.streamservice.client.dto.agent.AgentStartPipelineRequest;
+import com.coltrack.streamservice.client.dto.agent.AgentStartPipelineRequest;
 import com.coltrack.streamservice.config.IngestAgentProperties;
 import com.coltrack.streamservice.model.StreamSession;
 import com.coltrack.streamservice.model.StreamStatus;
@@ -25,6 +26,26 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class IngestAgentStreamWorkerTest {
+
+    @Test
+    void publishesToCanonicalPathDerivedFromPersistedTenant() {
+        UUID cameraId = UUID.randomUUID(), tenantId = UUID.randomUUID();
+        StreamSession session = session(cameraId);
+        session.setTenantId(tenantId);
+        IngestAgentClient client = mock(IngestAgentClient.class);
+        AgentPipelineStatus stopped = status(AgentPipelineState.STOPPED);
+        when(client.start(any())).thenReturn(stopped);
+        IngestAgentProperties properties = properties();
+        properties.setPublishRtspBaseUrl("rtsp://mediamtx:8554");
+
+        new IngestAgentStreamWorker(session, client, mock(MediaHlsClient.class), properties,
+                mock(StreamListener.class)).run();
+
+        ArgumentCaptor<AgentStartPipelineRequest> request = ArgumentCaptor.forClass(AgentStartPipelineRequest.class);
+        verify(client).start(request.capture());
+        assertEquals("rtsp://mediamtx:8554/" + tenantId + "/" + cameraId,
+                request.getValue().output().url());
+    }
 
     @Test
     void mapsExistingVideoModesToAgentContract() {

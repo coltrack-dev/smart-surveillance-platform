@@ -7,6 +7,7 @@ import java.util.UUID;
 public record CameraConnectionDto(
         UUID id,
         String rtspUrl,
-        VideoProcessingMode videoProcessingMode
+        VideoProcessingMode videoProcessingMode,
+        UUID tenantId
 ) {
 }

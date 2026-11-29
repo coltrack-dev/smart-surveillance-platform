@@ -1,6 +1,6 @@
 # Phase 3.4 Acceptance Criteria
 
-Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed for its documented criteria. Phase 3.4C: PASS / closed for the C.3, C.4 and C.5 acceptance gates.** The C2 AUTH-01—09, C3 ENV-01—10, C4 KAFKA-01—10 and C5 WS-01—03 evidence remains valid and was reused. Final B route/revocation/side-effect/redaction results are below. Phase 3.4 overall remains open for 3.4D—F.
+Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed for its documented criteria. Phase 3.4C: PASS / closed for the C.3, C.4 and C.5 acceptance gates. Phase 3.4D: implementation in progress; MEDIA-D-01 is BLOCKED by live authorized HLS returning HTTP 401.** C2 AUTH-01—09, C3 ENV-01—10, C4 KAFKA-01—10 and C5 WS-01—03 evidence remains valid and was reused. Phase 3.4 overall remains open for 3.4D—F.
 
 ## Phase 3.4 closure status and remaining scope (2026-11-29)
 
@@ -8,7 +8,7 @@ Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed for its doc
 |---|---|---|
 | Completed mandatory B | AUTH-01—09 plus final missing/malformed/incorrect/retired bearer matrix across start/list/get/stop; pre-extraction rejection; side-effect checks; metrics/HLS protection; health/readiness; legacy behavior; secret redaction | **PASS**; evidence in `acceptance-evidence/phase34b-auth-20261129/evidence.jsonl` |
 | Completed mandatory C | C3 ENV-01—10, C4 KAFKA-01—10, C5 WS-01—03, focused metadata/payload compatibility tests and existing Surveillance global-route compatibility test | **PASS**; prior evidence retained, no C4/C5 matrix repeated |
-| Pending later phases | Tenant/camera MediaMTX namespace and ACL/playback mapping (3.4D); scoped media credentials and overlap rotation (3.4E); deduplication/out-of-order handling, DLT operational ownership/replay and distributed recovery/fencing (3.4F) | **NOT STARTED**; not part of the B or C.3/C.4/C.5 closure gates |
+| Pending later phases | Live tenant/camera MediaMTX namespace and ACL/playback runtime gate (3.4D); scoped media credentials and overlap rotation (3.4E); deduplication/out-of-order handling, DLT operational ownership/replay and distributed recovery/fencing (3.4F) | D source/focused checks PASS, runtime pending; E/F NOT STARTED |
 | Optional / not run | Search/Recording/OpenSearch runtime group; full Surveillance deployment runtime; broad regression, browser and load/stress runs | **NOT RUN**; no scoped B/C gate depends on these runs |
 | Blocked / gated | Public Streaming ingress and production data migration | **NOT APPROVED / NOT RUN**; separate release and migration gates remain |
 
@@ -67,10 +67,11 @@ Evidence stores only statuses, booleans, image ID and source digest. Failed harn
 
 ## Media namespace and credentials
 
-- Two-tenant tests resolve canonical paths from persisted Camera owner and deny cross-tenant HLS/path access even when caller guesses UUID.
-- Old UUID paths remain available only through reviewed compatibility path and are not newly published after migration.
+- **Source/focused tests PASS; live runtime pending.** Camera Service's signed internal connection supplies persisted owner; new OIDC streams publish only to `tenantUUID/cameraUUID`; Broadcast proxy uses persisted Broadcast ownership after validating grant. Wrong owner is rejected before lease insertion.
+- Bounded compatibility: canonical master first; UUID-only read alias is considered only if canonical master returns 404. Once a master path is selected, segment misses fail closed without alias mixing. No new OIDC UUID-only publishing.
+- **Pending runtime:** two isolated tenants publish through actual FFmpeg/MediaMTX; both authorized HLS paths succeed; a tenant A grant substituted for tenant B resource is rejected before upstream access; ACL actions and private port bindings are verified.
 - PUBLIC playback remains consent-gated; PRIVATE requires active membership and revocation; viewer quota is unchanged.
-- Publish identity cannot read; reader cannot publish; permissions match only intended namespace where supported.
+- Compose ACL syntax passes. Runtime must still verify publisher cannot read, reader cannot publish, and no direct MediaMTX host port is bound.
 - Rotation with overlap keeps unrelated active streams healthy, then old credential is rejected. Measure interruption if republish is unavoidable.
 - No MediaMTX host/public port is added.
 

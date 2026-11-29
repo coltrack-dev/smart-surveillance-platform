@@ -30,7 +30,13 @@ The final isolated run `phase34c5-20261129064055` passed WS-01—03. Initial run
 
 ### 3.4D — Media path namespace and proxy mapping
 
-Use trusted Camera ownership to form `tenantUUID/cameraUUID`; update publishing and protected HLS resolution together. Add a bounded compatibility resolver for current UUID paths. Keep PUBLIC/PRIVATE grant/revocation behavior and viewer quota checks unchanged. No direct public MediaMTX ingress.
+**In progress; runtime acceptance remains required.** Camera Service's signed internal connection response now returns the persisted Camera owner. OIDC Stream Manager verifies that owner before recording a consumer lease, retains one session keyed by Camera UUID, and publishes only to canonical `tenantUUID/cameraUUID`. The media reader resolves the canonical master playlist first and selects one UUID-only compatibility alias only when that master returns 404. Once selected, it does not mix paths for a missing segment. Broadcast playback derives the owner from its persisted Broadcast row after grant authorization; tenant/path values are never request inputs. Streaming MediaMTX publish ACL is canonical-only; read ACL is canonical plus UUID-only compatibility. The publisher cannot read, the reader cannot publish, and MediaMTX remains private.
+
+The compatibility period is bounded to two candidates, canonical first, UUID alias second. A missing canonical master permits one legacy master lookup; forbidden/upstream errors fail closed. A canonical master with a missing segment returns not found and cannot fall through to stale legacy bytes. New OIDC pipelines never publish to the UUID alias. Surveillance/demo keeps its existing UUID path behavior. No persisted resource migration or production stream restart is part of this implementation.
+
+Migration: deploy the canonical publisher and ACL before enabling new OIDC streams; existing active UUID streams remain readable through the alias until their normal stop/restart, after which they publish canonically. Rollback: restore the prior Stream Service and Streaming Compose configuration together; canonical streams require the prior reader ACL to include the tenant path, so do not roll back only the ACL while canonical streams are active. No automatic Camera/Broadcast row migration is required.
+
+Focused tests and Compose syntax validation pass. MEDIA-D-01 was attempted in isolated projects. Both tenant-owned canonical RTSP paths were observed publishing, but authorized HLS playback returned HTTP 401 before a playlist was served. The failure blocks the remaining live playback, cross-tenant rejection, PUBLIC/PRIVATE compatibility and revocation checks; do not close 3.4D until the issue is resolved and the complete scenario passes. Failed evidence is retained in `acceptance-evidence/phase34d-20261129/evidence.jsonl`.
 
 ### 3.4E — Credential isolation and rotation
 

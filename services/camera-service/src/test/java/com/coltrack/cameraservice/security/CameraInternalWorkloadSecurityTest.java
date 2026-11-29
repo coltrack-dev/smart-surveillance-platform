@@ -8,6 +8,7 @@ import com.coltrack.cameraservice.service.CameraService;
 import com.coltrack.cameraservice.repository.CameraDeletionTombstoneRepository;
 import com.coltrack.cameraservice.entity.CameraEntity;
 import com.coltrack.identity.security.TenantWorkloadJwt;
+import com.coltrack.identity.quota.TenantQuotaGuard;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -35,12 +36,13 @@ class CameraInternalWorkloadSecurityTest {
     @MockBean CameraService cameraService;
     @MockBean CameraDeletionTombstoneRepository tombstones;
     @MockBean KafkaProperties kafkaProperties;
+    @MockBean TenantQuotaGuard tenantQuotaGuard;
 
     @Test
     void internalConnectionRequiresSignedWorkloadAndUsesSignedTenantInsteadOfHeader() throws Exception {
         UUID cameraId = UUID.randomUUID(), signedTenant = UUID.randomUUID(), forgedHeader = UUID.randomUUID();
         when(cameraService.connection(cameraId, signedTenant)).thenReturn(
-                new CameraConnectionResponse(cameraId, "rtsp://internal/source", VideoProcessingMode.AUTO));
+                new CameraConnectionResponse(cameraId, "rtsp://internal/source", VideoProcessingMode.AUTO, signedTenant));
         String token = TenantWorkloadJwt.issue(TenantWorkloadJwt.encoder(new byte[32]), signedTenant, Instant.now());
 
         mvc.perform(get("/internal/cameras/{id}/connection", cameraId)

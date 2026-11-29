@@ -18,6 +18,7 @@ import org.springframework.security.web.method.annotation.AuthenticationPrincipa
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
@@ -55,17 +56,17 @@ class BroadcastPlaybackHttpIsolationTest {
 
     @Test
     void authorizedHttpPlaylistProxyRewritesEveryMediaReference() throws Exception {
-        UUID publicId = UUID.randomUUID(), cameraId = UUID.randomUUID();
+        UUID publicId = UUID.randomUUID(), cameraId = UUID.randomUUID(), tenantId = UUID.randomUUID();
         Broadcast broadcast = new Broadcast(UUID.randomUUID(), cameraId, publicId, BroadcastVisibility.PUBLIC,
-                true, 1, Instant.now(), Instant.now(), UUID.randomUUID());
+                true, 1, Instant.now(), Instant.now(), tenantId);
         BroadcastService broadcasts = mock(BroadcastService.class);
         when(broadcasts.authorizePlayback(eq(publicId), eq("signed"), any())).thenReturn(broadcast);
         RestClient.Builder clientBuilder = RestClient.builder();
         MockRestServiceServer upstream = MockRestServiceServer.bindTo(clientBuilder).build();
-        upstream.expect(requestTo("http://mediamtx/" + cameraId + "/index.m3u8"))
+        upstream.expect(requestTo("http://mediamtx/" + tenantId + "/" + cameraId + "/index.m3u8"))
                 .andRespond(withSuccess("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXTINF:2,\nsegment.ts\n",
                         MediaType.parseMediaType("application/vnd.apple.mpegurl")));
-        MockMvc mvc = mvc(broadcasts, clientBuilder);
+        MockMvc mvc = mvc(broadcasts, clientBuilder, "oidc");
 
         mvc.perform(get("/broadcast-play/{id}/index.m3u8", publicId).param("token", "signed"))
                 .andExpect(status().isOk())
@@ -73,6 +74,65 @@ class BroadcastPlaybackHttpIsolationTest {
                 .andExpect(header().string("Cache-Control", containsString("no-store")))
                 .andExpect(content().string(containsString("/broadcast-play/" + publicId + "/key.bin?token=signed")))
                 .andExpect(content().string(containsString("/broadcast-play/" + publicId + "/segment.ts?token=signed")));
+        upstream.verify();
+    }
+
+    @Test
+    void canonicalPathFallsBackOnceToOwnedLegacyAliasOnNotFound() throws Exception {
+        UUID publicId = UUID.randomUUID(), cameraId = UUID.randomUUID(), tenantId = UUID.randomUUID();
+        Broadcast broadcast = new Broadcast(UUID.randomUUID(), cameraId, publicId, BroadcastVisibility.PUBLIC,
+                true, 1, Instant.now(), Instant.now(), tenantId);
+        BroadcastService broadcasts = mock(BroadcastService.class);
+        when(broadcasts.authorizePlayback(eq(publicId), eq("signed"), any())).thenReturn(broadcast);
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer upstream = MockRestServiceServer.bindTo(builder).build();
+        upstream.expect(requestTo("http://mediamtx/" + tenantId + "/" + cameraId + "/index.m3u8"))
+                .andRespond(org.springframework.test.web.client.response.MockRestResponseCreators.withResourceNotFound());
+        upstream.expect(requestTo("http://mediamtx/" + cameraId + "/index.m3u8"))
+                .andRespond(withSuccess("#EXTM3U\nsegment.ts\n", MediaType.parseMediaType("application/vnd.apple.mpegurl")));
+        upstream.expect(requestTo("http://mediamtx/" + cameraId + "/segment.ts"))
+                .andRespond(withSuccess("segment", MediaType.parseMediaType("video/mp2t")));
+
+        mvc(broadcasts, builder, "oidc")
+                .perform(get("/broadcast-play/{id}/segment.ts", publicId).param("token", "signed"))
+                .andExpect(status().isOk())
+                .andExpect(content().string("segment"));
+        upstream.verify();
+    }
+
+    @Test
+    void canonicalMasterPreventsStaleLegacySegmentFallback() throws Exception {
+        UUID publicId = UUID.randomUUID(), cameraId = UUID.randomUUID(), tenantId = UUID.randomUUID();
+        Broadcast broadcast = new Broadcast(UUID.randomUUID(), cameraId, publicId, BroadcastVisibility.PUBLIC,
+                true, 1, Instant.now(), Instant.now(), tenantId);
+        BroadcastService broadcasts = mock(BroadcastService.class);
+        when(broadcasts.authorizePlayback(eq(publicId), eq("signed"), any())).thenReturn(broadcast);
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer upstream = MockRestServiceServer.bindTo(builder).build();
+        upstream.expect(requestTo("http://mediamtx/" + tenantId + "/" + cameraId + "/index.m3u8"))
+                .andRespond(withSuccess("#EXTM3U\nsegment.ts\n", MediaType.parseMediaType("application/vnd.apple.mpegurl")));
+        upstream.expect(requestTo("http://mediamtx/" + tenantId + "/" + cameraId + "/segment.ts"))
+                .andRespond(org.springframework.test.web.client.response.MockRestResponseCreators.withResourceNotFound());
+
+        mvc(broadcasts, builder, "oidc")
+                .perform(get("/broadcast-play/{id}/segment.ts", publicId).param("token", "signed"))
+                .andExpect(status().isNotFound());
+        upstream.verify();
+    }
+
+    @Test
+    void crossTenantGrantCannotSubstituteAnotherBroadcastOrReachItsMediaPath() throws Exception {
+        UUID publicId = UUID.randomUUID();
+        BroadcastService broadcasts = mock(BroadcastService.class);
+        when(broadcasts.authorizePlayback(eq(publicId), eq("tenant-a-grant"), any()))
+                .thenThrow(new BroadcastService.PrivateBroadcastException());
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer upstream = MockRestServiceServer.bindTo(builder).build();
+
+        mvc(broadcasts, builder, "oidc")
+                .perform(get("/broadcast-play/{id}/segment.ts", publicId).param("token", "tenant-a-grant"))
+                .andExpect(status().isUnauthorized());
+
         upstream.verify();
     }
 
@@ -182,12 +242,26 @@ class BroadcastPlaybackHttpIsolationTest {
     }
 
     private static MockMvc mvc(BroadcastService service, BroadcastProperties properties, RestClient.Builder clientBuilder) {
+        return mvc(service, properties, clientBuilder, "legacy");
+    }
+
+    private static MockMvc mvc(BroadcastService service, BroadcastProperties properties, RestClient.Builder clientBuilder,
+                               String securityMode) {
         BroadcastPlaybackController controller = new BroadcastPlaybackController(service, properties,
                 new BroadcastRateLimiter(), clientBuilder,
                 new TenantAuthorization((principal, tenant) -> Optional.empty(), (principal, tenant, permission) -> false));
+        ReflectionTestUtils.setField(controller, "securityMode", securityMode);
         return MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .build();
+    }
+
+    private static MockMvc mvc(BroadcastService service, RestClient.Builder builder, String mode) {
+        BroadcastProperties properties = new BroadcastProperties();
+        properties.setMediaHlsBaseUrl("http://mediamtx");
+        properties.setMediaReadUsername("reader");
+        properties.setMediaReadPassword("isolated-reader-secret");
+        return mvc(service, properties, builder, mode);
     }
 
     private static BroadcastService serviceWithValidGrant(Broadcast broadcast) {

@@ -13,7 +13,11 @@ Retain Camera, Stream, Broadcast and Viewer Session models, StreamManager lease 
 | Opaque random path | Hides IDs | Requires persisted mapping/rotation and additional DB lifecycle | Defer unless UUID disclosure becomes a demonstrated threat. |
 | Per-tenant MediaMTX instances | Stronger blast-radius boundary | Operational and resource multiplication | Not justified at current scale; revisit only with isolation/compliance requirement. |
 
-Migration should publish canonical tenant path and retain old path as read alias only for active legacy sessions; switch URL generation after capability/config validation; stop old publish only after proxy transition. Never permit a request tenant to select another tenant namespace.
+Canonical construction uses the persisted `Camera.tenantId` returned by the signed Camera Service internal connection API. OIDC acquisition checks that ownership before inserting a lease, then keeps the existing Camera UUID session key and consumer lease semantics. New OIDC publish output is canonical-only. For a tenant-owned Broadcast, playback authorization first validates the grant against the persisted Broadcast ID/version/tenant; only then does the internal proxy resolve media.
+
+Compatibility resolution is deterministic and bounded: try canonical master `index.m3u8`; only a 404 permits one UUID-only master lookup. Non-404 failures do not fall back. The chosen path is used for the entire playlist/segment request, so missing canonical segments cannot be filled from stale UUID aliases. New publishers cannot write the UUID alias. UUID-only legacy Surveillance behavior remains unchanged. Malformed path construction is rejected; no request-supplied tenant or media path is accepted.
+
+Deployment order: install the private MediaMTX ACL supporting canonical publish and canonical/legacy read, then deploy Stream Service and enable new OIDC streams. Existing active UUID streams remain read-compatible and switch on their normal restart. Rollback requires restoring the prior service and ACL together; canonical paths are unreadable if only the old ACL is restored. Do not migrate persisted resources or restart production streams automatically.
 
 ## Media credentials and rotation
 

@@ -26,6 +26,7 @@ from kafka_utility import publish_record, read_records
 ROOT = Path(__file__).resolve().parents[2]
 OVERRIDE = ROOT / "scripts/phase34-acceptance/compose.override.yml"
 OPTIONAL_OVERRIDE = ROOT / "scripts/phase34-acceptance/compose.optional.yml"
+MEDIA_OVERRIDE = ROOT / "scripts/phase34-acceptance/compose.media.override.yml"
 AGENT_DOCKERFILE = ROOT / "agents/video-ingest-agent/Dockerfile"
 AGENT_ROOT = ROOT / "agents/video-ingest-agent"
 STATE = Path(os.environ.get("PHASE34_ACCEPTANCE_STATE_DIR", "/tmp/phase34c3-acceptance"))
@@ -81,7 +82,7 @@ def run(args: list[str], *, input_text: str | None = None, timeout: int = 120,
 def compose_args(config: dict) -> list[str]:
     return ["docker", "compose", "--project-name", config["project"],
             "--env-file", str(ENV_FILE), "-f", str(ROOT / "docker-compose.streaming.yml"),
-            "-f", str(OVERRIDE), "-f", str(OPTIONAL_OVERRIDE)]
+            "-f", str(OVERRIDE), "-f", str(OPTIONAL_OVERRIDE), "-f", str(MEDIA_OVERRIDE)]
 
 
 def compose(config: dict, *args: str, timeout: int = 120,
@@ -193,8 +194,8 @@ def agent_fingerprint() -> str:
 
 
 def prepare() -> None:
-    if not re.fullmatch(r"phase34c[345]", PROJECT_PREFIX):
-        raise HarnessError("acceptance project prefix must be phase34c3, phase34c4 or phase34c5")
+    if not re.fullmatch(r"phase34c[345]|phase34d", PROJECT_PREFIX):
+        raise HarnessError("acceptance project prefix must be phase34c3, phase34c4, phase34c5 or phase34d")
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     STATE.chmod(0o700)
     if CONFIG_FILE.exists():
@@ -210,7 +211,7 @@ def prepare() -> None:
             if name not in config["ports"]:
                 config["ports"][name] = choose_port(used)
         values = config["env_values"]
-        if PROJECT_PREFIX in {"phase34c4", "phase34c5"} and not config.get("images"):
+        if PROJECT_PREFIX in {"phase34c4", "phase34c5", "phase34d"} and not config.get("images"):
             if not BASE_IMAGES_FILE.exists():
                 raise HarnessError("verified acceptance image manifest is unavailable for reuse")
             prior_images = json.loads(BASE_IMAGES_FILE.read_text(encoding="utf-8"))
@@ -321,7 +322,7 @@ def prepare() -> None:
     values.update({"PHASE34_SOURCE_REVISION": "unbuilt", "PHASE34_BUILD_TIMESTAMP": "unbuilt",
                    "PHASE34_WORKTREE_STATUS": "unbuilt"})
     images: dict[str, dict] = {}
-    if PROJECT_PREFIX in {"phase34c4", "phase34c5"}:
+    if PROJECT_PREFIX in {"phase34c4", "phase34c5", "phase34d"}:
         if not BASE_IMAGES_FILE.exists():
             raise HarnessError("verified acceptance image manifest is unavailable for reuse")
         images = json.loads(BASE_IMAGES_FILE.read_text(encoding="utf-8"))
@@ -506,6 +507,23 @@ def host_http(url: str, *, token: str | None = None, method: str = "GET",
         return error.code, None
     except (urllib.error.URLError, TimeoutError, OSError) as error:
         raise HarnessError(f"HTTP readiness/request failed for {urllib.parse.urlsplit(url).path}") from error
+
+
+def http_bytes(url: str, *, method: str = "GET", payload: dict | None = None,
+               timeout: int = 12) -> tuple[int, bytes]:
+    headers = {"Accept": "*/*"}
+    body = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        body = json.dumps(payload).encode()
+    request = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with LOCAL_HTTP_OPENER.open(request, timeout=timeout) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read()
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        raise HarnessError(f"HTTP media request failed for {urllib.parse.urlsplit(url).path}") from error
 
 
 def wait_for_http(url: str, *, expected: set[int] = {200}, timeout: int = 180) -> int:
@@ -1481,6 +1499,230 @@ def stop() -> None:
     print(json.dumps(result, sort_keys=True))
 
 
+def media_path_acceptance() -> bool:
+    config = load_config()
+    if not config.get("project", "").startswith("phase34d-"):
+        raise HarnessError("media path acceptance requires a phase34d project")
+    fixture = json.loads(FIXTURES_FILE.read_text(encoding="utf-8"))
+    users = {suffix: user_token(config, f"phase34-user-{suffix.lower()}",
+                                config["env_values"][f"PHASE34_USER_{suffix}_PASSWORD"])["access_token"]
+             for suffix in ("A", "B")}
+    camera_base = f"http://127.0.0.1:{config['ports']['camera']}"
+    stream_base = f"http://127.0.0.1:{config['ports']['stream']}"
+    media = config["env_values"]
+
+    def operation() -> dict:
+        start_applications(config)
+        publisher_id = compose(config, "ps", "-q", "video-ingest-agent").stdout.strip()
+        if not publisher_id:
+            raise HarnessError("isolated ingest-agent container is unavailable")
+        sources: dict[str, str] = {}
+        broadcasts: dict[str, dict] = {}
+        for suffix in ("A", "B"):
+            owner = fixture["tenants"][suffix]["id"]
+            camera = fixture["cameras"][suffix]["id"]
+            source_id = str(uuid.uuid4())
+            sources[suffix] = source_id
+            source_path = f"{owner}/{source_id}"
+            config["env_values"][f"PHASE34_MEDIA_SOURCE_{suffix}_PATH"] = source_path
+        write_env(config["env_values"])
+        write_private(CONFIG_FILE, json.dumps(config, indent=2) + "\n")
+        compose(config, "up", "-d", "phase34d-media-publisher-a", "phase34d-media-publisher-b", timeout=120)
+        time.sleep(3)
+        for suffix in ("A", "B"):
+            source_id = sources[suffix]
+            owner = fixture["tenants"][suffix]["id"]
+            source_path = f"{owner}/{source_id}"
+            read_user = urllib.parse.quote(media["STREAMING_MEDIA_READ_USER"], safe="")
+            read_pass = urllib.parse.quote(media["STREAMING_MEDIA_READ_PASSWORD"], safe="")
+            camera_rtsp = f"rtsp://{read_user}:{read_pass}@mediamtx:8554/{source_path}"
+            camera = fixture["cameras"][suffix]["id"]
+            owner = fixture["tenants"][suffix]["id"]
+            camera_payload = {"name": f"Phase 3.4D Camera {suffix}", "lbsLocationId": None,
+                              "categoryId": None, "rtspUrl": camera_rtsp, "rtspUsername": None,
+                              "rtspPassword": None, "rtspUrlFormat": "STANDARD",
+                              "videoProcessingMode": "COPY", "autoStart": False}
+            code, _ = host_http(camera_base + f"/api/cameras/{camera}", token=users[suffix],
+                                method="PUT", payload=camera_payload,
+                                extra_headers={"X-Tenant-ID": owner})
+            if code != 200:
+                raise HarnessError(f"Camera RTSP fixture update failed for tenant {suffix}: HTTP {code}")
+
+        for suffix, visibility in (("A", "PUBLIC"), ("B", "PRIVATE")):
+            owner = fixture["tenants"][suffix]["id"]
+            camera = fixture["cameras"][suffix]["id"]
+            code, broadcast = host_http(stream_base + "/api/broadcasts", token=users[suffix],
+                                        method="POST", payload={"cameraId": camera, "visibility": visibility},
+                                        extra_headers={"X-Tenant-ID": owner})
+            if code not in (200, 201) or not isinstance(broadcast, dict):
+                raise HarnessError(f"Broadcast fixture creation failed for tenant {suffix}: HTTP {code}")
+            code, _ = host_http(stream_base + f"/api/broadcasts/{broadcast['id']}/enabled",
+                                token=users[suffix], method="PUT", payload={"enabled": True},
+                                extra_headers={"X-Tenant-ID": owner})
+            if code != 200:
+                raise HarnessError(f"Broadcast enable failed for tenant {suffix}: HTTP {code}")
+            broadcasts[suffix] = broadcast
+
+        credentials = {suffix: base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
+                       for suffix in ("A", "B")}
+        admissions: dict[str, dict] = {}
+        for suffix in ("A", "B"):
+            public_id = broadcasts[suffix]["publicId"]
+            owner = fixture["tenants"][suffix]["id"]
+            token = users[suffix] if suffix == "B" else None
+            code, admission = host_http(stream_base + f"/api/playback/{public_id}/session", token=token,
+                                        method="POST", payload={"credential": credentials[suffix]},
+                                        extra_headers={"X-Tenant-ID": owner} if token else None)
+            if code != 200 or not isinstance(admission, dict):
+                raise HarnessError(f"protected playback admission failed for tenant {suffix}: HTTP {code}")
+            if not admission.get("sessionId") or not admission.get("token"):
+                raise HarnessError(f"OIDC playback admission omitted persistent session/grant fields for tenant {suffix}")
+            try:
+                encoded_payload = admission["token"].split(".", 1)[0]
+                encoded_payload += "=" * (-len(encoded_payload) % 4)
+                grant_fields = base64.urlsafe_b64decode(encoded_payload.encode()).decode().split(".")
+            except (ValueError, IndexError):
+                raise HarnessError(f"playback grant payload was malformed for tenant {suffix}")
+            if (len(grant_fields) != 6 or grant_fields[0] != broadcasts[suffix]["id"]
+                    or grant_fields[3] != owner or grant_fields[5] != admission["sessionId"]):
+                raise HarnessError(f"playback grant was not bound to its Broadcast, owner and viewer session for tenant {suffix}")
+            admissions[suffix] = admission
+
+        hls_status: dict[str, int] = {}
+        renewals: dict[str, int] = {"A": 0, "B": 0}
+        for suffix in ("A", "B"):
+            deadline = time.monotonic() + 180
+            next_renewal = 0.0
+            while time.monotonic() < deadline:
+                now = time.monotonic()
+                if now >= next_renewal:
+                    owner = fixture["tenants"][suffix]["id"]
+                    token = users[suffix] if suffix == "B" else None
+                    code, renewed = host_http(
+                        stream_base + f"/api/playback/{broadcasts[suffix]['publicId']}/session",
+                        token=token, method="POST", payload={"credential": credentials[suffix]},
+                        extra_headers={"X-Tenant-ID": owner} if token else None)
+                    if code != 200 or not isinstance(renewed, dict):
+                        raise HarnessError(f"viewer session renewal failed for tenant {suffix}: HTTP {code}")
+                    admissions[suffix] = renewed
+                    renewals[suffix] += 1
+                    next_renewal = now + 30
+                code, body = http_bytes(stream_base + admissions[suffix]["playlistUrl"])
+                if code == 200 and body.startswith(b"#EXTM3U"):
+                    break
+                if code == 401:
+                    raise HarnessError(f"authorized playback grant was rejected for tenant {suffix}")
+                time.sleep(1)
+            hls_status[suffix] = code
+            if code != 200 or not body.startswith(b"#EXTM3U"):
+                raise HarnessError(f"authorized HLS playback failed for tenant {suffix}: HTTP {code}")
+
+        substituted = (stream_base + f"/broadcast-play/{broadcasts['B']['publicId']}/index.m3u8"
+                       + "?token=" + urllib.parse.quote(admissions["A"]["token"], safe=""))
+        cross_status, _ = http_bytes(substituted)
+        if cross_status != 401:
+            raise HarnessError(f"cross-tenant grant substitution was not rejected: HTTP {cross_status}")
+
+        revoke_status, _ = host_http(stream_base + f"/api/playback/{broadcasts['B']['publicId']}/session",
+                                     method="DELETE", payload={"credential": credentials["B"]})
+        if revoke_status != 204:
+            raise HarnessError(f"viewer session revocation failed: HTTP {revoke_status}")
+        revoked_status, _ = http_bytes(stream_base + admissions["B"]["playlistUrl"])
+        if revoked_status != 401:
+            raise HarnessError(f"revoked playback grant remained valid: HTTP {revoked_status}")
+
+        usage: dict[str, int] = {}
+        for suffix in ("A", "B"):
+            code, result = host_http(stream_base + "/api/broadcasts/viewer-usage", token=users[suffix],
+                                     extra_headers={"X-Tenant-ID": fixture["tenants"][suffix]["id"]})
+            if code != 200 or not isinstance(result, dict):
+                raise HarnessError(f"viewer usage query failed for tenant {suffix}: HTTP {code}")
+            usage[suffix] = int(result.get("used", -1))
+        if usage["A"] != 1 or usage["B"] != 0:
+            raise HarnessError("viewer quota state did not match one active A session and revoked B session")
+
+        legacy_codes: dict[str, str] = {}
+        for suffix in ("A", "B"):
+            camera = fixture["cameras"][suffix]["id"]
+            command = ["docker", "exec", publisher_id, "curl", "--silent", "--output", "/dev/null",
+                       "--max-time", "4", "--write-out", "%{http_code}", "--user", f"{urllib.parse.quote(media['STREAMING_MEDIA_READ_USER'], safe='')}:{urllib.parse.quote(media['STREAMING_MEDIA_READ_PASSWORD'], safe='')}",
+                       f"http://mediamtx:8888/{camera}/index.m3u8"]
+            legacy_codes[suffix] = run(command, timeout=10, check=False).stdout.strip()
+            if legacy_codes[suffix] != "404":
+                raise HarnessError(f"new OIDC stream unexpectedly appeared at UUID-only alias for tenant {suffix}")
+
+        mediamtx_id = compose(config, "ps", "-q", "mediamtx").stdout.strip()
+        inspected = docker_json(["docker", "inspect", mediamtx_id])[0]
+        bindings = inspected.get("NetworkSettings", {}).get("Ports", {})
+        host_ports = [binding for values in bindings.values() if values for binding in values]
+        if host_ports:
+            raise HarnessError("MediaMTX has a host port binding")
+
+        media_log = run(["docker", "logs", mediamtx_id], timeout=15, check=False).stdout
+        canonical_publishes = {suffix: f"is publishing to path '{fixture['tenants'][suffix]['id']}/{fixture['cameras'][suffix]['id']}'" in media_log
+                               for suffix in ("A", "B")}
+        if not all(canonical_publishes.values()):
+            raise HarnessError("MediaMTX did not record both canonical Camera publish paths")
+
+        publish_role_status: dict[str, str] = {}
+        for suffix in ("A", "B"):
+            publisher_container = compose(config, "ps", "-q", f"phase34d-media-publisher-{suffix.lower()}").stdout.strip()
+            camera_path = f"{fixture['tenants'][suffix]['id']}/{fixture['cameras'][suffix]['id']}"
+            probe = run(["docker", "exec", publisher_container, "/bin/sh", "-c",
+                         "curl --silent --output /dev/null --max-time 4 --write-out '%{http_code}' "
+                         f"--user \"$STREAMING_MEDIA_PUBLISH_USER:$STREAMING_MEDIA_PUBLISH_PASSWORD\" "
+                         f"http://mediamtx:8888/{camera_path}/index.m3u8"], timeout=10, check=False)
+            publish_role_status[suffix] = probe.stdout.strip()
+            if publish_role_status[suffix] != "401":
+                raise HarnessError(f"publisher read permission was not denied for tenant {suffix}")
+
+        denied_publish_path = f"{fixture['tenants']['A']['id']}/{uuid.uuid4()}"
+        denied_publish_command = (
+            "exec ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i testsrc=size=64x64:rate=1 "
+            "-t 2 -an -c:v libx264 -preset ultrafast -f rtsp -rtsp_transport tcp "
+            f"\"rtsp://$STREAMING_MEDIA_READ_USER:$STREAMING_MEDIA_READ_PASSWORD@mediamtx:8554/{denied_publish_path}\"")
+        denied_publish = run(["docker", "exec",
+                              compose(config, "ps", "-q", "phase34d-media-publisher-a").stdout.strip(),
+                              "/bin/sh", "-c", denied_publish_command], timeout=15, check=False)
+        if denied_publish.returncode == 0 or "401" not in (denied_publish.stdout + denied_publish.stderr):
+            raise HarnessError("MediaMTX reader publish permission was not rejected with 401")
+
+        return {"tenant_count": 2,
+                "canonical_paths": {suffix: f"{fixture['tenants'][suffix]['id']}/{fixture['cameras'][suffix]['id']}" for suffix in ("A", "B")},
+                "canonical_publish_observed": canonical_publishes, "authorized_hls_status": hls_status,
+                "cross_tenant_substitution_status": cross_status, "revoked_grant_status": revoked_status,
+                "viewer_session_renewals": renewals,
+                "viewer_usage_after_revocation": usage, "legacy_uuid_alias_status": legacy_codes,
+                "publisher_read_denial_status": publish_role_status,
+                "reader_publish_denial_status": 401,
+                "mediamtx_host_bindings": 0, "visibility": {k: broadcasts[k]["visibility"] for k in broadcasts}}
+
+    started = time.monotonic()
+    try:
+        result = operation()
+        append_evidence(config, "MEDIA-D-01", "PASSED",
+                        "Two tenants publish canonical RTSP paths and receive only grant-authorized HLS; cross-tenant substitution and revoked grant are rejected",
+                        json.dumps(result, sort_keys=True), started,
+                        refs=["isolated MediaMTX HLS endpoints", "Broadcast playback HTTP routes",
+                              "isolated viewer usage", "MediaMTX container port bindings"],
+                        preconditions=["fresh phase34d project", "two persisted tenant-owned Cameras",
+                                       "synthetic FFmpeg RTSP sources", "publisher/read ACLs enabled"],
+                        details=result)
+        print("MEDIA-D-01: PASSED")
+        return True
+    except Exception as error:
+        if isinstance(error, subprocess.TimeoutExpired):
+            observed_error = f"{type(error).__name__}: bounded subprocess timed out after {error.timeout}s"
+        else:
+            observed_error = f"{type(error).__name__}: {error}"
+        append_evidence(config, "MEDIA-D-01", "FAILED",
+                        "Two-tenant canonical publishing and protected HLS isolation",
+                        observed_error, started,
+                        refs=["acceptance-evidence/evidence.jsonl"])
+        print(f"MEDIA-D-01: FAILED ({type(error).__name__})")
+        return False
+
+
 def cleanup(remove_volumes: bool) -> None:
     config = load_config()
     if not config["project"].startswith(PROJECT_PREFIX + "-"):
@@ -1496,7 +1738,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("prepare", "smoke", "provision", "stop", "kafka-acceptance", "kafka-01",
-                 "websocket-fanout"):
+                 "websocket-fanout", "media-path-acceptance"):
         commands.add_parser(name)
     build_parser = commands.add_parser("build")
     build_parser.add_argument("--optional", action="store_true",
@@ -1523,6 +1765,7 @@ def main() -> int:
                                                         selected_scenarios=args.scenario) else 1
         elif args.command == "kafka-01": return 0 if kafka_acceptance(first_only=True) else 1
         elif args.command == "websocket-fanout": return 0 if websocket_fanout_acceptance() else 1
+        elif args.command == "media-path-acceptance": return 0 if media_path_acceptance() else 1
         elif args.command == "provision": provision()
         elif args.command == "up": up(args.group)
         elif args.command == "stop": stop()

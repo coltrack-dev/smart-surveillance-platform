@@ -1,0 +1,36 @@
+services:
+  phase34d-media-publisher-a:
+    image: ${PHASE34_IMAGE_AGENT:?Run harness.py build first}
+    profiles: [phase34d]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        exec ffmpeg -nostdin -hide_banner -loglevel error -re -f lavfi
+        -i testsrc=size=320x180:rate=12 -an -c:v libx264 -preset ultrafast
+        -tune zerolatency -f rtsp -rtsp_transport tcp
+        "rtsp://$${STREAMING_MEDIA_PUBLISH_USER}:$${STREAMING_MEDIA_PUBLISH_PASSWORD}@mediamtx:8554/$${PHASE34_MEDIA_SOURCE_A_PATH}"
+    environment:
+      STREAMING_MEDIA_PUBLISH_USER: ${STREAMING_MEDIA_PUBLISH_USER:?Set a MediaMTX publish username}
+      STREAMING_MEDIA_PUBLISH_PASSWORD: ${STREAMING_MEDIA_PUBLISH_PASSWORD:?Set a MediaMTX publish password}
+      STREAMING_MEDIA_READ_USER: ${STREAMING_MEDIA_READ_USER:?Set a MediaMTX read username}
+      STREAMING_MEDIA_READ_PASSWORD: ${STREAMING_MEDIA_READ_PASSWORD:?Set a MediaMTX read password}
+      PHASE34_MEDIA_SOURCE_A_PATH: ${PHASE34_MEDIA_SOURCE_A_PATH:-unused/source-a}
+    restart: unless-stopped
+
+  phase34d-media-publisher-b:
+    image: ${PHASE34_IMAGE_AGENT:?Run harness.py build first}
+    profiles: [phase34d]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        exec ffmpeg -nostdin -hide_banner -loglevel error -re -f lavfi
+        -i testsrc=size=320x180:rate=12 -an -c:v libx264 -preset ultrafast
+        -tune zerolatency -f rtsp -rtsp_transport tcp
+        "rtsp://$${STREAMING_MEDIA_PUBLISH_USER}:$${STREAMING_MEDIA_PUBLISH_PASSWORD}@mediamtx:8554/$${PHASE34_MEDIA_SOURCE_B_PATH}"
+    environment:
+      STREAMING_MEDIA_PUBLISH_USER: ${STREAMING_MEDIA_PUBLISH_USER:?Set a MediaMTX publish username}
+      STREAMING_MEDIA_PUBLISH_PASSWORD: ${STREAMING_MEDIA_PUBLISH_PASSWORD:?Set a MediaMTX publish password}
+      STREAMING_MEDIA_READ_USER: ${STREAMING_MEDIA_READ_USER:?Set a MediaMTX read username}
+      STREAMING_MEDIA_READ_PASSWORD: ${STREAMING_MEDIA_READ_PASSWORD:?Set a MediaMTX read password}
+      PHASE34_MEDIA_SOURCE_B_PATH: ${PHASE34_MEDIA_SOURCE_B_PATH:-unused/source-b}
+    restart: unless-stopped
