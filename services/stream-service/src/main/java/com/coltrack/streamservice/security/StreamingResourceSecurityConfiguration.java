@@ -32,6 +32,7 @@ public class StreamingResourceSecurityConfiguration {
                 .csrf(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(authorize -> authorize
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        .requestMatchers("/internal/media-auth/authorize").permitAll()
                         .requestMatchers("/api/playback/**", "/broadcast-play/**").permitAll()
                         .requestMatchers("/hls/**", "/ws", "/ws/**").denyAll()
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()

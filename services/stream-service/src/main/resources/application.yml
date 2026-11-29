@@ -103,3 +103,7 @@ identity:
 streaming:
   internal:
     workload-secret: ${STREAMING_INTERNAL_JWT_SECRET:}
+
+  media-credentials:
+    # Required only to issue/retrieve credentials; provide externally as base64 for 32 random bytes.
+    encryption-key: ${STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY:}

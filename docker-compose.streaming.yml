@@ -191,6 +191,7 @@ services:
       APP_SECURITY_OIDC_JWK_SET_URI: http://keycloak:8080/realms/streaming/protocol/openid-connect/certs
       APP_SECURITY_OIDC_AUDIENCE: streaming-api
       STREAMING_INTERNAL_JWT_SECRET: ${STREAMING_INTERNAL_JWT_SECRET:?Set a base64 encoded 32-byte internal service key}
+      STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY: ${STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY:-}
       CAMERA_SERVICE_URL: http://camera-service:8091
       STREAM_HLS_PATH: /data/hls
       STREAM_INGEST_AGENT_ENABLED: "true"

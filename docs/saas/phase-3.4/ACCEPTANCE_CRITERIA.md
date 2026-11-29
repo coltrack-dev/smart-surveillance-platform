@@ -9,7 +9,7 @@ Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed. Phase 3.4C
 | Completed mandatory B | AUTH-01—09 plus final missing/malformed/incorrect/retired bearer matrix across start/list/get/stop; pre-extraction rejection; side-effect checks; metrics/HLS protection; health/readiness; legacy behavior; secret redaction | **PASS**; evidence in `acceptance-evidence/phase34b-auth-20261129/evidence.jsonl` |
 | Completed mandatory C | C3 ENV-01—10, C4 KAFKA-01—10, C5 WS-01—03, focused metadata/payload compatibility tests and existing Surveillance global-route compatibility test | **PASS**; prior evidence retained, no C4/C5 matrix repeated |
 | Completed mandatory D | Canonical ownership paths; bounded UUID compatibility; PUBLIC/PRIVATE protected HLS; grant binding/revocation; cross-tenant denial; viewer quota and shared leases; MediaMTX ACL/private ingress | **PASS — MEDIA-D-01**, evidence in `acceptance-evidence/phase34d-20261129/evidence.jsonl` |
-| Pending later phases | Scoped media credentials and overlap rotation (3.4E); deduplication/out-of-order handling, DLT operational ownership/replay and distributed recovery/fencing (3.4F) | E/F NOT STARTED |
+| Pending later phases | Scoped media credentials and overlap rotation (3.4E); deduplication/out-of-order handling, DLT operational ownership/replay and distributed recovery/fencing (3.4F) | E.1 design complete; E.2 foundation in progress; E.3—E.5 and 3.4F pending |
 | Optional / not run | Search/Recording/OpenSearch runtime group; full Surveillance deployment runtime; broad regression, browser and load/stress runs | **NOT RUN**; no scoped B/C gate depends on these runs |
 | Blocked / gated | Public Streaming ingress and production data migration | **NOT APPROVED / NOT RUN**; separate release and migration gates remain |
 
@@ -75,9 +75,11 @@ Evidence stores only statuses, booleans, image ID and source digest. Failed harn
 - Compose ACL syntax and runtime enforcement pass. Earlier failed attempts remain in the evidence JSONL as history; only the final MEDIA-D-01 record is the acceptance result.
 - No MediaMTX host/public port is added.
 
-## Phase 3.4E — Media credential isolation and rotation (mandatory, NOT STARTED)
+## Phase 3.4E — Media credential isolation and rotation (mandatory, IN PROGRESS)
 
 Design source: [`MEDIA_CREDENTIAL_ARCHITECTURE.md`](MEDIA_CREDENTIAL_ARCHITECTURE.md), [`MEDIA_CREDENTIAL_ROTATION.md`](MEDIA_CREDENTIAL_ROTATION.md), and [`MEDIA_CREDENTIAL_IMPLEMENTATION_PLAN.md`](MEDIA_CREDENTIAL_IMPLEMENTATION_PLAN.md). Existing MediaMTX 1.13.1 configuration supports internal, external HTTP and JWT/JWKS authentication. Target design is the existing Stream Service as private HTTP auth callback with persisted-owner and exact resource/action checks. No E runtime scenario has run; D evidence does not prove credential isolation/rotation.
+
+E.2 foundation checkpoint: the credential schema, service lifecycle, secret protection and dormant auth endpoint are implemented. Focused source/H2 tests pass (18 cases). The migration was not applied to PostgreSQL; callback caller isolation on the shared internal network and actual MediaMTX callback behavior remain unverified. MediaMTX is still configured for internal authentication. The MEDIA-E runtime scenarios below remain **NOT RUN**.
 
 | ID | Mandatory scenario | Expected result |
 |---|---|---|

@@ -5,7 +5,18 @@
 - **DESIGN ONLY; no application source changed, no tests or runtime acceptance executed.** Reviewed the pinned MediaMTX 1.13.1 auth configuration, Streaming/demo Compose wiring, Stream Service playback/ownership and Agent publish/probe credential flow, plus existing Identity membership capabilities.
 - Deliverables: `docs/saas/phase-3.4/MEDIA_CREDENTIAL_ARCHITECTURE.md`, `MEDIA_CREDENTIAL_ROTATION.md`, `MEDIA_CREDENTIAL_IMPLEMENTATION_PLAN.md`; acceptance matrix and roadmap/risk register updates are in their existing documents.
 - The existing MEDIA-D-01 and focused 3.4D results remain historical evidence for unchanged path, Broadcast grant, quota, lease and private-ingress behavior. They do not count as credential-scope, HTTP callback, overlap, retirement or established-session acceptance. Do not repeat D scenarios unless E changes the covered behavior; run only the new mandatory E matrix for changed guarantees.
-- **NOT RUN:** all Phase 3.4E runtime scenarios, MediaMTX reload/session experiments, performance/load checks, tests, builds, Compose operations and container actions. Phase 3.4E is NOT STARTED / OPEN.
+- Phase 3.4E.1 design documents are committed at `79d909473b076860ce630a63e8332a68ab75814a`.
+- **NOT RUN at E.1:** all credential runtime scenarios, MediaMTX reload/session experiments, performance/load checks, application tests/builds, Compose operations and container actions. E.1 was design only; E.2 implementation began in the following checkpoint.
+
+## Phase 3.4E.2 scoped credential foundation (2026-11-29)
+
+- Implemented Stream Service credential persistence/lifecycle and a dormant OIDC-only MediaMTX HTTP authorization endpoint. MediaMTX remains configured for internal auth; no containers or databases were started and migration V6 was not applied outside the isolated H2 test fixture.
+- PASS — `:services:stream-service:compileJava` (one production compile task; dependencies up-to-date).
+- PASS — one filtered `:services:stream-service:test` invocation with only four selected classes: `MediaCredentialCryptoTest` (2 cases), `MediaCredentialServiceTest` (9), `MediaMtxAuthControllerTest` (2), and `MediaCredentialRepositoryTest` (5); **18 cases total, 0 failures, 0 errors, 0 skipped**. JUnit XML contained only those four classes. Coverage includes AES-GCM/verifier and secret-safe serialization, persisted owner/action/path binding, lifecycle transitions, auth callback decisions, H2 constraints, expiry/revocation lookup and transaction rollback.
+- PASS — `docker compose -f docker-compose.streaming.yml config --no-interpolate -q`; no deployment or MediaMTX auth configuration was changed.
+- PASS — `git diff --check`.
+- Initial attempts: test compilation first failed because runtime-only H2's datasource class was imported at compile time; corrected to Spring `DriverManagerDataSource`. The next run had three fixture/verification failures, then one serialization expectation failure; corrected tests passed in the final run. No production defect was indicated by those failed fixture attempts.
+- **NOT RUN / OPEN:** apply and validate V6 against an isolated PostgreSQL database; actual HTTP route/security test through the web stack; MediaMTX-to-callback request; caller isolation from other containers on the shared Compose network; Agent/HLS distribution; runtime rotation; all MEDIA-E-01—13. Phase 3.4E remains OPEN, and E.2 is not closed pending the migration and callback isolation checks.
 
 ## Phase 3.4D focused media path checks (2026-11-29)
 

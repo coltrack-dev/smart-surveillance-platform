@@ -2,7 +2,7 @@
 
 ## Status and boundaries
 
-Design only; **Phase 3.4E is NOT STARTED / OPEN**. This plan follows closed Phase 3.4D and is bounded to credential isolation and rotation. It does not start 3.4F. Preserve private MediaMTX, Phase 3.4D tenant-aware paths, Broadcast authorization, shared leases and Surveillance behavior. No zero-downtime claim is made.
+**E.1 design complete; E.2 foundation implementation in progress; Phase 3.4E remains OPEN.** This plan follows closed Phase 3.4D and is bounded to credential isolation and rotation. It does not start 3.4F. Preserve private MediaMTX, Phase 3.4D tenant-aware paths, Broadcast authorization, shared leases and Surveillance behavior. No zero-downtime claim is made.
 
 ## Recommended target
 
@@ -26,6 +26,8 @@ Before committing to persistence details, decide whether the Stream Service will
 - Derive tenant only from persisted Camera ownership; MediaMTX path tenant and any other request value are comparison inputs, never authorization source.
 - Define callback transport authentication/network policy so only MediaMTX can invoke the endpoint; use an internal workload credential or network identity and avoid open access from unrelated containers.
 - Do not add an Identity or media-auth microservice. Reuse Identity for user membership; keep resource media policy in Stream Service.
+
+**Checkpoint:** schema, JDBC repository, AES-GCM secret protection, lifecycle service, owner/path/action validation and dormant private callback endpoint are implemented. Four focused test classes (18 cases) pass, including isolated H2 persistence/constraint/rollback checks. E.2 is **not closed** yet: the PostgreSQL migration has not been applied in an isolated PostgreSQL database, the callback's caller isolation is not differentiated from other containers on the shared Compose network, and no actual MediaMTX callback/runtime test was run. MediaMTX remains on internal auth. Resolve those gaps before marking E.2 complete or starting E.4 deployment changes.
 
 ### E.3 — Credential distribution and client integration
 
