@@ -1,6 +1,32 @@
 # Phase 3.4 Acceptance Criteria
 
-Phase 3.4A audit was documentation-only. Phase 3.4B implementation and current-source AUTH-01—09 runtime matrix pass; broader B acceptance remains open pending any remaining route/revocation and secret-redaction evidence. Phase 3.4C implementation/focused tests are present; C.3 harness ENV-01—10 pass. Phase 3.4C.4 Kafka runtime acceptance KAFKA-01—10 passed on 2026-11-29; C.4 is complete. Later phase criteria remain proposed.
+Phase 3.4A audit was documentation-only. Phase 3.4B implementation and current-source AUTH-01—09 runtime matrix pass; broader B acceptance remains open pending remaining route, revocation and secret-redaction evidence. Phase 3.4C implementation/focused tests are present; C.3 ENV-01—10, C.4 KAFKA-01—10 and C.5 WS-01—03 pass. C.5 is complete; Phase 3.4B, overall Phase 3.4C and Phase 3.4 remain open for their separate criteria.
+
+## Phase 3.4C.5 — tenant-safe WebSocket fanout runtime acceptance
+
+Run only in a fresh isolated acceptance project with synthetic tenant-owned Cameras and the preserved verified C.4 image manifest. Required focused scenarios:
+
+| ID | Preconditions | Expected result |
+|---|---|---|
+| WS-01 | Authenticated Tenant A and Tenant B STOMP sessions subscribe to their respective camera-status destinations; publish a valid v1 `CameraStatusEventWs` on `camera.websocket.events` for Tenant A's persisted Camera with Tenant A metadata | Tenant A receives the event; Tenant B receives no event; delivery uses the tenant destination and the status reason/source detail is absent |
+| WS-02 | Same subscriptions; publish a v1 status event on `camera.websocket.events` for Tenant A's Camera with Tenant B tenant claim | No tenant receives the forged event; persisted ownership remains authoritative |
+| WS-03 | Same subscriptions; publish a headerless legacy status event on `camera.websocket.events` for Tenant A's assigned Camera | Tenant A receives the sanitized event and Tenant B receives nothing, demonstrating rolling-upgrade compatibility on the Streaming OIDC path |
+
+Existing `WebSocketEventTenantRoutingTest.legacySurveillanceKeepsExistingGlobalDestinations` is the Surveillance global-route compatibility evidence. Do not rerun KAFKA-01—10, start Search/Recording/OpenSearch, or modify existing acceptance volumes/images. Record only synthetic IDs, event IDs, status, destination, and delivery/redaction outcomes; never store credentials or raw payloads.
+
+## C.5 final runtime result (2026-11-29)
+
+Final project `phase34c5-20261129064055` passed WS-01—03. It used fresh Kafka/PostgreSQL volumes, the preserved C.4 images for unchanged services, and C.5 Camera/WebSocket images for changed components. Evidence is in `acceptance-evidence/phase34c5-20261129/`.
+
+| ID | Result | Evidence |
+|---|---|---|
+| WS-ENV-00—03 | PASS | Five image IDs matched the selected manifest; Kafka, Keycloak, PostgreSQL and all five applications were ready; synthetic tenant memberships and Camera ownership were verified. Credentials were not recorded. |
+| WS-01 | PASS | Valid v1 event on `camera.websocket.events` reached Tenant A's destination once; Tenant B received none; sensitive `reason` was redacted. |
+| WS-02 | PASS | Forged Tenant B claim for Tenant A's persisted Camera produced no message for either tenant. |
+| WS-03 | PASS | Headerless legacy event routed by persisted ownership to Tenant A only; `reason` was redacted. |
+| WS-ENV-04 | PASS | Ten containers stopped, unrelated states unchanged, dedicated volumes preserved. |
+
+Initial C.5 attempts remain in the evidence JSONL as harness/debug history; the final run used a fresh project. C.5 added `public.resolve_camera_tenant(UUID)`, a pinned-search-path security-definer lookup, and schema USAGE for the WebSocket role while leaving its table grants unchanged. The filtered `CameraTenantLookupTest.resolvesOwnershipThroughRestrictedDatabaseFunction` passed. No C.4 evidence, images or volumes were removed, replaced or rerun.
 
 ## Agent authentication
 

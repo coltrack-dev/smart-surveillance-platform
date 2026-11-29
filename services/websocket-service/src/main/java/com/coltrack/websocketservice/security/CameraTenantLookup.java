@@ -13,7 +13,7 @@ public class CameraTenantLookup {
     }
 
     public Optional<UUID> findAssignedTenant(UUID cameraId) {
-        return jdbc.query("SELECT tenant_id FROM cameras WHERE id = ? AND tenant_id IS NOT NULL",
-                rs -> rs.next() ? Optional.of(rs.getObject(1, UUID.class)) : Optional.empty(), cameraId);
+        return jdbc.query("SELECT public.resolve_camera_tenant(?)",
+                rs -> rs.next() ? Optional.ofNullable(rs.getObject(1, UUID.class)) : Optional.empty(), cameraId);
     }
 }

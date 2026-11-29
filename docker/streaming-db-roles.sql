@@ -70,7 +70,7 @@ GRANT CREATE ON DATABASE streaming TO identity_migrator;
 
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 REVOKE ALL ON SCHEMA public FROM identity_runtime, camera_runtime, stream_runtime, websocket_runtime;
-GRANT USAGE ON SCHEMA public TO camera_runtime, stream_runtime;
+GRANT USAGE ON SCHEMA public TO camera_runtime, stream_runtime, websocket_runtime;
 GRANT USAGE, CREATE ON SCHEMA public TO camera_migrator, stream_migrator;
 
 CREATE SCHEMA IF NOT EXISTS identity AUTHORIZATION identity_migrator;

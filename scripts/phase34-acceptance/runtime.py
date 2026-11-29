@@ -193,8 +193,8 @@ def agent_fingerprint() -> str:
 
 
 def prepare() -> None:
-    if not re.fullmatch(r"phase34c[34]", PROJECT_PREFIX):
-        raise HarnessError("acceptance project prefix must be phase34c3 or phase34c4")
+    if not re.fullmatch(r"phase34c[345]", PROJECT_PREFIX):
+        raise HarnessError("acceptance project prefix must be phase34c3, phase34c4 or phase34c5")
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     STATE.chmod(0o700)
     if CONFIG_FILE.exists():
@@ -210,7 +210,7 @@ def prepare() -> None:
             if name not in config["ports"]:
                 config["ports"][name] = choose_port(used)
         values = config["env_values"]
-        if PROJECT_PREFIX == "phase34c4" and not config.get("images"):
+        if PROJECT_PREFIX in {"phase34c4", "phase34c5"} and not config.get("images"):
             if not BASE_IMAGES_FILE.exists():
                 raise HarnessError("verified acceptance image manifest is unavailable for reuse")
             prior_images = json.loads(BASE_IMAGES_FILE.read_text(encoding="utf-8"))
@@ -321,7 +321,7 @@ def prepare() -> None:
     values.update({"PHASE34_SOURCE_REVISION": "unbuilt", "PHASE34_BUILD_TIMESTAMP": "unbuilt",
                    "PHASE34_WORKTREE_STATUS": "unbuilt"})
     images: dict[str, dict] = {}
-    if PROJECT_PREFIX == "phase34c4":
+    if PROJECT_PREFIX in {"phase34c4", "phase34c5"}:
         if not BASE_IMAGES_FILE.exists():
             raise HarnessError("verified acceptance image manifest is unavailable for reuse")
         images = json.loads(BASE_IMAGES_FILE.read_text(encoding="utf-8"))
@@ -1198,6 +1198,138 @@ def websocket_smoke(config: dict, fixture_state: dict) -> dict:
             "message_delivery_tested": False}
 
 
+def websocket_fanout_case(config: dict, fixture_state: dict, *, mode: str,
+                          scenario: str) -> dict:
+    fixture = fixture_state["fixture"]
+    owner = fixture["tenants"]["A"]["id"]
+    other = fixture["tenants"]["B"]["id"]
+    camera_id = fixture["cameras"]["A"]["id"]
+    event_id = str(uuid.uuid4())
+    correlation_id = str(uuid.uuid4())
+    reason = "synthetic-redaction-probe"
+    node_options = {"brokerUrl": f"ws://127.0.0.1:{config['ports']['websocket']}/ws",
+                    "timeoutMs": 15000, "observationMs": 3500,
+                    "identities": [
+                        {"tenantId": owner, "accessToken": fixture_state["tokens"]["A"]},
+                        {"tenantId": other, "accessToken": fixture_state["tokens"]["B"]}]}
+    client_script = ROOT / "scripts/phase34-acceptance/stomp-smoke.mjs"
+    process = subprocess.Popen(["node", str(client_script)], cwd=ROOT,
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True)
+    try:
+        assert process.stdin is not None and process.stdout is not None
+        process.stdin.write(json.dumps(node_options))
+        process.stdin.close()
+        process.stdin = None
+        ready = process.stdout.readline().strip()
+        if ready != "READY":
+            process.kill()
+            _, stderr = process.communicate(timeout=5)
+            raise HarnessError("authenticated tenant STOMP subscriptions did not become ready")
+        claim = owner if mode == "v1" else other if mode == "wrong-tenant" else None
+        payload = {"cameraId": camera_id, "status": "ERROR", "reason": reason,
+                   "changedAt": utc_now()}
+        metadata = {"eventId": event_id, "eventType": "CameraStatusEventWs",
+                    "schemaVersion": 1, "resourceId": camera_id,
+                    "correlationId": correlation_id}
+        if claim:
+            metadata["tenantId"] = claim
+        published = publish_record(config, {
+            "topic": "camera.websocket.events", "key": camera_id,
+            "mode": "legacy" if mode == "legacy" else mode,
+            "typeId": "com.coltrack.events.websocket.CameraStatusEventWs",
+            "metadata": metadata, "payload": payload,
+        }, allow_application_topics=True)
+        stdout, stderr = process.communicate(timeout=20)
+        if process.returncode:
+            raise HarnessError("STOMP observation failed during bounded fanout window")
+        observation = json.loads(stdout.strip().splitlines()[-1])["observations"]
+    except (OSError, subprocess.TimeoutExpired, IndexError, json.JSONDecodeError) as error:
+        if process.poll() is None:
+            process.kill()
+        raise HarnessError("isolated STOMP fanout observation failed") from error
+    owner_messages = observation.get(owner, [])
+    other_messages = observation.get(other, [])
+    if mode == "wrong-tenant":
+        if owner_messages or other_messages:
+            raise HarnessError("forged tenant claim produced an STOMP message")
+    else:
+        if len(owner_messages) != 1 or other_messages:
+            raise HarnessError("status event did not reach only the persisted owner's tenant")
+        item = owner_messages[0]
+        body = item.get("body", {})
+        expected_destination = f"/topic/tenants/{owner}/cameras/status"
+        if (item.get("destination") != expected_destination or body.get("cameraId") != camera_id
+                or body.get("status") != "ERROR" or body.get("reason") is not None):
+            raise HarnessError("delivered status event destination or redaction was incorrect")
+    return {"scenario": scenario, "mode": mode, "topic": "camera.websocket.events",
+            "event_id": event_id, "camera_id": camera_id,
+            "persisted_owner_tenant_id": owner, "other_tenant_id": other,
+            "owner_delivery_count": len(owner_messages),
+            "other_delivery_count": len(other_messages),
+            "destination": (f"/topic/tenants/{owner}/cameras/status"
+                            if owner_messages else None),
+            "sensitive_reason_redacted": mode == "wrong-tenant" or
+                owner_messages[0]["body"].get("reason") is None,
+            "raw_payload_recorded": False, "credentials_recorded": False,
+            "kafka_partition": published["partition"]}
+
+
+def websocket_fanout_acceptance() -> bool:
+    config = load_config()
+    unrelated = unrelated_running_state(config)
+    results: list[bool] = []
+    stop_ok = False
+    try:
+        image_ok, _ = record_run(config, "WS-ENV-00", "C.4 manifest image IDs match preserved local images",
+                                 lambda: verify_image_provenance(config),
+                                 refs=[str(IMAGES_FILE)])
+        results.append(image_ok)
+        if image_ok:
+            infra_ok, _ = record_run(config, "WS-ENV-01", "Fresh isolated broker and tenant database are ready",
+                                     lambda: start_infrastructure(config),
+                                     refs=["isolated C.5 Compose project"])
+            results.append(infra_ok)
+        else:
+            infra_ok = False
+        if infra_ok:
+            apps_ok, _ = record_run(config, "WS-ENV-02", "Current acceptance applications are ready",
+                                    lambda: start_applications(config),
+                                    refs=["verified C.4 content-fingerprint images"])
+            results.append(apps_ok)
+        else:
+            apps_ok = False
+        if apps_ok:
+            fixture_ok, fixture_state = record_run(
+                config, "WS-ENV-03", "Synthetic tenant fixtures and persisted Camera ownership are ready",
+                lambda: _websocket_fixtures(config),
+                refs=["Identity and Camera APIs", "isolated PostgreSQL ownership assertions"],
+                observed="Two synthetic tenant identities, OWNER memberships and tenant-owned Cameras verified; credential values not recorded")
+            results.append(fixture_ok)
+            if fixture_ok:
+                for scenario, mode in (("WS-01", "v1"), ("WS-02", "wrong-tenant"),
+                                       ("WS-03", "legacy")):
+                    passed, _ = record_run(
+                        config, scenario,
+                        "Only the persisted Camera owner's authenticated STOMP session receives a sanitized event",
+                        lambda scenario=scenario, mode=mode: websocket_fanout_case(
+                            config, fixture_state, mode=mode, scenario=scenario),
+                        refs=["camera.events Kafka consumer", "authenticated tenant STOMP subscriptions"])
+                    results.append(passed)
+    finally:
+        stop_ok, _ = record_run(config, "WS-ENV-04", "Stopping C.5 leaves unrelated containers unchanged",
+                                lambda: stop_and_verify(config, unrelated),
+                                refs=["isolated Compose project labels", "C.5 volumes preserved"])
+    return bool(results) and all(results) and stop_ok
+
+
+def _websocket_fixtures(config: dict) -> dict:
+    fixture_state = ensure_identity_fixtures(config)
+    persisted_ownership(config, fixture_state["fixture"])
+    # Keep access tokens in memory only. The public evidence records fixture IDs.
+    return fixture_state
+
+
 def unrelated_running_state(config: dict) -> dict[str, str]:
     return state(config["project"])
 
@@ -1363,7 +1495,8 @@ def cleanup(remove_volumes: bool) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("prepare", "smoke", "provision", "stop", "kafka-acceptance", "kafka-01"):
+    for name in ("prepare", "smoke", "provision", "stop", "kafka-acceptance", "kafka-01",
+                 "websocket-fanout"):
         commands.add_parser(name)
     build_parser = commands.add_parser("build")
     build_parser.add_argument("--optional", action="store_true",
@@ -1389,6 +1522,7 @@ def main() -> int:
         elif args.command == "kafka-acceptance": return 0 if kafka_acceptance(remaining_only=args.remaining,
                                                         selected_scenarios=args.scenario) else 1
         elif args.command == "kafka-01": return 0 if kafka_acceptance(first_only=True) else 1
+        elif args.command == "websocket-fanout": return 0 if websocket_fanout_acceptance() else 1
         elif args.command == "provision": provision()
         elif args.command == "up": up(args.group)
         elif args.command == "stop": stop()

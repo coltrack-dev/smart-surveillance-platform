@@ -2,15 +2,15 @@
 
 ## Purpose and status
 
-The reusable harness lives in `scripts/phase34-acceptance/`. It composes the maintained `docker-compose.streaming.yml` baseline with test-only overrides; it does not alter demo or Streaming Compose files. The required ENV-01—10 harness smoke passed on 2026-11-29 local time (evidence timestamps: 2026-11-28 UTC). Phase 3.4C.4 Kafka runtime acceptance passed KAFKA-01—10 in an isolated `phase34c4-*` project. KAFKA-07's prior evidence gap was a harness false negative: its partial-metadata fixture intentionally has no correlation header, but DLT matching incorrectly required one. The corrected harness correlates the unique eventId header and verifies source topic/partition/offset against the DLT original-offset header. Phase 3.4B, Phase 3.4C overall and Phase 3.4 remain open for their separate criteria.
+The reusable harness lives in `scripts/phase34-acceptance/`. It composes the maintained `docker-compose.streaming.yml` baseline with test-only overrides; it does not alter demo or Streaming Compose files. ENV-01—10, C.4 KAFKA-01—10 and C.5 WS-01—03 passed in isolated projects. KAFKA-07's prior evidence gap was a harness false negative: its partial-metadata fixture intentionally has no correlation header, but DLT matching incorrectly required one. The corrected harness correlates the unique eventId header and verifies source topic/partition/offset against the DLT original-offset header. Phase 3.4B, Phase 3.4C overall and Phase 3.4 remain open for their separate criteria.
 
-The smoke proves isolated infrastructure/app readiness, image provenance, API-provisioned fixtures, Kafka utility publish/read, authenticated STOMP connection/subscription, fixture repeatability and project-scoped stop. It does **not** prove application lifecycle event processing, tenant fanout, retry/DLT behavior, WebSocket message delivery, media isolation or Surveillance runtime compatibility.
+The ENV smoke proves isolated infrastructure/app readiness, image provenance, API-provisioned fixtures, Kafka utility publish/read, authenticated STOMP connection/subscription, fixture repeatability and project-scoped stop. C.4 proves application lifecycle/DLT processing; C.5 proves actual tenant-specific WebSocket delivery, persisted-owner routing, forged-claim rejection and redaction. These control-plane acceptance runs do not prove media isolation or live Surveillance deployment behavior.
 
 ## Architecture and isolation
 
 - Base: `docker-compose.streaming.yml`; the obsolete root `docker-compose.yml` and fixed-name `docker-compose.demo.yml` are not used.
 - Harness overlays: `scripts/phase34-acceptance/compose.override.yml` and `compose.optional.yml`.
-- Project name defaults to `phase34c3-*`; set `PHASE34_ACCEPTANCE_PROJECT_PREFIX=phase34c4` for fresh C.4 resources. Compose creates project-prefixed networks and volumes. Host-published ports are selected dynamically and bound to `127.0.0.1`.
+- Project name defaults to `phase34c3-*`; use `phase34c4` or `phase34c5` for fresh C.4/C.5 resources. Compose creates project-prefixed networks and volumes. Host-published ports are selected dynamically and bound to `127.0.0.1`.
 - Required services: dedicated Kafka, Streaming PostgreSQL, Keycloak and Keycloak PostgreSQL; then MediaMTX, Ingest Agent, Identity, Camera, Stream and WebSocket services. Gateway/player, publishers, inference and Surveillance services are not started.
 - Synthetic passwords, signing keys and tokens are generated locally. Private harness state defaults to `/tmp/phase34c3-acceptance` with directory mode 0700 and files mode 0600. OIDC access tokens are passed in memory to API/STOMP clients and are not persisted. `fixtures.json` contains only fixture identifiers and test identity metadata.
 - Fixture tenant/user creation uses the isolated Keycloak admin API; tenants are created through Identity's organization API; Cameras are created through Camera's authenticated API using each user's token and tenant selector. SQL is used read-only to verify persisted Camera owner and active OWNER membership rows. The synthetic RTSP source targets loopback port 1 and `autoStart=false`; it is never opened.
@@ -106,7 +106,29 @@ PHASE34_ACCEPTANCE_EVIDENCE_DIR="$PWD/acceptance-evidence/phase34c4-20261129" \
 python3 scripts/phase34-acceptance/runtime.py kafka-acceptance --scenario KAFKA-07
 ```
 
-The command also ran `KAFKA-07-RECOVERY`. Root free space remained 12 GiB; Docker reported 2.866 GiB build cache, retained without pruning during this acceptance. All C4 containers were stopped; dedicated Kafka/database/Keycloak volumes and verified images were retained. Search, Recording, Analytics and OpenSearch were not started. C.4's Kafka objective is complete; this does not close Phase 3.4B, Phase 3.4C overall or Phase 3.4 and does not authorize starting C.5.
+The command also ran `KAFKA-07-RECOVERY`. Root free space remained 12 GiB; Docker reported 2.866 GiB build cache, retained without pruning during this acceptance. All C4 containers were stopped; dedicated Kafka/database/Keycloak volumes and verified images were retained. Search, Recording, Analytics and OpenSearch were not started. C.4's Kafka objective is complete; this does not close Phase 3.4B, Phase 3.4C overall or Phase 3.4.
+
+## C.5 tenant-safe WebSocket fanout result (2026-11-29)
+
+Final fresh project: `phase34c5-20261129064055`. It passed image provenance, isolated infra/application readiness, fixture ownership, WS-01—03 and project-scoped stop. WS-01 delivered a valid v1 status to the persisted owner's authenticated destination exactly once, gave the other tenant zero deliveries and redacted `reason`. WS-02 rejected a forged tenant claim with zero deliveries. WS-03 delivered a headerless legacy status to the persisted owner only and redacted `reason`. Ten final-project containers were stopped; unrelated container state stayed unchanged. C.5 Kafka/PostgreSQL/Keycloak volumes remain preserved. Exact scenario results and image IDs are in `acceptance-evidence/phase34c5-20261129/evidence.jsonl`.
+
+The runtime exposed that `websocket_runtime` had no access to `public.cameras`, by design, while `CameraTenantLookup` queried that table directly. Camera V6 now supplies `public.resolve_camera_tenant(UUID)`, a stable security-definer function pinned to `pg_catalog, public`; the admin role bootstrap grants the WebSocket role `public` schema USAGE, and V6 grants function EXECUTE. The role still has no direct Camera table privileges. The focused `CameraTenantLookupTest` passed. Only Camera and WebSocket application images were built for these source changes. Final C.5 IDs: Camera `sha256:3a9bdb8936af9a8fbaa4abf984b0220030f506b7a7ea6734041fff5b39aaabf8`; WebSocket `sha256:a3cfabb1161d2402bedd3adc2732526897d9a754d20985171136b20d8079e031`. The other three services reused their exact C.4 IDs.
+
+The first C.5 project had failed attempts caused by a wrong topic and the missing schema grant. It remains stopped with its volumes preserved. A fresh final project was used after both corrections; all attempts remain in the C.5 evidence JSONL. One interim fixture evidence line was scrubbed of token values, and a token-pattern scan of the evidence returned no matches. C.4 KAFKA-01—10 was not rerun.
+
+To reproduce C.5 with a fresh isolated project and the retained C.4 manifest:
+
+```bash
+export PHASE34_ACCEPTANCE_PROJECT_PREFIX=phase34c5
+export PHASE34_ACCEPTANCE_STATE_DIR=/tmp/phase34c5-acceptance
+export PHASE34_ACCEPTANCE_IMAGE_MANIFEST="$PWD/acceptance-evidence/phase34c4-20261129/images.json"
+export PHASE34_ACCEPTANCE_EVIDENCE_DIR="$PWD/acceptance-evidence/phase34c5-20261129"
+python3 scripts/phase34-acceptance/runtime.py prepare
+python3 scripts/phase34-acceptance/runtime.py build --service camera-service --service websocket-service
+python3 scripts/phase34-acceptance/runtime.py websocket-fanout
+```
+
+The build selector verifies/reuses exact fingerprints and builds only if Camera or WebSocket source inputs differ. `websocket-fanout` runs the focused matrix, stops only its project containers and keeps its named volumes. Do not run C.4 Kafka scenarios as part of C.5.
 
 Safe default cleanup removes only generated project containers and its network, retaining its named volumes and images:
 
