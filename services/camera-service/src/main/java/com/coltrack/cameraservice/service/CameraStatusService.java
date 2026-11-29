@@ -35,6 +35,7 @@ public class CameraStatusService {
         updateStatus(cameraId, status, reason, null);
     }
 
+    @Transactional
     public void updateStatus(UUID cameraId, CameraStatus status, String reason, KafkaEventMetadata sourceMetadata) {
 
         CameraEntity camera = cameraRepository.findById(cameraId).orElse(null);

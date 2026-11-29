@@ -1,5 +1,9 @@
 # Smart Surveillance Platform — реестр тестов
 
+## Phase 3.4C.4 Kafka runtime acceptance checkpoint (2026-11-29)
+
+Partial, not a phase completion: KAFKA-01—06, KAFKA-08—10 passed on the isolated C4 project; KAFKA-07 remains unresolved because no event-correlated DLT record was observed in a bounded 20-second window. KAFKA-08 passed after the Kafka console reader was made tolerant of binary DLT bytes. KAFKA-01 showed persisted Camera status change and unchanged owner. The exact focused `CameraStatusTenantEventTest.metadataStatusMutationIsTransactionalForKafkaListenerPath` passed after adding the transaction boundary required by the listener. No full regression, previous focused Kafka tests, AUTH matrix or ENV smoke was repeated. Evidence and reproduction commands are in `docs/saas/phase-3.4/RUNTIME_ACCEPTANCE_HARNESS.md` and `acceptance-evidence/phase34c4-20261129/`. Keep Phase 3.4B, 3.4C and 3.4 open; do not proceed to C.5.
+
 ## Phase 3.4B — fail-closed Ingest Agent authentication (2026-11-29)
 
 **Implementation present; focused Rust verification: PASS; Phase 3.4C.2 runtime matrix AUTH-01—09: PASS.** Required auth is the default. Config parsing tests cover missing, empty and whitespace-only tokens, invalid mode, valid required mode, explicit legacy mode and token enforcement configuration. Axum tests cover missing/incorrect/correct Bearer, rejected unauthenticated start/stop/get/list, protected metrics/HLS, unchanged empty pipeline state after rejected start, legacy open mode without a token, legacy token enforcement, and status-only public health.

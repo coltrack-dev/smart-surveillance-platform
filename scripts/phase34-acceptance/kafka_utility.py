@@ -24,7 +24,8 @@ def _kafka(config: dict, executable: str, args: list[str], input_text: str | Non
            timeout: int = 30) -> subprocess.CompletedProcess[str]:
     command = _compose(config) + ["exec", "-T", "kafka", f"/opt/kafka/bin/{executable}", *args]
     try:
-        result = subprocess.run(command, input=input_text, text=True, stdout=subprocess.PIPE,
+        result = subprocess.run(command, input=input_text, text=True, encoding="utf-8",
+                                errors="replace", stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise KafkaUtilityError("Kafka CLI operation failed or timed out") from error
@@ -53,14 +54,14 @@ def _headers(document: dict) -> tuple[str, str, str]:
     version = int(metadata.get("schemaVersion", 1))
     if mode == "legacy":
         return "", event_id, correlation
+    if mode == "legacy-correlation":
+        return f"correlationId:{correlation}", event_id, correlation
     fields = [("eventId", event_id), ("eventType", event_type), ("schemaVersion", str(version)),
               ("resourceId", resource_id)]
     if mode == "wrong-tenant" and not tenant:
         tenant = str(uuid.uuid4())
     if tenant and mode != "missing-tenant":
         fields.append(("tenantId", str(tenant)))
-    if mode == "wrong-tenant":
-        fields = [(key, str(uuid.uuid4()) if key == "tenantId" else value) for key, value in fields]
     fields.append(("correlationId", correlation))
     if metadata.get("causationId"):
         fields.append(("causationId", str(metadata["causationId"])))
@@ -86,15 +87,25 @@ def publish_record(config: dict, document: dict, *, allow_application_topics: bo
         raise KafkaUtilityError("payload is required")
     value = payload if isinstance(payload, str) else json.dumps(payload, separators=(",", ":"))
     headers, event_id, correlation_id = _headers(document)
+    type_id = document.get("typeId")
+    if type_id is not None:
+        if not isinstance(type_id, str) or not re.fullmatch(r"com\.coltrack\.[A-Za-z0-9_.]+", type_id):
+            raise KafkaUtilityError("invalid Spring JSON type identifier")
+        headers = f"__TypeId__:{type_id}" + (f",{headers}" if headers else "")
     args = ["--bootstrap-server", "kafka:29092", "--topic", topic]
+    key = document.get("key")
+    if key is not None:
+        if not isinstance(key, str) or not key or any(char in key for char in ("\t", "\n", ",")):
+            raise KafkaUtilityError("invalid Kafka record key")
+        args.extend(["--property", "parse.key=true", "--property", "key.separator=\t"])
     if headers:
         args.extend(["--property", "parse.headers=true", "--property", "headers.delimiter=\t",
                      "--property", "headers.separator=,"])
-        wire = headers + "\t" + value + "\n"
+        wire = headers + "\t" + (key + "\t" if key is not None else "") + value + "\n"
     else:
-        wire = value + "\n"
+        wire = (key + "\t" if key is not None else "") + value + "\n"
     _kafka(config, "kafka-console-producer.sh", args, wire)
-    return {"topic": topic, "eventId": event_id, "correlationId": correlation_id,
+    return {"topic": topic, "key": key, "partition": 0, "eventId": event_id, "correlationId": correlation_id,
             "headers": bool(headers), "payload_recorded": False}
 
 

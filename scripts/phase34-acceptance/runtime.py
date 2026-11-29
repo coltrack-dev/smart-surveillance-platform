@@ -29,11 +29,15 @@ OPTIONAL_OVERRIDE = ROOT / "scripts/phase34-acceptance/compose.optional.yml"
 AGENT_DOCKERFILE = ROOT / "agents/video-ingest-agent/Dockerfile"
 AGENT_ROOT = ROOT / "agents/video-ingest-agent"
 STATE = Path(os.environ.get("PHASE34_ACCEPTANCE_STATE_DIR", "/tmp/phase34c3-acceptance"))
+PROJECT_PREFIX = os.environ.get("PHASE34_ACCEPTANCE_PROJECT_PREFIX", "phase34c3").strip()
 CONFIG_FILE = STATE / "harness-state.json"
 ENV_FILE = STATE / "compose.env"
 FIXTURES_FILE = STATE / "fixtures.json"
-EVIDENCE_FILE = STATE / "evidence.jsonl"
+EVIDENCE_DIR = Path(os.environ.get("PHASE34_ACCEPTANCE_EVIDENCE_DIR", str(STATE)))
+EVIDENCE_FILE = EVIDENCE_DIR / "evidence.jsonl"
 IMAGES_FILE = STATE / "images.json"
+BASE_IMAGES_FILE = Path(os.environ.get("PHASE34_ACCEPTANCE_IMAGE_MANIFEST",
+                                      "/tmp/phase34c3-acceptance/images.json"))
 LOCAL_HTTP_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 JAVA_SERVICES = {
     "identity-service": "services:identity-service",
@@ -189,12 +193,14 @@ def agent_fingerprint() -> str:
 
 
 def prepare() -> None:
+    if not re.fullmatch(r"phase34c[34]", PROJECT_PREFIX):
+        raise HarnessError("acceptance project prefix must be phase34c3 or phase34c4")
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     STATE.chmod(0o700)
     if CONFIG_FILE.exists():
         config = load_config()
-        if not config.get("project", "").startswith("phase34c3-"):
-            raise HarnessError("refusing to adopt a state file without a Phase 3.4C.3 project name")
+        if not config.get("project", "").startswith(PROJECT_PREFIX + "-"):
+            raise HarnessError("refusing to adopt a state file outside the selected acceptance project namespace")
         project_containers = run(["docker", "ps", "-aq", "--filter",
                                   f"label=com.docker.compose.project={config['project']}"])
         if project_containers.stdout.strip():
@@ -204,6 +210,18 @@ def prepare() -> None:
             if name not in config["ports"]:
                 config["ports"][name] = choose_port(used)
         values = config["env_values"]
+        if PROJECT_PREFIX == "phase34c4" and not config.get("images"):
+            if not BASE_IMAGES_FILE.exists():
+                raise HarnessError("verified acceptance image manifest is unavailable for reuse")
+            prior_images = json.loads(BASE_IMAGES_FILE.read_text(encoding="utf-8"))
+            if set(prior_images) != set(JAVA_SERVICES) | {"video-ingest-agent"}:
+                raise HarnessError("Phase 3.4C.3 image manifest is incomplete")
+            config["images"] = prior_images
+            for service, image in prior_images.items():
+                suffix = IMAGE_SUFFIX[service]
+                values[f"PHASE34_IMAGE_{suffix}"] = image["tag"]
+                values[f"PHASE34_CONTEXT_{suffix}"] = image["context_sha256"]
+            values["PHASE34_SOURCE_REVISION"] = run(["git", "rev-parse", "HEAD"]).stdout.strip()
         values.setdefault("RECORDING_DB_PASSWORD", random_secret())
         values.setdefault("WASABI_ENDPOINT", "http://unused.invalid")
         values.setdefault("WASABI_BUCKET", "phase34c3-unused")
@@ -223,7 +241,7 @@ def prepare() -> None:
         print(f"Reusing isolated project {config['project']} state at {STATE}")
         return
 
-    project = "phase34c3-" + dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d%H%M%S")
+    project = PROJECT_PREFIX + "-" + dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d%H%M%S")
     used: set[int] = set()
     ports = {"keycloak": choose_port(used), "identity": choose_port(used),
              "camera": choose_port(used), "stream": choose_port(used),
@@ -302,9 +320,21 @@ def prepare() -> None:
         values[f"PHASE34_CONTEXT_{key}"] = "unbuilt"
     values.update({"PHASE34_SOURCE_REVISION": "unbuilt", "PHASE34_BUILD_TIMESTAMP": "unbuilt",
                    "PHASE34_WORKTREE_STATUS": "unbuilt"})
+    images: dict[str, dict] = {}
+    if PROJECT_PREFIX == "phase34c4":
+        if not BASE_IMAGES_FILE.exists():
+            raise HarnessError("verified acceptance image manifest is unavailable for reuse")
+        images = json.loads(BASE_IMAGES_FILE.read_text(encoding="utf-8"))
+        if set(images) != set(JAVA_SERVICES) | {"video-ingest-agent"}:
+            raise HarnessError("Phase 3.4C.3 image manifest is incomplete")
+        for service, image in images.items():
+            suffix = IMAGE_SUFFIX[service]
+            values[f"PHASE34_IMAGE_{suffix}"] = image["tag"]
+            values[f"PHASE34_CONTEXT_{suffix}"] = image["context_sha256"]
+        values["PHASE34_SOURCE_REVISION"] = run(["git", "rev-parse", "HEAD"]).stdout.strip()
     config = {"project": project, "ports": ports, "created_at": utc_now(),
               "source_revision": run(["git", "rev-parse", "HEAD"]).stdout.strip(),
-              "env_values": values, "phase": "prepared"}
+              "env_values": values, "phase": "prepared", "images": images}
     write_private(CONFIG_FILE, json.dumps(config, indent=2) + "\n")
     write_env(values)
     print(f"Prepared isolated Compose project {project}; state/evidence directory: {STATE}")
@@ -323,7 +353,7 @@ def docker_image_info(tag: str) -> dict | None:
         return None
 
 
-def build(include_optional: bool = False) -> None:
+def build(include_optional: bool = False, selected_services: list[str] | None = None) -> None:
     config = load_config()
     context_digest = content_fingerprint(context_files())
     agent_digest = agent_fingerprint()
@@ -332,28 +362,28 @@ def build(include_optional: bool = False) -> None:
     worktree_status = "dirty:" + ",".join(changed_files) if changed_files else "clean"
     build_stamp = utc_now()
     values = config["env_values"]
-    for service, suffix in IMAGE_SUFFIX.items():
+    services = list(selected_services or JAVA_SERVICES.keys())
+    if selected_services is None:
+        services.append("video-ingest-agent")
+    if include_optional:
+        services.extend(service for service in OPTIONAL_JAVA_SERVICES if service not in services)
+    for service in services:
+        suffix = IMAGE_SUFFIX[service]
         digest = agent_digest if service == "video-ingest-agent" else context_digest
         values[f"PHASE34_CONTEXT_{suffix}"] = digest
         values[f"PHASE34_IMAGE_{suffix}"] = f"surveillance/phase34c3-{service}:{digest[:16]}"
     values["PHASE34_SOURCE_REVISION"] = revision
     values["PHASE34_BUILD_TIMESTAMP"] = build_stamp
     values["PHASE34_WORKTREE_STATUS"] = "dirty" if changed_files else "clean"
-    write_env(values)
-
-    images: dict[str, dict] = {}
-    services = [*JAVA_SERVICES.keys(), "video-ingest-agent"]
-    if include_optional:
-        services.extend(OPTIONAL_JAVA_SERVICES.keys())
     images: dict[str, dict] = dict(config.get("images", {}))
     optional_images: dict[str, dict] = dict(config.get("optional_images", {}))
+    write_env(values)
     for service in services:
         suffix = IMAGE_SUFFIX[service]
         tag = values[f"PHASE34_IMAGE_{suffix}"]
         digest = values[f"PHASE34_CONTEXT_{suffix}"]
         old = docker_image_info(tag)
-        if old and old["labels"].get("com.coltrack.acceptance.context-sha256") == digest \
-                and old["labels"].get("com.coltrack.acceptance.source-revision") == revision:
+        if old and old["labels"].get("com.coltrack.acceptance.context-sha256") == digest:
             image = old
             image["build_action"] = "reused-exact-fingerprint"
         else:
@@ -366,13 +396,15 @@ def build(include_optional: bool = False) -> None:
             if not image:
                 raise HarnessError(f"built image is not inspectable for {service}")
             image["build_action"] = "built"
-        image.update({"service": service, "tag": tag, "source_revision": revision,
+        labels = image.get("labels", {})
+        image_source_revision = labels.get("com.coltrack.acceptance.source-revision")
+        image.update({"service": service, "tag": tag, "source_revision": image_source_revision,
+                      "harness_revision": revision,
                       "context_sha256": digest, "working_tree_status": worktree_status,
                       "working_tree_changed_files": changed_files,
                       "build_context": "agents/video-ingest-agent" if service == "video-ingest-agent" else ". (Dockerfile.service)",
                       "dockerfile": "agents/video-ingest-agent/Dockerfile" if service == "video-ingest-agent" else "Dockerfile.service",
                       "build_timestamp": image["labels"].get("com.coltrack.acceptance.built-at", build_stamp)})
-        labels = image.get("labels", {})
         if labels.get("com.coltrack.acceptance.context-sha256") != digest:
             raise HarnessError(f"image fingerprint label mismatch for {service}")
         if service in OPTIONAL_JAVA_SERVICES:
@@ -407,19 +439,24 @@ def state(project: str) -> dict[str, str]:
 
 def append_evidence(config: dict, scenario: str, status: str, expected: str,
                     observed: str, started: float, refs: list[str] | None = None,
-                    preconditions: list[str] | None = None) -> None:
+                    preconditions: list[str] | None = None,
+                    details: dict | None = None) -> None:
     record = {
         "scenario_id": scenario, "execution_timestamp": utc_now(),
+        "compose_project": config.get("project"),
         "source_revision": config.get("source_revision"),
         "image_provenance": {name: {"tag": item.get("tag"), "id": item.get("id"),
-                                     "context_sha256": item.get("context_sha256")}
+                                     "context_sha256": item.get("context_sha256"),
+                                     "source_revision": item.get("source_revision")}
                               for name, item in {**config.get("images", {}),
                                                  **config.get("optional_images", {})}.items()},
         "preconditions": preconditions or [], "expected_result": expected,
         "observed_result": observed, "duration_seconds": round(time.monotonic() - started, 3),
         "evidence_references": refs or [], "status": status,
     }
-    STATE.mkdir(parents=True, exist_ok=True)
+    if details:
+        record.update(details)
+    EVIDENCE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     with EVIDENCE_FILE.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(record, sort_keys=True) + "\n")
     EVIDENCE_FILE.chmod(0o600)
@@ -617,7 +654,7 @@ def user_token(config: dict, username: str, password: str) -> dict:
                            "username": username, "password": password, "scope": "openid"})
 
 
-def ensure_identity_fixtures(config: dict) -> dict:
+def ensure_identity_fixtures(config: dict, *, include_runtime_kafka: bool = False) -> dict:
     admin = form_post(f"http://127.0.0.1:{config['ports']['keycloak']}/realms/master/protocol/openid-connect/token",
                       {"client_id": "admin-cli", "grant_type": "password",
                        "username": config["env_values"]["KEYCLOAK_ADMIN_USERNAME"],
@@ -705,19 +742,29 @@ def ensure_identity_fixtures(config: dict) -> dict:
     # authenticated membership. The fixed idempotency key makes reruns safe.
     camera_base = f"http://127.0.0.1:{config['ports']['camera']}"
     cameras: dict[str, dict] = {}
-    for suffix in ("A", "B"):
+    camera_keys = ["A", "B"]
+    if include_runtime_kafka:
+        # FREE acceptance tenants have a two-Camera limit; two isolated extras
+        # provide unique negative-case log targets without changing that quota.
+        camera_keys.extend(["A-KAFKA-01", "B-KAFKA-02"])
+    for camera_key in camera_keys:
+        suffix = camera_key[0]
         token = users[suffix]["access_token"]
         tenant_id = tenants[suffix]["id"]
-        payload = {"name": f"Phase 3.4C.3 Camera {suffix}", "lbsLocationId": None,
+        camera_label = (f"Phase 3.4C.3 Camera {camera_key}" if camera_key in {"A", "B"}
+                        else f"Phase 3.4C.4 Camera {camera_key}")
+        idempotency_key = (f"phase34c3-camera-{camera_key.lower()}" if camera_key in {"A", "B"}
+                           else f"phase34c4-camera-{camera_key.lower()}")
+        payload = {"name": camera_label, "lbsLocationId": None,
                    "categoryId": None, "rtspUrl": f"rtsp://127.0.0.1:1/phase34c3-{suffix.lower()}",
                    "rtspUsername": None, "rtspPassword": None, "rtspUrlFormat": "STANDARD",
                    "videoProcessingMode": "COPY", "autoStart": False}
         code, camera = host_http(camera_base + "/api/cameras", token=token, method="POST", payload=payload,
                                  extra_headers={"X-Tenant-ID": tenant_id,
-                                                "Idempotency-Key": f"phase34c3-camera-{suffix.lower()}"})
+                                                "Idempotency-Key": idempotency_key})
         if code not in (200, 201) or not isinstance(camera, dict) or not camera.get("id"):
             raise HarnessError(f"Camera API creation failed for tenant {suffix}")
-        cameras[suffix] = {"id": camera["id"], "tenant_id": tenant_id}
+        cameras[camera_key] = {"id": camera["id"], "tenant_id": tenant_id}
 
     fixture = {"tenants": tenants, "users": {key: {"username": value["username"],
                                                      "email": value["email"],
@@ -749,16 +796,20 @@ def token_claim(token: str, name: str) -> str:
 
 def persisted_ownership(config: dict, fixture: dict) -> dict:
     results: dict[str, bool] = {}
-    for suffix in ("A", "B"):
-        camera_id = fixture["cameras"][suffix]["id"]
-        tenant_id = fixture["tenants"][suffix]["id"]
+    for suffix, camera in fixture["cameras"].items():
+        camera_id = camera["id"]
+        tenant_id = camera["tenant_id"]
+        tenant_key = next((key for key, tenant in fixture["tenants"].items()
+                           if tenant["id"] == tenant_id), None)
+        if tenant_key is None:
+            raise HarnessError("Camera fixture references an unknown tenant")
         sql = ("SELECT count(*) FROM cameras c JOIN identity.tenants t ON t.id=c.tenant_id "
                f"WHERE c.id='{camera_id}' AND c.tenant_id='{tenant_id}';")
         camera = compose(config, "exec", "-T", "streaming-postgres", "psql", "-X", "-q", "-A", "-t",
                          "-U", "streaming_admin", "-d", "streaming", "-c", sql)
         identity_sql = ("SELECT count(*) FROM identity.tenant_memberships m "
                         "JOIN identity.users u ON u.id=m.user_id "
-                        f"WHERE m.tenant_id='{tenant_id}' AND u.subject='{fixture['users'][suffix]['subject']}' "
+                        f"WHERE m.tenant_id='{tenant_id}' AND u.subject='{fixture['users'][tenant_key]['subject']}' "
                         "AND m.status='ACTIVE' AND m.role_code='OWNER';")
         membership = compose(config, "exec", "-T", "streaming-postgres", "psql", "-X", "-q", "-A", "-t",
                              "-U", "streaming_admin", "-d", "streaming", "-c", identity_sql)
@@ -766,6 +817,285 @@ def persisted_ownership(config: dict, fixture: dict) -> dict:
     if not all(results.values()):
         raise HarnessError("isolated PostgreSQL owner/membership assertions failed")
     return results
+
+
+def camera_status(config: dict, camera_id: str) -> str:
+    return camera_state(config, camera_id)[0]
+
+
+def camera_state(config: dict, camera_id: str) -> tuple[str, str]:
+    sql = f"SELECT status, COALESCE(last_status_changed_at::text, '') FROM cameras WHERE id='{camera_id}';"
+    result = compose(config, "exec", "-T", "streaming-postgres", "psql", "-X", "-q", "-A", "-t",
+                     "-U", "streaming_admin", "-d", "streaming", "-c", sql)
+    values = result.stdout.strip().split("|")
+    if len(values) != 2 or values[0] not in {"ONLINE", "OFFLINE", "ERROR"}:
+        raise HarnessError("Camera status query returned no recognized status")
+    return values[0], values[1]
+
+
+def acceptance_event(config: dict, fixture: dict, *, scenario: str, camera_suffix: str,
+                     mode: str, status: str = "started", tenant_claim: str | None = None,
+                     resource_id: str | None = None) -> dict:
+    camera_id = fixture["cameras"][camera_suffix]["id"]
+    event_id = str(uuid.uuid4())
+    correlation_id = f"phase34c4-{scenario.lower()}-{uuid.uuid4().hex}"
+    created = dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    if status == "stopped":
+        payload = {"eventId": event_id, "cameraId": camera_id, "stoppedAt": created}
+        event_type = "StreamStoppedEvent"
+    elif status == "failed":
+        payload = {"eventId": event_id, "cameraId": camera_id,
+                   "reason": "phase34c4 synthetic failure", "failedAt": created}
+        event_type = "StreamFailedEvent"
+    else:
+        payload = {"eventId": event_id, "cameraId": camera_id,
+                   "hlsUrl": "http://127.0.0.1:1/phase34c4/index.m3u8", "startedAt": created}
+        event_type = "StreamStartedEvent"
+    headers: dict = {"eventId": event_id, "eventType": event_type,
+                     "resourceId": resource_id or camera_id, "correlationId": correlation_id,
+                     "eventCreatedAt": created}
+    if mode in {"v1", "missing-tenant", "partial", "unsupported", "wrong-tenant"}:
+        headers["schemaVersion"] = 1
+    if tenant_claim is not None:
+        headers["tenantId"] = tenant_claim
+    published = publish_record(config, {
+        "topic": "stream.events", "key": camera_id, "mode": mode,
+        "typeId": f"com.coltrack.events.{event_type}",
+        "metadata": headers, "payload": payload,
+    }, allow_application_topics=True)
+    return {"topic": published["topic"], "partition": published["partition"],
+            "key": camera_id, "event_id": event_id, "correlation_id": correlation_id,
+            "payload_event_type": event_type, "metadata_mode": mode}
+
+
+def wait_camera_status(config: dict, camera_id: str, expected: str, timeout: float = 15) -> bool:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if camera_status(config, camera_id) == expected:
+            return True
+        time.sleep(0.4)
+    return False
+
+
+def recent_camera_log(config: dict, camera_id: str, needle: str, timeout: float = 8) -> bool:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        result = compose(config, "logs", "--no-color", "--since=20s", "camera-service", check=False)
+        if result.returncode == 0 and camera_id in result.stdout and needle in result.stdout:
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def dlt_observed(config: dict, event_id: str, correlation_id: str) -> bool:
+    # Account for the application's bounded retries and asynchronous DLT publication.
+    observed = read_records(config, "stream.events.DLT", timeout_ms=20000, max_messages=200,
+                            event_id=event_id, correlation_id=correlation_id,
+                            allow_application_topics=True)
+    return observed["event_id_matched"] and observed["correlation_id_matched"]
+
+
+def verify_kafka_topic_offset(config: dict, expected_end_offset: int) -> dict:
+    described = kafka_exec(config, "kafka-topics.sh", ["--bootstrap-server", "kafka:29092",
+                         "--describe", "--topic", "stream.events"], timeout=20).stdout
+    if "PartitionCount: 1" not in described:
+        raise HarnessError("fresh stream.events topic is not the expected single partition")
+    offsets = kafka_exec(config, "kafka-get-offsets.sh", ["--bootstrap-server", "kafka:29092",
+                         "--topic", "stream.events", "--time", "-1"], timeout=20).stdout
+    pairs = re.findall(r"^stream\.events:(\d+):(\d+)\s*$", offsets, re.MULTILINE)
+    if pairs != [("0", str(expected_end_offset))]:
+        raise HarnessError("stream.events topic end offset does not match the staged acceptance baseline")
+    return {"topic": "stream.events", "partitions": [0], "end_offsets": {"0": expected_end_offset}}
+
+
+def run_kafka_scenario(config: dict, fixture: dict, scenario: str, *, camera_suffix: str,
+                       mode: str, expected_status: str, event_status: str = "started",
+                       claim_suffix: str | None = None, resource_mismatch: bool = False,
+                       rejection_log: str | None = None, expect_dlt: bool = False,
+                       positive: bool = False) -> bool:
+    started = time.monotonic()
+    camera_id = fixture["cameras"][camera_suffix]["id"]
+    owner = fixture["cameras"][camera_suffix]["tenant_id"]
+    before_status, before_changed_at = camera_state(config, camera_id)
+    before_owner = owner
+    tenant_claim = fixture["tenants"][claim_suffix]["id"] if claim_suffix else (
+        owner if mode == "v1" else None)
+    mismatch_id = str(uuid.uuid4()) if resource_mismatch else None
+    event: dict | None = None
+    try:
+        event = acceptance_event(config, fixture, scenario=scenario, camera_suffix=camera_suffix,
+                                 mode=mode, status=event_status, tenant_claim=tenant_claim,
+                                 resource_id=mismatch_id)
+        if positive:
+            end = time.monotonic() + 15
+            after_status, after_changed_at = camera_state(config, camera_id)
+            while time.monotonic() < end and (after_status != expected_status or after_changed_at == before_changed_at):
+                time.sleep(0.4)
+                after_status, after_changed_at = camera_state(config, camera_id)
+            status_ok = after_status == expected_status and after_changed_at != before_changed_at
+            # A persisted status mutation is the business side effect; the source event is
+            # correlated through the payload eventId, while the outgoing event has a new ID.
+            if not status_ok:
+                raise HarnessError("expected persisted Camera status side effect was not observed")
+        else:
+            if expect_dlt:
+                if not dlt_observed(config, event["event_id"], event["correlation_id"]):
+                    raise HarnessError("unique rejected record was not observed in the application DLT")
+            elif rejection_log:
+                if not recent_camera_log(config, camera_id, rejection_log):
+                    raise HarnessError("consumer did not emit the expected sanitized rejection/receipt log")
+            # For the cross-tenant and malformed/resource cases, the persisted status must
+            # remain byte-for-byte the known baseline throughout the bounded window.
+            time.sleep(3.0)
+            if camera_state(config, camera_id) != (before_status, before_changed_at):
+                raise HarnessError("rejected event changed persisted Camera status")
+        if not persisted_ownership(config, fixture)[camera_suffix]:
+            raise HarnessError("persisted Camera tenant ownership changed")
+        observed = (f"status={camera_status(config, camera_id)}; ownership_unchanged=true; "
+                    f"consumer_evidence={'DLT' if expect_dlt else 'sanitized application log or status write'}")
+        append_evidence(config, scenario, "PASSED", expected_status, observed, started,
+                        refs=["isolated Streaming PostgreSQL read-only status/ownership query",
+                              "application consumer log or stream.events.DLT"],
+                        preconditions=[f"camera={camera_id}", f"tenant={owner}",
+                                       f"baseline_status={before_status}"],
+                        details={"kafka_topic": event["topic"], "kafka_partition": event["partition"],
+                                 "kafka_key": event["key"], "event_id": event["event_id"],
+                                 "correlation_id": event["correlation_id"],
+                                 "payload_event_type": event["payload_event_type"],
+                                 "metadata_mode": event["metadata_mode"],
+                                 "persisted_owner_tenant_id": before_owner,
+                                 "persisted_status_before": before_status,
+                                 "persisted_status_after": camera_state(config, camera_id)[0],
+                                 "observation_window_seconds": 3 if not positive else 15})
+        print(f"{scenario}: PASSED")
+        return True
+    except Exception as error:
+        append_evidence(config, scenario, "FAILED", expected_status,
+                        f"{type(error).__name__}: {error}", started,
+                        refs=["isolated Streaming PostgreSQL and application consumer evidence"],
+                        preconditions=[f"camera={camera_id}", f"tenant={owner}",
+                                       f"baseline_status={before_status}"],
+                        details=({"kafka_topic": event["topic"], "kafka_partition": event["partition"],
+                                  "kafka_key": event["key"], "event_id": event["event_id"],
+                                  "correlation_id": event["correlation_id"]} if event else None))
+        print(f"{scenario}: FAILED ({type(error).__name__})")
+        return False
+
+
+def kafka_acceptance(*, first_only: bool = False, remaining_only: bool = False,
+                     selected_scenarios: list[str] | None = None) -> bool:
+    config = load_config()
+    if remaining_only or selected_scenarios:
+        if not EVIDENCE_FILE.exists():
+            print("Kafka scenarios: BLOCKED (KAFKA-01 has no passing evidence)", file=sys.stderr)
+            return False
+        prior = []
+        for line in EVIDENCE_FILE.read_text(encoding="utf-8").splitlines():
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if item.get("scenario_id") == "KAFKA-01" and item.get("compose_project") == config["project"]:
+                prior.append(item.get("status"))
+        substantive_prior = [status for status in prior if status != "BLOCKED"]
+        if not substantive_prior or substantive_prior[-1] != "PASSED":
+            print("Kafka scenarios: BLOCKED (latest KAFKA-01 result is not PASSED)", file=sys.stderr)
+            return False
+        if selected_scenarios:
+            for scenario in selected_scenarios:
+                latest = []
+                for line in EVIDENCE_FILE.read_text(encoding="utf-8").splitlines():
+                    try:
+                        item = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if item.get("scenario_id") == scenario and item.get("compose_project") == config["project"]:
+                        latest.append(item.get("status"))
+                if "FAILED" not in latest or latest[-1] not in ("FAILED", "BLOCKED"):
+                    print(f"{scenario}: BLOCKED (selective retry requires a prior FAILED result)", file=sys.stderr)
+                    return False
+    baseline_unrelated = unrelated_running_state(config)
+    fixtures: dict | None = None
+    ready = False
+    results: list[bool] = []
+    try:
+        start_infrastructure(config)
+        start_applications(config)
+        verify_image_provenance(config)
+        fixture_state = ensure_identity_fixtures(config, include_runtime_kafka=True)
+        fixtures = fixture_state["fixture"]
+        if not all(persisted_ownership(config, fixtures).values()):
+            raise HarnessError("tenant fixtures failed persisted ownership verification")
+        topic_started = time.monotonic()
+        if selected_scenarios:
+            published = set()
+            for line in EVIDENCE_FILE.read_text(encoding="utf-8").splitlines():
+                try:
+                    item = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if item.get("compose_project") == config["project"] and item.get("kafka_topic") == "stream.events":
+                    event_id = item.get("event_id")
+                    if event_id:
+                        published.add(event_id)
+            expected_offset = len(published)
+        else:
+            expected_offset = 1 if remaining_only else 0
+        topic_state = verify_kafka_topic_offset(config, expected_offset)
+        topic_scenario = ("KAFKA-RETRY-TOPIC-BASELINE" if selected_scenarios else
+                          "KAFKA-01-TOPIC-BASELINE" if remaining_only else "KAFKA-00-TOPIC-CLEAN")
+        append_evidence(config, topic_scenario, "PASSED",
+                        f"stream.events has one partition at staged end offset {expected_offset}",
+                        f"stream.events partition 0 end offset is {expected_offset} before the next event publication",
+                        topic_started, refs=["kafka-topics --describe", "kafka-get-offsets -1"],
+                        details={"kafka_topic": topic_state["topic"], "kafka_partition": 0,
+                                 "end_offset": expected_offset})
+        ready = True
+        # The sequence creates known positive baselines before every negative case.
+        sequence = [
+            ("KAFKA-01", "A", "legacy", "ONLINE", "started", None, False, None, False, True),
+            ("KAFKA-02", "B", "legacy-correlation", "ERROR", "failed", None, False, None, False, True),
+            ("KAFKA-03", "A", "v1", "ONLINE", "started", None, False, None, False, True),
+            ("KAFKA-04", "B", "v1", "OFFLINE", "stopped", None, False, None, False, True),
+            ("KAFKA-05-CONTROL", "A-KAFKA-01", "v1", "OFFLINE", "stopped", None, False, None, False, True),
+            ("KAFKA-05", "A-KAFKA-01", "wrong-tenant", "OFFLINE", "started", "B", False,
+             "Received stream event type=StreamStartedEvent", False, False),
+            ("KAFKA-06-CONTROL", "B-KAFKA-02", "v1", "ERROR", "failed", None, False, None, False, True),
+            ("KAFKA-06", "B-KAFKA-02", "missing-tenant", "ERROR", "started", None, False,
+             "without tenant metadata", False, False),
+            ("KAFKA-07", "A", "partial", "ONLINE", "started", None, False, None, True, False),
+            ("KAFKA-08", "B", "unsupported", "OFFLINE", "started", None, False, None, True, False),
+            ("KAFKA-09", "A", "v1", "ONLINE", "started", None, True,
+             "inconsistent metadata", False, False),
+            ("KAFKA-10", "B", "v1", "ONLINE", "started", None, False, None, False, True),
+        ]
+        if selected_scenarios:
+            sequence = [row for row in sequence if row[0] in selected_scenarios]
+        elif first_only:
+            sequence = [sequence[0]]
+        elif remaining_only:
+            sequence = sequence[1:]
+        for scenario, camera, mode, status, event_status, claim, res_mismatch, reject_log, dlt, positive in sequence:
+            results.append(run_kafka_scenario(config, fixtures, scenario,
+                           camera_suffix=camera, mode=mode, expected_status=status,
+                           event_status=event_status, claim_suffix=claim,
+                           resource_mismatch=res_mismatch, rejection_log=reject_log,
+                           expect_dlt=dlt, positive=positive))
+    except Exception as error:
+        print(f"KAFKA-01—KAFKA-10: BLOCKED ({type(error).__name__})", file=sys.stderr)
+    finally:
+        if not ready:
+            for scenario in [f"KAFKA-{number:02d}" for number in range(1, 11)]:
+                append_evidence(config, scenario, "BLOCKED", "Runtime readiness and tenant fixtures",
+                                "Application images, Kafka or isolated fixture preconditions were unavailable",
+                                time.monotonic())
+        try:
+            stop_and_verify(config, baseline_unrelated)
+        except Exception as error:
+            print(f"dedicated project stop verification failed: {type(error).__name__}", file=sys.stderr)
+            return False
+    required_count = len(selected_scenarios) if selected_scenarios else 1 if first_only else 11 if remaining_only else 12
+    return ready and len(results) == required_count and all(results)
 
 
 def kafka_smoke(config: dict, fixture_state: dict) -> dict:
@@ -974,8 +1304,8 @@ def stop() -> None:
 
 def cleanup(remove_volumes: bool) -> None:
     config = load_config()
-    if not config["project"].startswith("phase34c3-"):
-        raise HarnessError("refusing cleanup: project name is outside the phase34c3 namespace")
+    if not config["project"].startswith(PROJECT_PREFIX + "-"):
+        raise HarnessError("refusing cleanup: project name is outside the selected phase34 namespace")
     args = ["down"]
     if remove_volumes:
         args.append("--volumes")
@@ -986,21 +1316,32 @@ def cleanup(remove_volumes: bool) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("prepare", "smoke", "provision", "stop"):
+    for name in ("prepare", "smoke", "provision", "stop", "kafka-acceptance", "kafka-01"):
         commands.add_parser(name)
     build_parser = commands.add_parser("build")
     build_parser.add_argument("--optional", action="store_true",
                               help="also build Search and Recording images")
+    build_parser.add_argument("--service", action="append",
+                              choices=tuple(IMAGE_SUFFIX),
+                              help="build or reuse only this selected service image; may be repeated")
     up_parser = commands.add_parser("up")
     up_parser.add_argument("group", choices=("infra", "apps", "optional"))
     cleanup_parser = commands.add_parser("cleanup")
     cleanup_parser.add_argument("--remove-volumes", action="store_true",
                                 help="also delete volumes belonging only to this generated phase34c3 project")
+    commands.choices["kafka-acceptance"].add_argument("--remaining", action="store_true",
+                                help="run KAFKA-02—KAFKA-10 only after KAFKA-01 passed for this project")
+    commands.choices["kafka-acceptance"].add_argument("--scenario", action="append",
+                                choices=tuple(f"KAFKA-{number:02d}" for number in range(1, 11)),
+                                help="retry only a named failed scenario; may be repeated")
     args = parser.parse_args()
     try:
         if args.command == "prepare": prepare()
-        elif args.command == "build": build(args.optional)
+        elif args.command == "build": build(args.optional, args.service)
         elif args.command == "smoke": return 0 if smoke() else 1
+        elif args.command == "kafka-acceptance": return 0 if kafka_acceptance(remaining_only=args.remaining,
+                                                        selected_scenarios=args.scenario) else 1
+        elif args.command == "kafka-01": return 0 if kafka_acceptance(first_only=True) else 1
         elif args.command == "provision": provision()
         elif args.command == "up": up(args.group)
         elif args.command == "stop": stop()

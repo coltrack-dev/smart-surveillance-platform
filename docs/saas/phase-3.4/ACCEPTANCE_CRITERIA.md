@@ -1,6 +1,6 @@
 # Phase 3.4 Acceptance Criteria
 
-Phase 3.4A audit was documentation-only. Phase 3.4B implementation and current-source AUTH-01—09 runtime matrix pass; broader B acceptance remains open pending any remaining route/revocation and secret-redaction evidence. Phase 3.4C implementation/focused tests are present; C.3 harness ENV-01—10 pass, while application lifecycle/Kafka/DLT acceptance remains unresolved. Later phase criteria remain proposed.
+Phase 3.4A audit was documentation-only. Phase 3.4B implementation and current-source AUTH-01—09 runtime matrix pass; broader B acceptance remains open pending any remaining route/revocation and secret-redaction evidence. Phase 3.4C implementation/focused tests are present; C.3 harness ENV-01—10 pass. C.4 runtime acceptance is partial and remains OPEN because KAFKA-07 lacks record-correlated DLT evidence. Later phase criteria remain proposed.
 
 ## Agent authentication
 
@@ -79,6 +79,24 @@ Runtime resources were created under the isolated Compose project `phase34c1-run
 The Search Service compile blocker was corrected by removing the stale `KafkaProducerConfig` import/`@Import`: Git history shows the class was deleted earlier, and Search has no ordinary producer use. `KafkaErrorHandlerConfig` remains imported and supplies its own producer factory/template for DLT handling. The dedicated `:services:search-service:compileJava` task and subsequent Search `bootJar` both passed. Runtime DLT publication and its secret-safe application logging were not verified here.
 
 The Kafka acceptance is incomplete. Do not close Phase 3.4C or Phase 3.4 as part of C1. At that checkpoint Phase 3.4B's empty-token runtime behavior was unresolved; the follow-up C2 record below resolves that specific discrepancy using a current-source image, but does not itself close all Phase 3.4B criteria.
+
+## Phase 3.4C.4 — Kafka runtime compatibility and tenant isolation (2026-11-29, partial)
+
+Evidence is persisted in `acceptance-evidence/phase34c4-20261129/`; see `RUNTIME_ACCEPTANCE_HARNESS.md` for commands, image provenance and resource notes. The reused C.3 broker volume was excluded because it contained a malformed record at `stream.events` offset 0. C.4 ran against a fresh isolated Kafka and database project. C.3 evidence, images and volumes were preserved. No Search, Recording or OpenSearch service was started.
+
+| Scenario | Result | Runtime evidence |
+|---|---|---|
+| KAFKA-01 | PASSED | Headerless Camera lifecycle record processed; persisted status changed; owner remained Tenant A. |
+| KAFKA-02 | PASSED | Correlation-only legacy record processed. |
+| KAFKA-03—04 | PASSED | Valid v1 records processed for both tenant fixtures. |
+| KAFKA-05 | PASSED | Wrong tenant claim rejected; control passed; persisted status and ownership unchanged. |
+| KAFKA-06 | PASSED | Missing Streaming tenant claim rejected; control passed; no status/owner change. |
+| KAFKA-07 | **BLOCKED / unresolved** | Partial metadata was retried, but no record-correlated DLT match was observed in the bounded 20-second window. Missing output is not accepted as rejection proof. |
+| KAFKA-08 | PASSED | Unsupported schema record observed in DLT; valid consumer path recovered. |
+| KAFKA-09 | PASSED | Resource identity mismatch rejected with no status/owner change. |
+| KAFKA-10 | PASSED | Valid record processed after negative scenarios. |
+
+The Camera status listener required a transaction on the metadata-aware status mutation path; the smallest fix was applied and its exact focused test passed. The acceptance Kafka helper now tolerates non-UTF8 console bytes without persisting raw payload. Runtime images: Camera `sha256:146ff116c88528b0a175f3a14176ef3822a087dd94c3276f192070ec25ad27cb` (content fingerprint `0545e1bf5a4fbfd5184a399175623eb78fee56610c0a8c0180134d08427332bd`); Identity `sha256:0edd09b7f522075635896c63cab86d59b44411685aaa45d3c82fa0f9567b620f`; Stream `sha256:f5cd32c8faab99e7743056e712286654287137772ac3b4a6cb0c607af7db2e90`; WebSocket `sha256:caf0598ca6cf63ea16f1b0a0e5efd11898b3d433c0809dddfd21f6f33c78c650`; Ingest Agent `sha256:a3a2e3b25a5e2a7d2af55c18ee6d4e039c0de81e5e7f5fcf4de22bb09bdd6734`. Only Camera was rebuilt because its relevant source fingerprint changed; other images were reused. The remaining KAFKA-07 defect/evidence gap prevents C.4 completion and C.5 readiness.
 
 ## Phase 3.4C.2 — Ingest Agent authentication/startup security (2026-11-29)
 

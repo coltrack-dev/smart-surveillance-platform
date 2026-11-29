@@ -7,14 +7,24 @@ import com.coltrack.events.websocket.CameraStatusEventWs;
 import com.coltrack.events.websocket.WebSocketTopics;
 import org.junit.jupiter.api.Test;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.test.util.ReflectionTestUtils;
 import java.util.Optional;
 import java.util.UUID;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class CameraStatusTenantEventTest {
+    @Test
+    void metadataStatusMutationIsTransactionalForKafkaListenerPath() throws Exception {
+        var method = CameraStatusService.class.getMethod("updateStatus", UUID.class, CameraStatus.class,
+                String.class, com.coltrack.kafka.KafkaEventMetadata.class);
+
+        assertNotNull(method.getAnnotation(Transactional.class));
+    }
+
     @Test
     void streamingStatusMutationUsesPersistedCameraOwner() {
         CameraRepository cameras = mock(CameraRepository.class);
