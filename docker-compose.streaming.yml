@@ -103,6 +103,10 @@ services:
     expose:
       - "8554"
       - "8888"
+    networks:
+      default: {}
+      media-auth:
+        ipv4_address: ${STREAMING_MEDIA_AUTH_MEDIAMTX_IP:-172.30.250.2}
     restart: unless-stopped
 
   video-ingest-agent:
@@ -192,6 +196,7 @@ services:
       APP_SECURITY_OIDC_AUDIENCE: streaming-api
       STREAMING_INTERNAL_JWT_SECRET: ${STREAMING_INTERNAL_JWT_SECRET:?Set a base64 encoded 32-byte internal service key}
       STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY: ${STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY:-}
+      STREAMING_MEDIA_CREDENTIALS_CALLBACK_PEER_ADDRESS: ${STREAMING_MEDIA_AUTH_MEDIAMTX_IP:-172.30.250.2}
       CAMERA_SERVICE_URL: http://camera-service:8091
       STREAM_HLS_PATH: /data/hls
       STREAM_INGEST_AGENT_ENABLED: "true"
@@ -211,6 +216,10 @@ services:
       JAVA_OPTS: ${STREAM_JAVA_OPTS:--Xms128m -Xmx384m}
     volumes:
       - streaming-hls-data:/data/hls
+    networks:
+      default: {}
+      media-auth:
+        ipv4_address: ${STREAMING_MEDIA_AUTH_STREAM_SERVICE_IP:-172.30.250.3}
     depends_on:
       streaming-postgres:
         condition: service_healthy
@@ -349,3 +358,10 @@ volumes:
   streaming-hls-data:
   streaming-db-data:
   streaming-keycloak-db-data:
+
+networks:
+  media-auth:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${STREAMING_MEDIA_AUTH_SUBNET:-172.30.250.0/29}

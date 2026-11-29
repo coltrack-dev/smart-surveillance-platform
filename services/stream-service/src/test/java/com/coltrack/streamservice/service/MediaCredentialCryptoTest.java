@@ -54,6 +54,39 @@ class MediaCredentialCryptoTest {
         assertThrows(IllegalStateException.class, () -> crypto.decrypt(wrongScope));
     }
 
+    @Test
+    void encryptionConfigurationAndCiphertextFailuresFailClosedWithoutLeakingValues() {
+        UUID id = UUID.randomUUID();
+        UUID camera = UUID.randomUUID();
+        UUID tenant = UUID.randomUUID();
+        properties.setEncryptionKey("");
+        assertThrows(IllegalStateException.class,
+                () -> crypto.generate(id, camera, tenant, MediaCredentialAction.READ, 1));
+        properties.setEncryptionKey("not-base64!");
+        assertThrows(IllegalStateException.class,
+                () -> crypto.generate(id, camera, tenant, MediaCredentialAction.READ, 1));
+        properties.setEncryptionKey(Base64.getEncoder().encodeToString(new byte[16]));
+        assertThrows(IllegalStateException.class,
+                () -> crypto.generate(id, camera, tenant, MediaCredentialAction.READ, 1));
+
+        properties.setEncryptionKey(Base64.getEncoder().encodeToString(new byte[32]));
+        var material = crypto.generate(id, camera, tenant, MediaCredentialAction.READ, 1);
+        var record = record(id, camera, tenant, MediaCredentialAction.READ, material);
+        byte[] tampered = record.secretCiphertext();
+        tampered[0] ^= 0x01;
+        var changedCiphertext = new MediaCredentialRecord(record.credentialId(), record.cameraId(), record.tenantId(),
+                record.action(), record.generation(), record.secretHash(), record.secretNonce(), tampered,
+                record.state(), record.createdAt(), record.createdBy(), record.updatedBy(), record.activatedAt(),
+                record.expiresAt(), record.retirementAt(), record.retiredAt(), record.expiredAt(), record.revokedAt(),
+                record.updatedAt());
+        assertThrows(IllegalStateException.class, () -> crypto.decrypt(changedCiphertext));
+
+        properties.setEncryptionKey(Base64.getEncoder().encodeToString(new byte[32]));
+        properties.setEncryptionKey(Base64.getEncoder().encodeToString(new byte[]{1, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+        assertThrows(IllegalStateException.class, () -> crypto.decrypt(record));
+    }
+
     private MediaCredentialRecord record(UUID id, UUID camera, UUID tenant,
                                          MediaCredentialAction action, MediaCredentialCrypto.SecretMaterial secret) {
         return new MediaCredentialRecord(id, camera, tenant, action, 1, secret.hash(), secret.nonce(),

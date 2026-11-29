@@ -7,6 +7,7 @@ import com.coltrack.streamservice.media.MediaCredentialAction;
 import com.coltrack.streamservice.media.MediaCredentialProperties;
 import com.coltrack.streamservice.media.MediaCredentialRecord;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
@@ -27,6 +28,7 @@ public class MediaCredentialCrypto {
     private final MediaCredentialProperties properties;
     private final SecureRandom random;
 
+    @Autowired
     public MediaCredentialCrypto(MediaCredentialProperties properties) {
         this(properties, new SecureRandom());
     }

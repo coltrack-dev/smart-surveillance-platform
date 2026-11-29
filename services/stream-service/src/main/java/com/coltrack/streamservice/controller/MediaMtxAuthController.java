@@ -1,7 +1,9 @@
 package com.coltrack.streamservice.controller;
 
 import com.coltrack.streamservice.media.MediaCredentialAction;
+import com.coltrack.streamservice.media.MediaCredentialProperties;
 import com.coltrack.streamservice.service.MediaCredentialService;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -14,11 +16,19 @@ import org.springframework.web.bind.annotation.RestController;
 @ConditionalOnProperty(name = "app.security.mode", havingValue = "oidc")
 public class MediaMtxAuthController {
     private final MediaCredentialService credentials;
+    private final MediaCredentialProperties properties;
 
-    public MediaMtxAuthController(MediaCredentialService credentials) { this.credentials = credentials; }
+    public MediaMtxAuthController(MediaCredentialService credentials, MediaCredentialProperties properties) {
+        this.credentials = credentials;
+        this.properties = properties;
+    }
 
     @PostMapping("/authorize")
-    public ResponseEntity<Void> authorize(@RequestBody AuthRequest request) {
+    public ResponseEntity<Void> authorize(@RequestBody AuthRequest request, HttpServletRequest servletRequest) {
+        String peer = properties.getCallbackPeerAddress();
+        if (peer == null || peer.isBlank() || !peer.equals(servletRequest.getRemoteAddr())) {
+            return ResponseEntity.status(403).build();
+        }
         if (request == null || request.user() == null || request.password() == null
                 || request.path() == null || request.action() == null) return ResponseEntity.status(401).build();
         MediaCredentialAction action = switch (request.action()) {

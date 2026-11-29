@@ -2,13 +2,15 @@
 
 ## Status
 
-Design only (2026-11-29). No credential rotation has been executed. The current Streaming profile still uses static shared MediaMTX internal users from Compose environment values. Proposed target: resource/action-scoped opaque credentials checked by an internal HTTP auth handler in Stream Service, as specified in [`MEDIA_CREDENTIAL_ARCHITECTURE.md`](MEDIA_CREDENTIAL_ARCHITECTURE.md).
+E.1 design complete; E.2 credential persistence/lifecycle and isolated callback/network acceptance passed (2026-11-29). Rotation and maintained-profile MediaMTX external-auth rollout remain unexecuted. The current Streaming profile still uses static shared MediaMTX internal users from Compose environment values. The target remains resource/action-scoped opaque credentials checked by an internal HTTP auth handler in Stream Service, as specified in [`MEDIA_CREDENTIAL_ARCHITECTURE.md`](MEDIA_CREDENTIAL_ARCHITECTURE.md).
+
+The callback transport boundary uses an internal Compose network shared only by MediaMTX and Stream Service, fixed/overridable network addresses, and an exact remote-peer check in the handler. The isolated E.2 runtime verified that MediaMTX's configured peer reaches the callback, other application/dedicated-network peers are rejected despite forged XFF, and blank/wrong peer configuration fails closed. It does not trust a caller-supplied header. This is network/IP trust, not cryptographic workload identity; Docker administrators and the MediaMTX workload remain trusted. MediaMTX 1.13.1 has no callback header or client certificate option in its tagged configuration. The maintained Streaming profile remains on internal auth until the separate E.4 rollout gate.
 
 ## Principals and scope
 
 Each credential record represents exactly one action and Camera: `(tenantId, cameraId, action, version)`, with `action` limited to `publish` or `read`. Tenant ID is resolved from persisted Camera ownership. Tenant-wide credentials are not issued by default. Publishing and reading credentials are separate. The Agent may receive a distinct read-only credential for its output probe; possession of the publish credential alone must fail `read`. Broadcast receives/uses a read-only credential only after persisted Broadcast and playback grant validation. No credentials are delivered to browsers.
 
-Credentials are random high-entropy opaque values. Authentication storage must not retain plaintext. If a trusted service needs to re-deliver a credential to an Agent after recovery, either store an authenticated-encrypted copy under a separately managed key or issue a new version and rotate; a one-way verifier alone cannot recover the old value. Choose and threat-model one strategy before schema implementation. Never put values in API response models, Kafka, logs, traces, URLs, agent status, or acceptance evidence. Security events record credential ID/version and result only.
+Credentials are random high-entropy opaque values. E.2 stores verifier material and an AES-256-GCM encrypted copy bound by AAD to credential, Camera, tenant, action and generation; only Stream Service receives the environment-supplied encryption key. E.3 must still define secure Agent/Broadcast distribution and recovery. Never put values in ordinary API response models, Kafka, logs, traces, URLs, agent status, or acceptance evidence. Security events record credential ID/version and result only.
 
 ## Lifecycle
 
@@ -58,9 +60,9 @@ Set one deployment-defined overlap duration that exceeds the maximum observed Ag
 
 ## Rollout and compatibility
 
-1. Deploy auth handler and resource credential persistence while existing shared internal auth remains available only for a controlled migration window.
-2. Validate handler readiness and fail-closed behavior with synthetic credentials before changing MediaMTX's auth method.
-3. Switch isolated Streaming MediaMTX to HTTP auth and explicitly map legacy UUID aliases through persisted Camera ownership. Do not alter demo/Surveillance auth behavior.
+1. Deploy auth handler and resource credential persistence while existing shared internal auth remains available only for a controlled migration window. The E.2 isolated callback gate already validated startup and synthetic credentials; it did not change the maintained profile.
+2. Before a maintained-profile change, complete E.3 secret distribution and re-verify fail-closed behavior in the isolated rollout image/config.
+3. Switch only the isolated/maintained Streaming profile to HTTP auth in the separately authorized E.4 rollout and explicitly map legacy UUID aliases through persisted Camera ownership. Do not alter demo/Surveillance auth behavior.
 4. Issue scoped publisher and reader credentials for synthetic tenants; run the 3.4E matrix.
 5. Migrate existing Streaming publishers through normal per-Camera restart/rotation, not an automatic mass restart. Keep existing Broadcast proxy and grants.
 6. Remove shared Streaming credentials only after no active configuration/client depends on them and the matrix passes. Rollback restores the known internal-user config and prior app image/config together; do not partially revert auth mode while new credentials are in use.

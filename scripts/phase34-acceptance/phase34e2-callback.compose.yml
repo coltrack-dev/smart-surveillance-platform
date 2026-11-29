@@ -1,0 +1,100 @@
+services:
+  postgres:
+    image: postgres:16.13-alpine
+    environment:
+      POSTGRES_DB: streaming
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${ACCEPTANCE_DB_PASSWORD:?required}
+    volumes:
+      - phase34e2-pg:/var/lib/postgresql/data
+      - ../../docker/streaming-db-init.sql:/docker-entrypoint-initdb.d/001-camera-base.sql:ro
+      - ./phase34e2-callback-roles.sql:/docker-entrypoint-initdb.d/002-acceptance-roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d streaming"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    networks: [application]
+
+  camera-service:
+    image: surveillance/phase34c3-camera-service:0545e1bf5a4fbfd5
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/streaming
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: ${ACCEPTANCE_DB_PASSWORD:?required}
+      SPRING_FLYWAY_USER: postgres
+      SPRING_FLYWAY_PASSWORD: ${ACCEPTANCE_DB_PASSWORD:?required}
+      SPRING_KAFKA_LISTENER_AUTO_STARTUP: "false"
+      APP_SECURITY_MODE: oidc
+      APP_SECURITY_OIDC_ISSUER_URI: https://acceptance.invalid/issuer
+      APP_SECURITY_OIDC_JWK_SET_URI: https://acceptance.invalid/jwks
+      APP_SECURITY_OIDC_AUDIENCE: streaming-api
+      STREAMING_INTERNAL_JWT_SECRET: ${ACCEPTANCE_INTERNAL_SECRET:?required}
+      CAMERA_CREDENTIALS_KEY: ${ACCEPTANCE_CAMERA_KEY:?required}
+      JAVA_OPTS: -Xms128m -Xmx512m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [application]
+
+  stream-service:
+    image: surveillance/phase34e2-stream-service:callback-20261129-fix1
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/streaming
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: ${ACCEPTANCE_DB_PASSWORD:?required}
+      SPRING_FLYWAY_USER: postgres
+      SPRING_FLYWAY_PASSWORD: ${ACCEPTANCE_DB_PASSWORD:?required}
+      SPRING_KAFKA_LISTENER_AUTO_STARTUP: "false"
+      APP_SECURITY_MODE: oidc
+      APP_SECURITY_OIDC_ISSUER_URI: https://acceptance.invalid/issuer
+      APP_SECURITY_OIDC_JWK_SET_URI: https://acceptance.invalid/jwks
+      APP_SECURITY_OIDC_AUDIENCE: streaming-api
+      STREAMING_INTERNAL_JWT_SECRET: ${ACCEPTANCE_INTERNAL_SECRET:?required}
+      STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY: ${ACCEPTANCE_ENCRYPTION_KEY:?required}
+      STREAMING_MEDIA_CREDENTIALS_CALLBACK_PEER_ADDRESS: 10.244.35.2
+      CAMERA_SERVICE_URL: http://camera-service:8091
+      STREAM_INGEST_AGENT_ENABLED: "false"
+      JAVA_OPTS: -Xms128m -Xmx512m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      camera-service:
+        condition: service_started
+    networks:
+      application: {}
+      media-auth:
+        ipv4_address: 10.244.35.3
+
+  mediamtx:
+    image: bluenviron/mediamtx:1.13.1
+    environment:
+      MTX_AUTHMETHOD: http
+      MTX_AUTHHTTPADDRESS: http://10.244.35.3:8094/internal/media-auth/authorize
+      MTX_AUTHHTTPTIMEOUT: 5s
+      MTX_LOGLEVEL: info
+      MTX_RTSPTRANSPORTS: tcp
+      MTX_HLS: "yes"
+    depends_on:
+      stream-service:
+        condition: service_started
+    expose: ["8554", "8888"]
+    networks:
+      application: {}
+      media-auth:
+        ipv4_address: 10.244.35.2
+
+volumes:
+  phase34e2-pg:
+
+networks:
+  application:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.244.34.0/24
+  media-auth:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.244.35.0/29

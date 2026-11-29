@@ -2,7 +2,7 @@
 
 ## Status and boundaries
 
-**E.1 design complete; E.2 foundation implementation in progress; Phase 3.4E remains OPEN.** This plan follows closed Phase 3.4D and is bounded to credential isolation and rotation. It does not start 3.4F. Preserve private MediaMTX, Phase 3.4D tenant-aware paths, Broadcast authorization, shared leases and Surveillance behavior. No zero-downtime claim is made.
+**E.1 design complete; E.2 foundation and isolated callback/network acceptance PASS / CLOSED; Phase 3.4E remains OPEN.** This plan follows closed Phase 3.4D and is bounded to credential isolation and rotation. It does not start 3.4F. Preserve private MediaMTX, Phase 3.4D tenant-aware paths, Broadcast authorization, shared leases and Surveillance behavior. No zero-downtime claim is made.
 
 ## Recommended target
 
@@ -24,10 +24,14 @@ Before committing to persistence details, decide whether the Stream Service will
 - Implement issuance/activation/overlap/retirement/revoke operations behind authenticated internal Stream Service flows.
 - Implement MediaMTX HTTP callback parsing and exact authorization. Reject missing/unknown fields, unsupported protocol/action, malformed canonical or legacy paths, tenant mismatch, action mismatch and owner lookup errors.
 - Derive tenant only from persisted Camera ownership; MediaMTX path tenant and any other request value are comparison inputs, never authorization source.
-- Define callback transport authentication/network policy so only MediaMTX can invoke the endpoint; use an internal workload credential or network identity and avoid open access from unrelated containers.
+- Define callback transport authentication/network policy so only MediaMTX can invoke the endpoint; use an internal workload credential or network identity and avoid open access from unrelated containers. Current implementation uses a dedicated internal Compose network plus an exact source-address check; no caller header is trusted.
 - Do not add an Identity or media-auth microservice. Reuse Identity for user membership; keep resource media policy in Stream Service.
 
-**Checkpoint:** schema, JDBC repository, AES-GCM secret protection, lifecycle service, owner/path/action validation and dormant private callback endpoint are implemented. Four focused test classes (18 cases) pass, including isolated H2 persistence/constraint/rollback checks. E.2 is **not closed** yet: the PostgreSQL migration has not been applied in an isolated PostgreSQL database, the callback's caller isolation is not differentiated from other containers on the shared Compose network, and no actual MediaMTX callback/runtime test was run. MediaMTX remains on internal auth. Resolve those gaps before marking E.2 complete or starting E.4 deployment changes.
+**Checkpoint (2026-11-29):** schema, JDBC repository, AES-GCM secret protection, lifecycle service, owner/path/action validation, callback peer check and isolated network configuration are implemented. V1–V6 were applied with Flyway in a fresh PostgreSQL 16.13 database; runtime privileges, relevant constraints, rollback, concurrent first issuance and concurrent activation were checked against PostgreSQL. Focused HTTP/security, Gateway, crypto and PostgreSQL tests pass. The historical 18 H2/service cases remain valid and were not repeated.
+
+**Final checkpoint (2026-11-29): E.2 PASS / CLOSED.** PostgreSQL 16.13/Flyway V1–V6, constraints/privileges/rollback, concurrent issuance/activation, Spring MVC/Security, Gateway rejection and encryption configuration/tampering checks passed in prior isolated evidence. The final isolated runtime project used MediaMTX 1.13.1 and the existing Camera ownership endpoint. Both synthetic tenants published and read with distinct per-Camera/action credentials; RTSP frame reads and HLS playlist/segment reads passed. Incorrect secret, cross-tenant/action substitution, revoked credential, empty or wrong peer configuration, non-MediaMTX callers and unavailable callback/owner dependency were denied. The callback received the configured `.2` peer; only MediaMTX `.2` and Stream Service `.3` joined the internal media-auth network, and neither MediaMTX nor callback had host bindings. `MediaCredentialCrypto` constructor selection failed at the first live app startup; explicit Spring injection plus an exact focused context test corrected and covered it. Historical setup failures remain recorded in the evidence log.
+
+This E.2 runtime gate did not switch the maintained Streaming profile: production MediaMTX remains on internal auth. It does not complete MEDIA-E-01—13 or E.3—E.5. Do not begin the next implementation sequence until separately planned; no Agent/Broadcast secret distribution, full rotation, established-session handling, performance acceptance or production stream change was part of E.2.
 
 ### E.3 — Credential distribution and client integration
 

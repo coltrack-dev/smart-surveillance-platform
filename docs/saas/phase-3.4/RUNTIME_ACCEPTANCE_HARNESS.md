@@ -2,7 +2,7 @@
 
 ## Purpose and status
 
-The reusable harness lives in `scripts/phase34-acceptance/`. It composes the maintained `docker-compose.streaming.yml` baseline with test-only overrides; it does not alter the demo deployment. ENV-01—10, C.4 KAFKA-01—10, C.5 WS-01—03 and D MEDIA-D-01 passed in isolated projects. Phase 3.4B, scoped Phase 3.4C and Phase 3.4D are PASS / closed. Phase 3.4D used its isolated `phase34d-*` project, dedicated volumes and evidence directory; all failed attempts are retained alongside the final pass in `acceptance-evidence/phase34d-20261129/evidence.jsonl`. Phase 3.4 overall remains open for 3.4E—F.
+The reusable harness lives in `scripts/phase34-acceptance/`. It composes the maintained `docker-compose.streaming.yml` baseline with test-only overrides; it does not alter the demo deployment. ENV-01—10, C.4 KAFKA-01—10, C.5 WS-01—03, D MEDIA-D-01 and the E.2 callback/network gate passed in isolated projects. Phase 3.4B, scoped Phase 3.4C, Phase 3.4D and the E.2 foundation gate are PASS / closed. Phase 3.4D used its isolated `phase34d-*` project, dedicated volumes and evidence directory; all failed attempts are retained alongside the final pass in `acceptance-evidence/phase34d-20261129/evidence.jsonl`. Phase 3.4 overall remains open for E.3—E.5 and 3.4F.
 
 The ENV smoke proves isolated infrastructure/app readiness, image provenance, API-provisioned fixtures, Kafka utility publish/read, authenticated STOMP connection/subscription, fixture repeatability and project-scoped stop. C.4 proves application lifecycle/DLT processing; C.5 proves actual tenant-specific WebSocket delivery, persisted-owner routing, forged-claim rejection and redaction. These control-plane acceptance runs do not prove media isolation or live Surveillance deployment behavior.
 
@@ -161,6 +161,16 @@ python3 scripts/phase34-acceptance/runtime.py cleanup --remove-volumes
 ```
 
 The second command permanently deletes volumes whose Compose project label is the generated `phase34c3-*` project; check the state file and evidence location first. Never substitute broad Docker cleanup commands.
+
+## Phase 3.4E.2 foundation validation (2026-11-29)
+
+Evidence is in `acceptance-evidence/phase34e2-20261129/evidence.jsonl`. PostgreSQL 16.13 was installed locally and an isolated temporary cluster was created under `/tmp/phase34e2-pg16-validation`; no Compose or existing databases were used. The actual Flyway library applied Stream migrations V1–V6 to a separate fresh database. A second isolated database was used for runtime-role grants, constraint probes, rollback and two PostgreSQL-backed concurrency tests. Both temporary database instances are stopped after verification; their `/tmp` files are retained. No Docker container, image or volume was started, rebuilt or removed.
+
+At the earlier E.2 checkpoint the callback was dormant and live network/runtime checks were NOT RUN; that historical checkpoint remains recorded in the evidence log. The final acceptance used `scripts/phase34-acceptance/phase34e2-callback.compose.yml` with project `phase34e2-final-20261129`, a separate internal application network and `media-auth` network, isolated PostgreSQL volume, existing verified Camera/MediaMTX images, and a uniquely tagged Stream Service image. It did not compose the maintained Streaming deployment or enable its MediaMTX HTTP auth.
+
+Final live result: MediaMTX 1.13.1 at `10.244.35.2` called Stream Service at `.3`; successful canonical publish/read from both tenants proved the configured peer reached the servlet peer guard. RTSP readers decoded a frame; HLS playlist and media segment requests for both tenants returned 200. Wrong-secret, cross-tenant publish/read, action substitution, revoked credential, blank/wrong peer configuration, callback unavailable and Camera ownership unavailable were denied. Application-network and non-MediaMTX media-auth peers with valid synthetic credentials plus forged XFF received 403. UUID-only read alias reached the path lookup and returned 404 because no synthetic publisher existed on that alias. MediaMTX/Stream had no host port bindings; only those two containers joined `media-auth`. The Gateway 404 evidence was reused from its focused test. Docker administrator and trusted MediaMTX assumptions remain; this is IP topology control, not cryptographic workload identity.
+
+The prior focused runs executed 9 Stream Service HTTP/controller/crypto cases, 2 PostgreSQL lifecycle-concurrency cases, 1 Flyway migration case and 1 Gateway route case. E.2 finalization added one constructor context test (1 source method / 1 execution) and one fixture helper method executed twice (issue then revoke; both executions passed). The 18 prior H2/service cases and all B/C/D acceptance were reused without rerun. Initial setup failures and their corrections are recorded in `docs/TEST_INVENTORY.md`; all final selected checks passed. E.3 credential distribution, PUBLIC/PRIVATE Broadcast use of scoped credentials and E.4/E.5 rotation/runtime scenarios remain pending.
 
 ## C.3 runtime result
 

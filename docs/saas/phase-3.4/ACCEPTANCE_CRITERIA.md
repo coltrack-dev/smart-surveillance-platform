@@ -1,6 +1,6 @@
 # Phase 3.4 Acceptance Criteria
 
-Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed. Phase 3.4C: PASS / closed for C.3, C.4 and C.5. Phase 3.4D: PASS / closed for its documented criteria.** C2 AUTH-01—09, C3 ENV-01—10, C4 KAFKA-01—10 and C5 WS-01—03 evidence remains valid and was reused. Phase 3.4 overall remains open for 3.4E—F.
+Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed. Phase 3.4C: PASS / closed for C.3, C.4 and C.5. Phase 3.4D: PASS / closed for its documented criteria. Phase 3.4E.2 foundation/runtime callback gate: PASS / closed.** C2 AUTH-01—09, C3 ENV-01—10, C4 KAFKA-01—10 and C5 WS-01—03 evidence remains valid and was reused. Phase 3.4 overall remains open for E.3—E.5 and 3.4F.
 
 ## Phase 3.4 closure status and remaining scope (2026-11-29)
 
@@ -9,7 +9,7 @@ Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed. Phase 3.4C
 | Completed mandatory B | AUTH-01—09 plus final missing/malformed/incorrect/retired bearer matrix across start/list/get/stop; pre-extraction rejection; side-effect checks; metrics/HLS protection; health/readiness; legacy behavior; secret redaction | **PASS**; evidence in `acceptance-evidence/phase34b-auth-20261129/evidence.jsonl` |
 | Completed mandatory C | C3 ENV-01—10, C4 KAFKA-01—10, C5 WS-01—03, focused metadata/payload compatibility tests and existing Surveillance global-route compatibility test | **PASS**; prior evidence retained, no C4/C5 matrix repeated |
 | Completed mandatory D | Canonical ownership paths; bounded UUID compatibility; PUBLIC/PRIVATE protected HLS; grant binding/revocation; cross-tenant denial; viewer quota and shared leases; MediaMTX ACL/private ingress | **PASS — MEDIA-D-01**, evidence in `acceptance-evidence/phase34d-20261129/evidence.jsonl` |
-| Pending later phases | Scoped media credentials and overlap rotation (3.4E); deduplication/out-of-order handling, DLT operational ownership/replay and distributed recovery/fencing (3.4F) | E.1 design complete; E.2 foundation in progress; E.3—E.5 and 3.4F pending |
+| Pending later phases | Scoped media credential distribution, production integration and overlap rotation (E.3—E.5); deduplication/out-of-order handling, DLT operational ownership/replay and distributed recovery/fencing (3.4F) | E.1 design and E.2 foundation/runtime callback gate complete; E.3—E.5 and 3.4F pending |
 | Optional / not run | Search/Recording/OpenSearch runtime group; full Surveillance deployment runtime; broad regression, browser and load/stress runs | **NOT RUN**; no scoped B/C gate depends on these runs |
 | Blocked / gated | Public Streaming ingress and production data migration | **NOT APPROVED / NOT RUN**; separate release and migration gates remain |
 
@@ -77,9 +77,21 @@ Evidence stores only statuses, booleans, image ID and source digest. Failed harn
 
 ## Phase 3.4E — Media credential isolation and rotation (mandatory, IN PROGRESS)
 
-Design source: [`MEDIA_CREDENTIAL_ARCHITECTURE.md`](MEDIA_CREDENTIAL_ARCHITECTURE.md), [`MEDIA_CREDENTIAL_ROTATION.md`](MEDIA_CREDENTIAL_ROTATION.md), and [`MEDIA_CREDENTIAL_IMPLEMENTATION_PLAN.md`](MEDIA_CREDENTIAL_IMPLEMENTATION_PLAN.md). Existing MediaMTX 1.13.1 configuration supports internal, external HTTP and JWT/JWKS authentication. Target design is the existing Stream Service as private HTTP auth callback with persisted-owner and exact resource/action checks. No E runtime scenario has run; D evidence does not prove credential isolation/rotation.
+Design source: [`MEDIA_CREDENTIAL_ARCHITECTURE.md`](MEDIA_CREDENTIAL_ARCHITECTURE.md), [`MEDIA_CREDENTIAL_ROTATION.md`](MEDIA_CREDENTIAL_ROTATION.md), and [`MEDIA_CREDENTIAL_IMPLEMENTATION_PLAN.md`](MEDIA_CREDENTIAL_IMPLEMENTATION_PLAN.md). Existing MediaMTX 1.13.1 configuration supports internal, external HTTP and JWT/JWKS authentication. Target design is the existing Stream Service as private HTTP auth callback with persisted-owner and exact resource/action checks. E.2's isolated callback/network subset has now passed; it does not prove the full MEDIA-E-01—13 distribution, protected Broadcast integration or rotation matrix. D evidence remains reusable only for unchanged behavior.
 
-E.2 foundation checkpoint: the credential schema, service lifecycle, secret protection and dormant auth endpoint are implemented. Focused source/H2 tests pass (18 cases). The migration was not applied to PostgreSQL; callback caller isolation on the shared internal network and actual MediaMTX callback behavior remain unverified. MediaMTX is still configured for internal authentication. The MEDIA-E runtime scenarios below remain **NOT RUN**.
+E.2 foundation checkpoint: credential schema/lifecycle and the private callback are implemented and accepted. The callback uses an exact configured remote-peer check and a dedicated internal Compose network for MediaMTX and Stream Service. V1–V6 passed Flyway on isolated PostgreSQL 16.13; concurrent issuance/activation, constraints, runtime privileges and rollback passed. Focused Spring MVC/Security, Gateway route, controller, encryption configuration/tamper, live MediaMTX 1.13.1 callback and container-network checks passed. The isolated runtime covered per-tenant publish/read, explicit cross-tenant/action/secret/revocation rejection, UUID read alias resolution, peer spoofing rejection, blank/wrong peer configuration, unavailable callback/owner dependency, HLS playlist/segment retrieval and no host bindings. Production MediaMTX remains on internal auth; this does not complete MEDIA-E-01—13 or E.3—E.5.
+
+| E.2 foundation gate | Result | Evidence / limit |
+|---|---|---|
+| V1–V6 PostgreSQL/Flyway chain | **PASS** | Fresh isolated PostgreSQL 16.13 database; all six Flyway entries succeeded. |
+| Schema constraints, runtime grants, rollback | **PASS** | Direct PostgreSQL checks verified action/state/timestamp checks, generation and slot uniqueness, expected runtime table grants, no runtime Flyway-history read, and transaction rollback. No Camera FK is intended across the service ownership boundary. |
+| Concurrent issue/activation | **PASS** | Two focused PostgreSQL-backed tests; one duplicate first issue failed safely; activation serialized to one ACTIVE, one OVERLAP and one PREPARED. |
+| Callback HTTP/Security and denial secrecy | **PASS (focused stack)** | MockMvc traversed Spring Security/DispatcherServlet; trusted peer, wrong peer, invalid request classes and dependency exception returned expected empty denials. Credential service was mocked in HTTP tests; ownership/lifecycle behavior is separately covered by service/repository tests. |
+| Public Gateway route | **PASS** | Authenticated request to the callback path returned 404. |
+| Callback container-network isolation | **PASS** | Isolated project verified MediaMTX `.2` reaches Stream `.3`; app-network and other media-auth peers received 403 with spoofed XFF; only the two expected containers joined media-auth. Blank/wrong peer configuration denied actual MediaMTX auth. |
+| MediaMTX 1.13.1 invoking the callback | **PASS** | Actual RTSP publish/read and HLS playlist/segment requests invoked Stream callback; two tenants passed valid scoped access, and invalid secret, cross-tenant/action, revoked credential and dependency failures were denied. Production Streaming stays on internal auth. |
+| Focused Spring construction regression | **PASS** | Live startup exposed ambiguous `MediaCredentialCrypto` constructors; `@Autowired` selects the production constructor. Exact `MediaCredentialCryptoContextTest.springSelectsTheProductionConstructor` passed. |
+| Agent/HLS secret distribution and rotation | **PENDING (E.3+)** | Not in this E.2 scope. |
 
 | ID | Mandatory scenario | Expected result |
 |---|---|---|
