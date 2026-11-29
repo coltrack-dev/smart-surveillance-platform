@@ -10,6 +10,9 @@ import com.coltrack.streamservice.client.dto.CameraDto;
 import com.coltrack.streamservice.client.dto.CameraConnectionDto;
 import com.coltrack.streamservice.config.IngestAgentProperties;
 import com.coltrack.streamservice.config.RtspStreamProperties;
+import com.coltrack.streamservice.media.MediaCredentialAction;
+import com.coltrack.streamservice.media.MediaCredentialProperties;
+import com.coltrack.streamservice.media.ScopedMediaCredentials;
 import com.coltrack.streamservice.metrics.StreamMetricsService;
 import com.coltrack.streamservice.model.StreamSession;
 import com.coltrack.streamservice.model.StreamStatus;
@@ -72,6 +75,8 @@ public class StreamManager implements StreamListener {
     //private final StreamEventPublisher streamWebSocketPublisher;
     private final StreamWebSocketPublisher streamWebSocketPublisher;
     private final StreamConsumerLeaseRepository leaseRepository;
+    private final MediaCredentialProperties mediaCredentialProperties;
+    private final MediaCredentialService mediaCredentialService;
     @Value("${app.security.mode:legacy}")
     private String securityMode;
 
@@ -112,6 +117,9 @@ public class StreamManager implements StreamListener {
     public synchronized StreamSession acquire(UUID cameraId, UUID tenantId, String consumerId, String consumerType,
             String correlationId, UUID causationId) {
         if (correlationId == null || correlationId.isBlank()) correlationId = MDC.get(KafkaHeaders.CORRELATION_ID);
+        if (mediaCredentialProperties.isScoped() && !"oidc".equalsIgnoreCase(securityMode)) {
+            throw new IllegalStateException("Scoped media credentials require OIDC tenant authorization");
+        }
         if (consumerId == null || consumerId.isBlank() || consumerId.length() > 160) {
             throw new IllegalArgumentException("consumerId must contain 1 to 160 characters");
         }
@@ -129,7 +137,12 @@ public class StreamManager implements StreamListener {
             }
         }
         leaseRepository.acquire(cameraId, tenantId, consumerId, consumerType);
-        return ensureWorker(cameraId, tenantId, correlationId, causationId);
+        try {
+            return ensureWorker(cameraId, tenantId, correlationId, causationId);
+        } catch (RuntimeException failure) {
+            leaseRepository.release(cameraId, tenantId, consumerId);
+            throw failure;
+        }
     }
 
     private StreamSession ensureWorker(UUID cameraId) {
@@ -171,13 +184,28 @@ public class StreamManager implements StreamListener {
         if (tenantId != null && !tenantId.equals(persistedTenantId)) {
             throw new IllegalStateException("Camera ownership does not match the authorized tenant");
         }
-        UUID mediaTenantId = "oidc".equalsIgnoreCase(securityMode) ? persistedTenantId : null;
+        UUID mediaTenantId = ("oidc".equalsIgnoreCase(securityMode) || mediaCredentialProperties.isScoped())
+                ? persistedTenantId : null;
+        ScopedMediaCredentials resolvedScopedCredentials = null;
+        if (mediaCredentialProperties.isScoped()) {
+            if (!ingestAgentProperties.isEnabled() || persistedTenantId == null) {
+                throw new IllegalStateException("Scoped credentials require an owned Camera and the Ingest Agent");
+            }
+            var publisher = mediaCredentialService.resolveOrCreateActive(cameraId, MediaCredentialAction.PUBLISH);
+            var reader = mediaCredentialService.resolveOrCreateActive(cameraId, MediaCredentialAction.READ);
+            if (!persistedTenantId.equals(publisher.tenantId()) || !persistedTenantId.equals(reader.tenantId())) {
+                throw new IllegalStateException("Media credential ownership does not match the persisted Camera");
+            }
+            resolvedScopedCredentials = new ScopedMediaCredentials(publisher, reader);
+        }
+        final ScopedMediaCredentials scopedCredentials = resolvedScopedCredentials;
         StreamSession session = StreamSession.builder()
                 .cameraId(camera.id())
                 .rtspUrl(camera.rtspUrl())
                 .videoProcessingMode(camera.videoProcessingMode())
                 .status(StreamStatus.STARTING)
-                .tenantId("oidc".equalsIgnoreCase(securityMode) ? persistedTenantId : tenantId)
+                .tenantId(("oidc".equalsIgnoreCase(securityMode) || mediaCredentialProperties.isScoped())
+                        ? persistedTenantId : tenantId)
                 .correlationId(correlationId)
                 .causationId(causationId)
                 .agentManaged(ingestAgentProperties.isEnabled())
@@ -195,7 +223,7 @@ public class StreamManager implements StreamListener {
             try {
                 if (session.isAgentManaged()) {
                     IngestAgentStreamWorker worker = new IngestAgentStreamWorker(
-                            session, ingestAgentClient, mediaHlsClient, ingestAgentProperties, this);
+                            session, ingestAgentClient, mediaHlsClient, ingestAgentProperties, this, scopedCredentials);
                     log.info("Starting IngestAgentStreamWorker camera={}", cameraId);
                     worker.run();
                 } else {

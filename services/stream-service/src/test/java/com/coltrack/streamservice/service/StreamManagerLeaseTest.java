@@ -8,6 +8,7 @@ import com.coltrack.streamservice.config.IngestAgentProperties;
 import com.coltrack.streamservice.config.RtspStreamProperties;
 import com.coltrack.streamservice.metrics.StreamMetricsService;
 import com.coltrack.streamservice.model.StreamSession;
+import com.coltrack.streamservice.media.MediaCredentialProperties;
 import com.coltrack.streamservice.repository.StreamConsumerLeaseRepository;
 import com.coltrack.streamservice.websocket.StreamWebSocketPublisher;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,17 +33,22 @@ class StreamManagerLeaseTest {
     private Map<UUID, StreamSession> sessions;
     private UUID cameraId;
     private StreamSession active;
+    private MediaCredentialProperties mediaCredentialProperties;
+    private MediaCredentialService mediaCredentialService;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setUp() throws Exception {
         leases = mock(StreamConsumerLeaseRepository.class);
         kafka = mock(KafkaTemplate.class);
+        mediaCredentialProperties = new MediaCredentialProperties();
+        mediaCredentialService = mock(MediaCredentialService.class);
         manager = new StreamManager(
                 mock(CameraClient.class), mock(HlsService.class), kafka,
                 mock(StreamMetricsService.class), mock(RtspStreamProperties.class),
                 mock(IngestAgentProperties.class), mock(IngestAgentClient.class),
-                mock(MediaHlsClient.class), mock(StreamWebSocketPublisher.class), leases);
+                mock(MediaHlsClient.class), mock(StreamWebSocketPublisher.class), leases,
+                mediaCredentialProperties, mediaCredentialService);
         Field field = StreamManager.class.getDeclaredField("sessions");
         field.setAccessible(true);
         sessions = (Map<UUID, StreamSession>) field.get(manager);
@@ -94,6 +100,29 @@ class StreamManagerLeaseTest {
         verify(leases, times(count)).acquire(eq(cameraId), isNull(), anyString(), eq("TEST"));
         verifyNoInteractions(findCameraClient());
         assertSame(active, sessions.get(cameraId));
+    }
+
+    @Test
+    void scopedConcurrentConsumersReuseExistingPipelineWithoutCredentialOrLeaseIdentitySplit() throws Exception {
+        UUID tenantId = UUID.randomUUID();
+        active.setTenantId(tenantId);
+        mediaCredentialProperties.setMode("scoped");
+        Field mode = StreamManager.class.getDeclaredField("securityMode");
+        mode.setAccessible(true);
+        mode.set(manager, "oidc");
+
+        int count = 12;
+        try (var executor = Executors.newFixedThreadPool(6)) {
+            var tasks = java.util.stream.IntStream.range(0, count)
+                    .mapToObj(index -> executor.submit(() -> manager.acquire(cameraId, tenantId,
+                            "scoped-consumer-" + index, "TEST")))
+                    .toList();
+            for (var task : tasks) assertSame(active, task.get());
+        }
+
+        verify(leases, times(count)).acquire(eq(cameraId), eq(tenantId), anyString(), eq("TEST"));
+        verify(mediaCredentialService, never()).resolveOrCreateActive(any(), any());
+        assertSame(active, manager.find(cameraId));
     }
 
     @Test

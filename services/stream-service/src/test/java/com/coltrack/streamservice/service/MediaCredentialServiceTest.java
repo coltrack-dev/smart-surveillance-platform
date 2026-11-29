@@ -156,6 +156,19 @@ class MediaCredentialServiceTest {
                 () -> service.resolveActive(cameraId, MediaCredentialAction.READ));
     }
 
+    @Test
+    void resolveOrCreateReusesTheActiveCredentialForThePersistedCameraAction() {
+        IssuedFixture fixture = issueAndActiveRecord(MediaCredentialAction.READ);
+        when(repository.findScope(cameraId, MediaCredentialAction.READ)).thenReturn(List.of(fixture.record()));
+
+        var resolved = service.resolveOrCreateActive(cameraId, MediaCredentialAction.READ);
+
+        assertEquals(fixture.credentialId(), resolved.credentialId());
+        assertEquals(fixture.secret(), resolved.secret());
+        verify(repository).lockProvisioningScope(cameraId, MediaCredentialAction.READ);
+        verify(repository, never()).create(any());
+    }
+
     private IssuedFixture issueAndActiveRecord(MediaCredentialAction action) {
         UUID id = UUID.randomUUID();
         var material = crypto.generate(id, cameraId, tenantId, action, 1);

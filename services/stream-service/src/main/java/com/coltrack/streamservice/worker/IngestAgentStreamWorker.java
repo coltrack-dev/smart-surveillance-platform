@@ -7,10 +7,12 @@ import com.coltrack.streamservice.client.dto.agent.AgentPipelineState;
 import com.coltrack.streamservice.client.dto.agent.AgentPipelineStatus;
 import com.coltrack.streamservice.client.dto.agent.AgentStartPipelineRequest;
 import com.coltrack.streamservice.config.IngestAgentProperties;
+import com.coltrack.streamservice.media.MediaCredentialAction;
+import com.coltrack.streamservice.media.MediaCredentialUrls;
+import com.coltrack.streamservice.media.ScopedMediaCredentials;
 import com.coltrack.streamservice.model.StreamSession;
 import com.coltrack.streamservice.model.StreamStatus;
 import com.coltrack.streamservice.model.VideoProcessingMode;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
@@ -24,7 +26,6 @@ import java.util.UUID;
  * Adapts the asynchronous Rust agent lifecycle to the existing StreamListener API.
  */
 @Slf4j
-@RequiredArgsConstructor
 public class IngestAgentStreamWorker implements Runnable {
 
     private static final Duration MAX_RECONNECT_DELAY = Duration.ofSeconds(5);
@@ -34,6 +35,23 @@ public class IngestAgentStreamWorker implements Runnable {
     private final MediaHlsClient mediaHlsClient;
     private final IngestAgentProperties properties;
     private final StreamListener listener;
+    private final ScopedMediaCredentials scopedCredentials;
+
+    public IngestAgentStreamWorker(StreamSession session, IngestAgentClient client, MediaHlsClient mediaHlsClient,
+                                   IngestAgentProperties properties, StreamListener listener) {
+        this(session, client, mediaHlsClient, properties, listener, null);
+    }
+
+    public IngestAgentStreamWorker(StreamSession session, IngestAgentClient client, MediaHlsClient mediaHlsClient,
+                                   IngestAgentProperties properties, StreamListener listener,
+                                   ScopedMediaCredentials scopedCredentials) {
+        this.session = session;
+        this.client = client;
+        this.mediaHlsClient = mediaHlsClient;
+        this.properties = properties;
+        this.listener = listener;
+        this.scopedCredentials = scopedCredentials;
+    }
 
     @Override
     public void run() {
@@ -93,7 +111,7 @@ public class IngestAgentStreamWorker implements Runnable {
                         if (hlsReadyDeadline == null) {
                             hlsReadyDeadline = now.plus(properties.getHlsReadyTimeout());
                         }
-                        if (mediaHlsClient.isReady(session.getTenantId(), session.getCameraId())) {
+                        if (isHlsReady()) {
                             hlsReady = true;
                             consecutiveHlsFailures = 0;
                             nextHlsHealthCheck = now.plus(properties.getHlsHealthInterval());
@@ -112,7 +130,7 @@ public class IngestAgentStreamWorker implements Runnable {
                         }
                     } else if (!now.isBefore(nextHlsHealthCheck)) {
                         nextHlsHealthCheck = now.plus(properties.getHlsHealthInterval());
-                        if (mediaHlsClient.isReady(session.getTenantId(), session.getCameraId())) {
+                        if (isHlsReady()) {
                             consecutiveHlsFailures = 0;
                         } else {
                             consecutiveHlsFailures++;
@@ -182,15 +200,32 @@ public class IngestAgentStreamWorker implements Runnable {
 
     private AgentStartPipelineRequest startRequest() {
         UUID cameraId = session.getCameraId();
+        String publishUrl = properties.publishUrl(session.getTenantId(), cameraId);
+        String outputProbeUrl = null;
+        if (scopedCredentials != null) {
+            if (session.getTenantId() == null) throw new IllegalStateException("Scoped media credential owner is missing");
+            publishUrl = MediaCredentialUrls.forResource(properties.getScopedPublishRtspBaseUrl(), session.getTenantId(),
+                    cameraId, MediaCredentialAction.PUBLISH, scopedCredentials.publish());
+            outputProbeUrl = MediaCredentialUrls.forResource(properties.getScopedPublishRtspBaseUrl(), session.getTenantId(),
+                    cameraId, MediaCredentialAction.READ, scopedCredentials.read());
+        }
         return new AgentStartPipelineRequest(
                 UUID.randomUUID(),
                 cameraId,
                 session.getRtspUrl(),
                 "TCP",
                 agentVideoMode(session.getVideoProcessingMode()),
-                AgentOutput.rtsp(properties.publishUrl(session.getTenantId(), cameraId)),
+                AgentOutput.rtsp(publishUrl),
+                outputProbeUrl,
+                scopedCredentials != null,
                 true
         );
+    }
+
+    private boolean isHlsReady() {
+        if (scopedCredentials == null) return mediaHlsClient.isReady(session.getTenantId(), session.getCameraId());
+        return mediaHlsClient.isReady(session.getTenantId(), session.getCameraId(),
+                scopedCredentials.read().credentialId().toString(), scopedCredentials.read().secret());
     }
 
     static String agentVideoMode(VideoProcessingMode mode) {

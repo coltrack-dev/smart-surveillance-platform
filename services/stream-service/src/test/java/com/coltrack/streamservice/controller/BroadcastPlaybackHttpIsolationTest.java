@@ -6,11 +6,15 @@ import com.coltrack.streamservice.config.RestClientConfig;
 import com.coltrack.streamservice.client.CameraClient;
 import com.coltrack.streamservice.model.Broadcast;
 import com.coltrack.streamservice.model.BroadcastVisibility;
+import com.coltrack.streamservice.media.IssuedMediaCredential;
+import com.coltrack.streamservice.media.MediaCredentialAction;
+import com.coltrack.streamservice.media.MediaCredentialProperties;
 import com.coltrack.streamservice.repository.BroadcastRepository;
 import com.coltrack.streamservice.security.BroadcastRateLimiter;
 import com.coltrack.streamservice.service.BroadcastService;
 import com.coltrack.streamservice.service.PlaybackTokenService;
 import com.coltrack.streamservice.service.StreamManager;
+import com.coltrack.streamservice.service.MediaCredentialService;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -37,6 +41,45 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class BroadcastPlaybackHttpIsolationTest {
+    @Test
+    void scopedReadCredentialIsResolvedOnlyAfterPlaybackAuthorizationAndNeverReachesPlaylist() throws Exception {
+        UUID publicId = UUID.randomUUID(), cameraId = UUID.randomUUID(), tenantId = UUID.randomUUID();
+        Broadcast broadcast = new Broadcast(UUID.randomUUID(), cameraId, publicId, BroadcastVisibility.PUBLIC,
+                true, 1, Instant.now(), Instant.now(), tenantId);
+        BroadcastService broadcasts = mock(BroadcastService.class);
+        MediaCredentialService credentials = mock(MediaCredentialService.class);
+        UUID credentialId = UUID.randomUUID();
+        String secret = "synthetic-read-secret";
+        when(broadcasts.authorizePlayback(eq(publicId), eq("signed"), any())).thenReturn(broadcast);
+        when(credentials.resolveActive(cameraId, MediaCredentialAction.READ)).thenReturn(
+                new IssuedMediaCredential(credentialId, cameraId, tenantId, MediaCredentialAction.READ, 1,
+                        tenantId + "/" + cameraId, secret));
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer upstream = MockRestServiceServer.bindTo(builder).build();
+        upstream.expect(requestTo("http://mediamtx/" + tenantId + "/" + cameraId + "/index.m3u8"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.header("Authorization", "Basic " + java.util.Base64.getEncoder()
+                        .encodeToString((credentialId + ":" + secret).getBytes())))
+                .andRespond(withSuccess("#EXTM3U\n#EXTINF:2,\nsegment.ts\n",
+                        MediaType.parseMediaType("application/vnd.apple.mpegurl")));
+        MediaCredentialProperties mode = new MediaCredentialProperties();
+        mode.setMode("scoped");
+        BroadcastProperties properties = new BroadcastProperties();
+        properties.setMediaHlsBaseUrl("http://mediamtx");
+        properties.setMediaReadUsername("shared-user");
+        properties.setMediaReadPassword("shared-secret-must-not-be-used");
+        MockMvc mvc = mvc(broadcasts, properties, builder, "oidc", mode, credentials);
+
+        var response = mvc.perform(get("/broadcast-play/{id}/index.m3u8", publicId).param("token", "signed"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertFalse(response.contains(secret));
+        assertFalse(response.contains(credentialId.toString()));
+        org.mockito.InOrder order = inOrder(broadcasts, credentials);
+        order.verify(broadcasts).authorizePlayback(eq(publicId), eq("signed"), any());
+        order.verify(credentials).resolveActive(cameraId, MediaCredentialAction.READ);
+        upstream.verify();
+    }
+
     @Test
     void privateGrantRevokedBeforeHttpProxyDoesNotReachMediaMtx() throws Exception {
         UUID publicId = UUID.randomUUID();
@@ -247,9 +290,16 @@ class BroadcastPlaybackHttpIsolationTest {
 
     private static MockMvc mvc(BroadcastService service, BroadcastProperties properties, RestClient.Builder clientBuilder,
                                String securityMode) {
+        return mvc(service, properties, clientBuilder, securityMode, new MediaCredentialProperties(), null);
+    }
+
+    private static MockMvc mvc(BroadcastService service, BroadcastProperties properties, RestClient.Builder clientBuilder,
+                               String securityMode, MediaCredentialProperties mediaCredentialProperties,
+                               MediaCredentialService mediaCredentialService) {
         BroadcastPlaybackController controller = new BroadcastPlaybackController(service, properties,
                 new BroadcastRateLimiter(), clientBuilder,
-                new TenantAuthorization((principal, tenant) -> Optional.empty(), (principal, tenant, permission) -> false));
+                new TenantAuthorization((principal, tenant) -> Optional.empty(), (principal, tenant, permission) -> false),
+                mediaCredentialProperties, mediaCredentialService);
         ReflectionTestUtils.setField(controller, "securityMode", securityMode);
         return MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())

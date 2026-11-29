@@ -44,6 +44,7 @@ stream:
     token: ${STREAM_INGEST_AGENT_TOKEN:}
     poll-interval: ${STREAM_INGEST_AGENT_POLL_INTERVAL:1s}
     publish-rtsp-base-url: ${STREAM_INGEST_AGENT_PUBLISH_RTSP_BASE_URL:rtsp://localhost:8554}
+    scoped-publish-rtsp-base-url: ${STREAM_INGEST_AGENT_SCOPED_PUBLISH_RTSP_BASE_URL:rtsp://localhost:8554}
     internal-hls-base-url: ${STREAM_INGEST_AGENT_INTERNAL_HLS_BASE_URL:http://localhost:8888}
     public-hls-prefix: ${STREAM_INGEST_AGENT_PUBLIC_HLS_PREFIX:/media-hls}
     hls-ready-timeout: ${STREAM_INGEST_AGENT_HLS_READY_TIMEOUT:30s}
@@ -105,6 +106,7 @@ streaming:
     workload-secret: ${STREAMING_INTERNAL_JWT_SECRET:}
 
   media-credentials:
+    mode: ${STREAMING_MEDIA_CREDENTIALS_MODE:internal}
     # Required only to issue/retrieve credentials; provide externally as base64 for 32 random bytes.
     encryption-key: ${STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY:}
     callback-peer-address: ${STREAMING_MEDIA_CREDENTIALS_CALLBACK_PEER_ADDRESS:}

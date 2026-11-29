@@ -6,6 +6,7 @@ import com.coltrack.streamservice.media.MediaCredentialAction;
 import com.coltrack.streamservice.media.MediaCredentialProperties;
 import com.coltrack.streamservice.media.MediaCredentialRecord;
 import com.coltrack.streamservice.media.MediaCredentialState;
+import com.coltrack.streamservice.media.IssuedMediaCredential;
 import com.coltrack.streamservice.service.MediaCredentialCrypto;
 import com.coltrack.streamservice.service.MediaCredentialService;
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,36 @@ import static org.mockito.Mockito.when;
 
 @EnabledIfEnvironmentVariable(named = "MEDIA_CREDENTIAL_PG_URL", matches = ".+")
 class MediaCredentialPostgresAcceptanceTest {
+    @Test
+    void concurrentFirstResolutionReturnsOneActiveCredentialPerCameraAction() throws Exception {
+        DriverManagerDataSource dataSource = dataSource();
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        MediaCredentialRepository repository = new MediaCredentialRepository(jdbc);
+        TransactionTemplate transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        UUID cameraId = UUID.randomUUID();
+        UUID tenantId = UUID.randomUUID();
+        CameraClient cameras = mock(CameraClient.class);
+        when(cameras.ownership(cameraId)).thenReturn(new CameraOwnershipDto(cameraId, tenantId, "ACTIVE"));
+        MediaCredentialService service = service(repository, cameras);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch proceed = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> resolve(transactions, service, cameraId, ready, proceed));
+            var second = executor.submit(() -> resolve(transactions, service, cameraId, ready, proceed));
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            proceed.countDown();
+            IssuedMediaCredential one = first.get(10, TimeUnit.SECONDS);
+            IssuedMediaCredential two = second.get(10, TimeUnit.SECONDS);
+            assertEquals(one.credentialId(), two.credentialId());
+            assertEquals(one.secret(), two.secret());
+            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM media_credentials WHERE camera_id = ? AND action = 'PUBLISH' AND state = 'ACTIVE'",
+                    Integer.class, cameraId));
+        } finally {
+            proceed.countDown();
+            jdbc.update("DELETE FROM media_credentials WHERE camera_id = ?", cameraId);
+        }
+    }
+
     @Test
     void concurrentFirstIssuanceKeepsUniqueGenerationAndFailsOneRequestCleanly() throws Exception {
         DriverManagerDataSource dataSource = dataSource();
@@ -136,6 +167,14 @@ class MediaCredentialPostgresAcceptanceTest {
         } catch (RuntimeException conflict) {
             return false;
         }
+    }
+
+    private static IssuedMediaCredential resolve(TransactionTemplate transactions, MediaCredentialService service,
+                                                 UUID cameraId, CountDownLatch ready, CountDownLatch proceed)
+            throws InterruptedException {
+        ready.countDown();
+        await(proceed);
+        return transactions.execute(status -> service.resolveOrCreateActive(cameraId, MediaCredentialAction.PUBLISH));
     }
 
     private static void await(CountDownLatch latch) throws InterruptedException {

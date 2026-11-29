@@ -44,10 +44,15 @@ public class MediaHlsClient {
     }
 
     public boolean isReady(UUID persistedTenantId, UUID cameraId) {
+        return isReady(persistedTenantId, cameraId, broadcastProperties.getMediaReadUsername(),
+                broadcastProperties.getMediaReadPassword());
+    }
+
+    public boolean isReady(UUID persistedTenantId, UUID cameraId, String username, String password) {
         for (String path : MediaPath.readCandidates(persistedTenantId, cameraId)) {
             String master;
             try {
-                master = getText("/" + path + "/index.m3u8");
+                master = getText("/" + path + "/index.m3u8", username, password);
             } catch (RestClientResponseException error) {
                 // Only a missing canonical master selects the bounded UUID alias.
                 if (error.getStatusCode().value() != 404) {
@@ -60,7 +65,7 @@ public class MediaHlsClient {
                 return false;
             }
             try {
-                return isReadyAt(path, master);
+                return isReadyAt(path, master, username, password);
             } catch (RestClientException error) {
                 log.debug("MediaMTX HLS is not ready path={}: {}", path, error.getMessage());
                 return false;
@@ -69,14 +74,14 @@ public class MediaHlsClient {
         return false;
     }
 
-    private boolean isReadyAt(String mediaPath, String master) {
+    private boolean isReadyAt(String mediaPath, String master, String username, String password) {
         String cameraPath = "/" + mediaPath + "/";
         Optional<String> mediaName = safeReference(master, ".m3u8");
         if (mediaName.isEmpty()) {
             return false;
         }
 
-        String media = getText(cameraPath + mediaName.get());
+        String media = getText(cameraPath + mediaName.get(), username, password);
         Optional<String> segmentName = safeReference(media, ".ts", ".m4s");
         if (segmentName.isEmpty()) {
             return false;
@@ -89,20 +94,18 @@ public class MediaHlsClient {
                 .uri(cameraPath + segmentName.get())
                 .header(HttpHeaders.RANGE, "bytes=0-0")
                 .headers(headers -> headers.setBasicAuth(
-                        broadcastProperties.getMediaReadUsername(),
-                        broadcastProperties.getMediaReadPassword()
+                        username, password
                 ))
                 .retrieve()
                 .toBodilessEntity();
         return true;
     }
 
-    private String getText(String path) {
+    private String getText(String path, String username, String password) {
         return restClient.get()
                 .uri(path)
                 .headers(headers -> headers.setBasicAuth(
-                        broadcastProperties.getMediaReadUsername(),
-                        broadcastProperties.getMediaReadPassword()
+                        username, password
                 ))
                 .retrieve()
                 .body(String.class);

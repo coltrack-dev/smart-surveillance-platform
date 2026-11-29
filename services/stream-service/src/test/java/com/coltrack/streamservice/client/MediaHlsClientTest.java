@@ -10,10 +10,34 @@ import org.springframework.web.client.RestClient;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withResourceNotFound;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class MediaHlsClientTest {
+
+    @Test
+    void readinessUsesSuppliedPerCameraReadCredentialForPlaylistAndSegmentRequests() {
+        var fixture = client();
+        String tenant = "11111111-1111-4111-8111-111111111111";
+        String camera = "22222222-2222-4222-8222-222222222222";
+        String authorization = "Basic " + java.util.Base64.getEncoder().encodeToString("credential-id:camera-read-secret".getBytes());
+        fixture.server.expect(requestTo("http://mediamtx:8888/" + tenant + "/" + camera + "/index.m3u8"))
+                .andExpect(header("Authorization", authorization))
+                .andRespond(withSuccess("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nmain.m3u8\n",
+                        MediaType.parseMediaType("application/vnd.apple.mpegurl")));
+        fixture.server.expect(requestTo("http://mediamtx:8888/" + tenant + "/" + camera + "/main.m3u8"))
+                .andExpect(header("Authorization", authorization))
+                .andRespond(withSuccess("#EXTM3U\n#EXTINF:2,\nsegment.ts\n",
+                        MediaType.parseMediaType("application/vnd.apple.mpegurl")));
+        fixture.server.expect(requestTo("http://mediamtx:8888/" + tenant + "/" + camera + "/segment.ts"))
+                .andExpect(header("Authorization", authorization))
+                .andRespond(withSuccess(new byte[]{0x47}, MediaType.parseMediaType("video/mp2t")));
+
+        assertTrue(fixture.client.isReady(java.util.UUID.fromString(tenant), java.util.UUID.fromString(camera),
+                "credential-id", "camera-read-secret"));
+        fixture.server.verify();
+    }
 
     @Test
     void selectsMediaPlaylistAndLatestSegment() {

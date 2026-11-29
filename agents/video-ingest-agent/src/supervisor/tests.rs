@@ -63,6 +63,8 @@ async fn rejects_pipeline_above_configured_capacity() {
         output: Output::Rtsp {
             url: format!("rtsp://mediamtx.test:8554/{camera_id}"),
         },
+        output_probe_url: None,
+        require_output_probe_credentials: false,
         reconnect: true,
     };
 
@@ -132,6 +134,8 @@ async fn reconnects_when_fake_ffmpeg_stops_advancing_output() {
             output: Output::Rtsp {
                 url: "rtsp://mediamtx.test:8554/camera".into(),
             },
+            output_probe_url: None,
+            require_output_probe_credentials: false,
             reconnect: true,
         })
         .await
@@ -213,6 +217,8 @@ async fn reconnects_when_published_rtsp_output_is_not_ready() {
             output: Output::Rtsp {
                 url: "rtsp://mediamtx.test:8554/camera".into(),
             },
+            output_probe_url: None,
+            require_output_probe_credentials: false,
             reconnect: true,
         })
         .await
@@ -302,6 +308,8 @@ async fn reconnects_when_running_rtsp_output_disappears() {
             output: Output::Rtsp {
                 url: "rtsp://mediamtx.test:8554/camera".into(),
             },
+            output_probe_url: None,
+            require_output_probe_credentials: false,
             reconnect: true,
         })
         .await

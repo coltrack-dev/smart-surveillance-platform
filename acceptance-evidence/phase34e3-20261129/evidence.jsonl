@@ -1,0 +1,7 @@
+{"scenario":"E3-STATIC-COMPOSE","result":"PASS","details":"Dedicated scoped-auth Compose configuration validated with config -q; no maintained Streaming deployment changes applied."}
+{"scenario":"E3-ISOLATED-STACK-START","result":"PASS","details":"Dedicated project started; Camera V1-V5 and Stream V1-V6 applied on isolated PostgreSQL 16.13; Camera and Stream reached started state in scoped mode."}
+{"scenario":"E3-IDENTITY-SEED-INITIAL","result":"FAIL-HARNESS","details":"Deferred active-OWNER constraint rejected autocommit tenant insertion before membership rows."}
+{"scenario":"E3-IDENTITY-SEED-CORRECTED","result":"PASS","details":"Synthetic user, two tenants and active OWNER memberships inserted in a single transaction."}
+{"scenario":"E3-NORMAL-AUTHENTICATED-OPERATIONS","result":"BLOCKED","details":"Keycloak 26.8.2 isolated fixture returned unauthorized_client/invalid_client for the synthetic application token. No Camera create or StreamManager operation ran."}
+{"scenario":"E3-MEDIA-END-TO-END","result":"NOT-RUN","details":"No Agent publish/probe, Broadcast grant, protected HLS playlist/segment or cross-tenant runtime request ran; retain E.3 as incomplete."}
+{"scenario":"E3-CLEANUP","result":"PASS","details":"All containers in phase34e3-final-20261129 stopped. Dedicated PostgreSQL volumes and verified images retained; unrelated containers unchanged."}

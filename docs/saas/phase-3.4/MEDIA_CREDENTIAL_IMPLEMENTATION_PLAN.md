@@ -4,6 +4,8 @@
 
 **E.1 design complete; E.2 foundation and isolated callback/network acceptance PASS / CLOSED; Phase 3.4E remains OPEN.** This plan follows closed Phase 3.4D and is bounded to credential isolation and rotation. It does not start 3.4F. Preserve private MediaMTX, Phase 3.4D tenant-aware paths, Broadcast authorization, shared leases and Surveillance behavior. No zero-downtime claim is made.
 
+**E.3 implementation checkpoint (2026-11-29): IMPLEMENTED / ACCEPTANCE INCOMPLETE.** Per-Camera PUBLISH and READ credential resolution/reuse is connected to StreamManager and protected Broadcast HLS. Targeted Java and Rust tests pass, and the isolated Stream/Camera services start with scoped mode and V6. The mandatory normal-operation runtime gate is blocked before Camera creation: the fresh Keycloak acceptance realm cannot issue a token (`unauthorized_client` / `invalid_client`) for the synthetic client despite admin-CLI client and password correction. No auth bypass was used and no E.3 runtime behavior is claimed accepted. Preserve this failed attempt in `acceptance-evidence/phase34e3-20261129/evidence.jsonl`; E.3 remains open until the login fixture is corrected and the documented workload-to-playback matrix passes.
+
 ## Recommended target
 
 Implement MediaMTX 1.13.1 external HTTP authentication in the existing Stream Service, with a private-only endpoint and per-Camera/per-action credentials. Resolve ownership from the signed Camera Service lookup and persisted Camera data; validate exact path/action/credential binding on every request. Keep the Stream Service's HLS proxy as the only public playback route. Fail closed on malformed path, unknown owner, expired/retired/revoked credential, or auth dependency/storage failure. Do not enable MediaMTX Control API or query-string JWTs.
@@ -39,6 +41,8 @@ This E.2 runtime gate did not switch the maintained Streaming profile: productio
 - Send/resolve a Camera-specific read credential for Broadcast upstream requests after existing persisted Broadcast, grant, session and quota checks.
 - Keep secret fields out of response/status DTOs, exceptions, logs, metrics labels, Kafka events and URLs. Audit all client retry and pipeline-status paths.
 - Preserve StreamManager's one-session-per-Camera key and consumer leases. Credential versions do not become separate pipeline or lease identities.
+
+**Implementation checkpoint:** Core integrations and focused tests are present. Scoped mode defaults off (`internal`), validates required callback/encryption configuration at startup, resolves ownership from the signed Camera Service response, serializes first-use provisioning in PostgreSQL, reuses active credentials, sends distinct publish/probe credentials to the existing Agent request, and resolves the Broadcast READ secret only after playback authorization. Runtime acceptance through normal authenticated Camera and Stream APIs is NOT RUN: isolated Keycloak could not issue an application token. Do not close E.3 or claim MEDIA-E-01—13 complete. The source-level behavior and exact test runs are recorded in `TEST_INVENTORY.md`.
 
 ### E.4 — MediaMTX and compatibility rollout
 

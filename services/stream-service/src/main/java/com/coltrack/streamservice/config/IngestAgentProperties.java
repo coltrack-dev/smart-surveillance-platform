@@ -28,6 +28,8 @@ public class IngestAgentProperties {
 
     private String publishRtspBaseUrl = "rtsp://localhost:8554";
 
+    private String scopedPublishRtspBaseUrl = "rtsp://localhost:8554";
+
     private String internalHlsBaseUrl = "http://localhost:8888";
 
     private String publicHlsPrefix = "/media-hls";
@@ -45,6 +47,9 @@ public class IngestAgentProperties {
     public String publishUrl(UUID persistedTenantId, UUID cameraId) {
         return withoutTrailingSlash(publishRtspBaseUrl) + "/" + MediaPath.publishPath(persistedTenantId, cameraId);
     }
+
+    public String getScopedPublishRtspBaseUrl() { return scopedPublishRtspBaseUrl; }
+    public void setScopedPublishRtspBaseUrl(String value) { this.scopedPublishRtspBaseUrl = value; }
 
     public String publicHlsUrl(UUID cameraId) {
         return publicHlsUrl(null, cameraId);

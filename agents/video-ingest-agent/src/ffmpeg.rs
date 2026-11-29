@@ -302,6 +302,40 @@ pub fn rtsp_output_probe_url(
     }
 }
 
+/// Validates a per-pipeline reader URL against the exact published RTSP resource.
+pub fn validate_rtsp_output_probe_url(output_url: &str, probe_url: &str) -> Result<String> {
+    let output = Url::parse(output_url).context("RTSP output URL must be valid")?;
+    let probe = Url::parse(probe_url).context("RTSP output probe URL must be valid")?;
+    if output.scheme() != "rtsp" || probe.scheme() != "rtsp"
+        || output.host_str() != probe.host_str()
+        || output.port_or_known_default() != probe.port_or_known_default()
+        || output.path() != probe.path()
+        || probe.query().is_some() || probe.fragment().is_some()
+        || probe.username().is_empty() || probe.password().is_none()
+    {
+        anyhow::bail!("RTSP output probe URL is not bound to the published resource");
+    }
+    Ok(probe.to_string())
+}
+
+/// Selects scoped request credentials when present and disables shared fallback when required.
+pub fn resolve_rtsp_output_probe_url(
+    output_url: &str,
+    per_pipeline_url: Option<&str>,
+    required: bool,
+    probe_host: Option<&str>,
+    username: Option<&str>,
+    password: Option<&str>,
+) -> Result<String> {
+    if let Some(probe_url) = per_pipeline_url {
+        return validate_rtsp_output_probe_url(output_url, probe_url);
+    }
+    if required {
+        anyhow::bail!("per-pipeline RTSP output probe credentials are required");
+    }
+    rtsp_output_probe_url(output_url, probe_host, username, password)
+}
+
 pub fn redact_url(value: &str) -> String {
     // Не режем строку вручную: Url корректно понимает userinfo и escaping.
     match Url::parse(value) {
@@ -371,7 +405,8 @@ mod tests {
 
     use super::{
         build_args, effective_video_mode, output_url, parse_frame_rate, redact_url,
-        rtsp_output_probe_url, sanitize_message,
+        resolve_rtsp_output_probe_url, rtsp_output_probe_url, sanitize_message,
+        validate_rtsp_output_probe_url,
     };
 
     fn request() -> StartPipelineRequest {
@@ -385,6 +420,8 @@ mod tests {
                 segment_seconds: 2,
                 playlist_segments: 6,
             },
+            output_probe_url: None,
+            require_output_probe_credentials: false,
             reconnect: true,
         }
     }
@@ -439,6 +476,27 @@ mod tests {
             rtsp_output_probe_url(output, Some("mediamtx.local:8554"), Some("reader"), Some("read-secret")).unwrap(),
             output
         );
+    }
+
+    #[test]
+    fn per_pipeline_probe_url_is_bound_to_the_published_host_port_and_path() {
+        let publish = "rtsp://publisher:publish-secret@mediamtx.local:8554/tenant/camera";
+        let reader = "rtsp://reader:read-secret@mediamtx.local:8554/tenant/camera";
+        assert_eq!(validate_rtsp_output_probe_url(publish, reader).unwrap(), reader);
+        assert!(validate_rtsp_output_probe_url(
+            publish, "rtsp://reader:read-secret@mediamtx.local:8554/other/camera"
+        ).is_err());
+        assert!(validate_rtsp_output_probe_url(
+            publish, "rtsp://reader:read-secret@other.local:8554/tenant/camera"
+        ).is_err());
+    }
+
+    #[test]
+    fn required_per_pipeline_probe_does_not_fall_back_to_global_reader_credentials() {
+        let publish = "rtsp://publisher:publish-secret@mediamtx.local:8554/tenant/camera";
+        assert!(resolve_rtsp_output_probe_url(
+            publish, None, true, Some("mediamtx.local:8554"), Some("shared-reader"), Some("shared-secret")
+        ).is_err());
     }
 
     #[test]

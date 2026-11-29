@@ -5,11 +5,16 @@ import com.coltrack.streamservice.security.BroadcastRateLimiter;
 import com.coltrack.streamservice.service.BroadcastService;
 import com.coltrack.streamservice.service.ViewerSessionService;
 import com.coltrack.streamservice.media.MediaPath;
+import com.coltrack.streamservice.media.MediaCredentialAction;
+import com.coltrack.streamservice.media.MediaCredentialProperties;
+import com.coltrack.streamservice.service.MediaCredentialService;
+import com.coltrack.streamservice.media.IssuedMediaCredential;
 import com.coltrack.identity.security.AuthenticatedPrincipal;
 import com.coltrack.identity.security.TenantAuthorization;
 import com.coltrack.identity.security.TenantContext;
 import com.coltrack.identity.quota.TenantQuotaGuard;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -42,18 +47,32 @@ public class BroadcastPlaybackController {
     private final BroadcastRateLimiter rateLimiter;
     private final RestClient.Builder restClientBuilder;
     private final TenantAuthorization tenantAuthorization;
+    private final MediaCredentialProperties mediaCredentialProperties;
+    private final MediaCredentialService mediaCredentialService;
     @Value("${app.security.mode:legacy}")
     private String securityMode;
 
+    @Autowired
     public BroadcastPlaybackController(BroadcastService broadcastService, BroadcastProperties properties,
                                        BroadcastRateLimiter rateLimiter,
                                        @Qualifier("broadcastPlaybackRestClientBuilder") RestClient.Builder restClientBuilder,
-                                       TenantAuthorization tenantAuthorization) {
+                                       TenantAuthorization tenantAuthorization,
+                                       MediaCredentialProperties mediaCredentialProperties,
+                                       MediaCredentialService mediaCredentialService) {
         this.broadcastService = broadcastService;
         this.properties = properties;
         this.rateLimiter = rateLimiter;
         this.restClientBuilder = restClientBuilder;
         this.tenantAuthorization = tenantAuthorization;
+        this.mediaCredentialProperties = mediaCredentialProperties;
+        this.mediaCredentialService = mediaCredentialService;
+    }
+
+    public BroadcastPlaybackController(BroadcastService broadcastService, BroadcastProperties properties,
+                                       BroadcastRateLimiter rateLimiter, RestClient.Builder restClientBuilder,
+                                       TenantAuthorization tenantAuthorization) {
+        this(broadcastService, properties, rateLimiter, restClientBuilder, tenantAuthorization,
+                new MediaCredentialProperties(), null);
     }
 
     @GetMapping("/api/playback/{publicId}/token")
@@ -106,7 +125,7 @@ public class BroadcastPlaybackController {
 
         byte[] body;
         try {
-            body = fetchAuthorizedMedia(broadcast, fileName);
+            body = fetchAuthorizedMedia(broadcast, fileName, resolveReadCredentials(broadcast));
         } catch (ResponseStatusException error) {
             throw error;
         } catch (Exception error) {
@@ -131,7 +150,25 @@ public class BroadcastPlaybackController {
                 .body(body);
     }
 
-    private byte[] fetchAuthorizedMedia(com.coltrack.streamservice.model.Broadcast broadcast, String fileName) {
+    private MediaReadCredentials resolveReadCredentials(com.coltrack.streamservice.model.Broadcast broadcast) {
+        if (!mediaCredentialProperties.isScoped()) {
+            return new MediaReadCredentials(properties.getMediaReadUsername(), properties.getMediaReadPassword());
+        }
+        if (mediaCredentialService == null || broadcast.tenantId() == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Live media is temporarily unavailable");
+        }
+        IssuedMediaCredential credential = mediaCredentialService.resolveActive(
+                broadcast.cameraId(), MediaCredentialAction.READ);
+        if (!broadcast.cameraId().equals(credential.cameraId())
+                || !broadcast.tenantId().equals(credential.tenantId())
+                || credential.action() != MediaCredentialAction.READ) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Live media is temporarily unavailable");
+        }
+        return new MediaReadCredentials(credential.credentialId().toString(), credential.secret());
+    }
+
+    private byte[] fetchAuthorizedMedia(com.coltrack.streamservice.model.Broadcast broadcast, String fileName,
+                                        MediaReadCredentials readCredentials) {
         List<String> candidates;
         if ("oidc".equalsIgnoreCase(securityMode)) {
             if (broadcast.tenantId() == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -143,9 +180,9 @@ public class BroadcastPlaybackController {
         RestClient client = restClientBuilder.baseUrl(trimSlash(properties.getMediaHlsBaseUrl())).build();
         String selectedPath = candidates.get(0);
         if (candidates.size() == 2 && !"index.m3u8".equals(fileName)) {
-            ResponseEntity<byte[]> canonicalMaster = getMedia(client, selectedPath, "index.m3u8");
+            ResponseEntity<byte[]> canonicalMaster = getMedia(client, selectedPath, "index.m3u8", readCredentials);
             if (canonicalMaster.getStatusCode().value() == 404) {
-                ResponseEntity<byte[]> legacyMaster = getMedia(client, candidates.get(1), "index.m3u8");
+                ResponseEntity<byte[]> legacyMaster = getMedia(client, candidates.get(1), "index.m3u8", readCredentials);
                 if (legacyMaster.getStatusCode().value() == 404) return null;
                 requireSuccessfulMedia(legacyMaster);
                 selectedPath = candidates.get(1);
@@ -156,23 +193,24 @@ public class BroadcastPlaybackController {
         ResponseEntity<byte[]> upstream;
         if ("index.m3u8".equals(fileName) && candidates.size() == 2) {
             for (String path : candidates) {
-                upstream = getMedia(client, path, fileName);
+                upstream = getMedia(client, path, fileName, readCredentials);
                 if (upstream.getStatusCode().value() == 404) continue;
                 requireSuccessfulMedia(upstream);
                 return upstream.getBody();
             }
             return null;
         }
-        upstream = getMedia(client, selectedPath, fileName);
+        upstream = getMedia(client, selectedPath, fileName, readCredentials);
         if (upstream.getStatusCode().value() == 404) return null;
         requireSuccessfulMedia(upstream);
         return upstream.getBody();
     }
 
-    private ResponseEntity<byte[]> getMedia(RestClient client, String path, String fileName) {
+    private ResponseEntity<byte[]> getMedia(RestClient client, String path, String fileName,
+                                            MediaReadCredentials readCredentials) {
         return client.get()
                 .uri("/" + path + "/" + fileName)
-                .headers(headers -> headers.setBasicAuth(properties.getMediaReadUsername(), properties.getMediaReadPassword()))
+                .headers(headers -> headers.setBasicAuth(readCredentials.username(), readCredentials.password()))
                 .retrieve()
                 .onStatus(status -> status.value() == 404, (request, response) -> {})
                 .onStatus(HttpStatusCode::is3xxRedirection, (request, response) -> {
@@ -180,6 +218,10 @@ public class BroadcastPlaybackController {
                             "HLS upstream redirects are not allowed");
                 })
                 .toEntity(byte[].class);
+    }
+
+    private record MediaReadCredentials(String username, String password) {
+        @Override public String toString() { return "MediaReadCredentials[username=<redacted>, password=<redacted>]"; }
     }
 
     private void requireSuccessfulMedia(ResponseEntity<?> response) {

@@ -4,10 +4,12 @@ import com.coltrack.streamservice.media.MediaCredentialAction;
 import com.coltrack.streamservice.media.MediaCredentialRecord;
 import com.coltrack.streamservice.media.MediaCredentialState;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
+import java.sql.PreparedStatement;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -28,6 +30,18 @@ public class MediaCredentialRepository {
     private final JdbcTemplate jdbc;
 
     public MediaCredentialRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+    /** Serializes first issuance even when no credential row exists to lock yet. */
+    public void lockProvisioningScope(UUID cameraId, MediaCredentialAction action) {
+        jdbc.execute((ConnectionCallback<Void>) connection -> {
+            try (PreparedStatement statement = connection.prepareStatement("SELECT pg_advisory_xact_lock(?, ?)")) {
+                statement.setInt(1, cameraId.hashCode());
+                statement.setInt(2, action.ordinal() + 1);
+                statement.execute();
+            }
+            return null;
+        });
+    }
 
     public void create(MediaCredentialRecord record) {
         jdbc.update("""

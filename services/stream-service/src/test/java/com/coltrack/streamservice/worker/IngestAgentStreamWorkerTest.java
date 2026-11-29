@@ -10,6 +10,10 @@ import com.coltrack.streamservice.config.IngestAgentProperties;
 import com.coltrack.streamservice.model.StreamSession;
 import com.coltrack.streamservice.model.StreamStatus;
 import com.coltrack.streamservice.model.VideoProcessingMode;
+import com.coltrack.streamservice.media.IssuedMediaCredential;
+import com.coltrack.streamservice.media.MediaCredentialAction;
+import com.coltrack.streamservice.media.MediaPath;
+import com.coltrack.streamservice.media.ScopedMediaCredentials;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.web.client.ResourceAccessException;
@@ -18,7 +22,7 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -26,6 +30,37 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class IngestAgentStreamWorkerTest {
+
+    @Test
+    void scopedStartCommandCarriesSeparateCameraBoundPublishAndProbeCredentials() {
+        UUID cameraId = UUID.randomUUID(), tenantId = UUID.randomUUID();
+        UUID publishId = UUID.randomUUID(), readId = UUID.randomUUID();
+        StreamSession session = session(cameraId);
+        session.setTenantId(tenantId);
+        IngestAgentClient client = mock(IngestAgentClient.class);
+        AgentPipelineStatus stopped = status(AgentPipelineState.STOPPED);
+        when(client.start(any())).thenReturn(stopped);
+        IngestAgentProperties properties = properties();
+        properties.setScopedPublishRtspBaseUrl("rtsp://mediamtx:8554");
+        var publish = new IssuedMediaCredential(publishId, cameraId, tenantId, MediaCredentialAction.PUBLISH,
+                1, MediaPath.canonical(tenantId, cameraId), "publish-secret");
+        var read = new IssuedMediaCredential(readId, cameraId, tenantId, MediaCredentialAction.READ,
+                1, MediaPath.canonical(tenantId, cameraId), "read-secret");
+
+        new IngestAgentStreamWorker(session, client, mock(MediaHlsClient.class), properties,
+                mock(StreamListener.class), new ScopedMediaCredentials(publish, read)).run();
+
+        ArgumentCaptor<AgentStartPipelineRequest> captor = ArgumentCaptor.forClass(AgentStartPipelineRequest.class);
+        verify(client).start(captor.capture());
+        var command = captor.getValue();
+        assertTrue(command.output().url().startsWith("rtsp://" + publishId + ":publish-secret@mediamtx:8554/"));
+        assertTrue(command.outputProbeUrl().startsWith("rtsp://" + readId + ":read-secret@mediamtx:8554/"));
+        assertTrue(command.output().url().endsWith("/" + tenantId + "/" + cameraId));
+        assertTrue(command.outputProbeUrl().endsWith("/" + tenantId + "/" + cameraId));
+        assertTrue(command.requireOutputProbeCredentials());
+        assertFalse(command.toString().contains("publish-secret"));
+        assertFalse(command.toString().contains("read-secret"));
+    }
 
     @Test
     void publishesToCanonicalPathDerivedFromPersistedTenant() {

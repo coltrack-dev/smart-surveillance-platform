@@ -123,8 +123,10 @@ pub(crate) async fn supervise(
     };
 
     let output_probe_url = match &request.output {
-        Output::Rtsp { url } => match ffmpeg::rtsp_output_probe_url(
+        Output::Rtsp { url } => match ffmpeg::resolve_rtsp_output_probe_url(
             url,
+            request.output_probe_url.as_deref(),
+            request.require_output_probe_credentials,
             config.output_probe_host.as_deref(),
             config.output_probe_username.as_deref(),
             config.output_probe_password.as_deref(),

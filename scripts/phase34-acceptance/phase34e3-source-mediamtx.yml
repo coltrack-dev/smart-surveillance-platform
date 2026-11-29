@@ -1,0 +1,18 @@
+logLevel: warn
+rtsp: yes
+hls: no
+api: no
+metrics: no
+pprof: no
+authMethod: internal
+authInternalUsers:
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: publish
+        path: all
+      - action: read
+        path: all
+paths:
+  all_others: {}

@@ -113,6 +113,25 @@ public class MediaCredentialService {
         return issued(record, crypto.decrypt(record));
     }
 
+    /** Returns the active credential or creates it once under a database scope lock. */
+    @Transactional
+    public IssuedMediaCredential resolveOrCreateActive(UUID cameraId, MediaCredentialAction action) {
+        if (cameraId == null || action == null) throw new MediaCredentialException();
+        credentials.lockProvisioningScope(cameraId, action);
+        CameraOwnershipDto owner = activeOwner(cameraId);
+        Instant now = clock.instant();
+        MediaCredentialRecord active = credentials.findScope(cameraId, action).stream()
+                .filter(item -> item.state() == MediaCredentialState.ACTIVE
+                        && item.tenantId().equals(owner.tenantId())
+                        && (item.expiresAt() == null || item.expiresAt().isAfter(now)))
+                .findFirst().orElse(null);
+        if (active != null) return issued(active, crypto.decrypt(active));
+
+        IssuedMediaCredential prepared = issue(cameraId, action, null, "stream-service");
+        activate(prepared.credentialId(), null, "stream-service");
+        return prepared;
+    }
+
     @Transactional(readOnly = true)
     public boolean authorize(String credentialId, String secret, MediaCredentialAction action, String requestedPath) {
         UUID id;

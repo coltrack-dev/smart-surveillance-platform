@@ -113,6 +113,20 @@ Acceptance execution uses a fresh isolated Compose project and synthetic two-ten
 
 **Legacy Phase 3.4D evidence that remains reusable:** MEDIA-D-01 proves both tenants' canonical paths, PUBLIC/PRIVATE protected proxy playback through nonempty HLS segments, cross-tenant playback grant rejection, revocation/quota behavior, private ingress, publish/read action separation and shared leases on the internal-user auth configuration. It does not prove MEDIA-E-01—13 under scoped credentials; all newly introduced credential/callback/rotation guarantees need focused source/runtime evidence.
 
+### E.3 implementation and runtime checkpoint (2026-11-29)
+
+**Status: E.3 implementation present; mandatory runtime acceptance INCOMPLETE.** Focused checks passed for scoped configuration, credential URL binding, active credential reuse, separate publish/read Agent command values, probe authorization selection, HLS upstream credentials after grant authorization, playlist secret exclusion, and shared StreamManager lease identity. Actual normal Camera registration, Agent publishing/probing and PUBLIC/PRIVATE protected HLS were not completed because the isolated Keycloak fixture could not issue a usable application token. See `acceptance-evidence/phase34e3-20261129/evidence.jsonl` and `TEST_INVENTORY.md`.
+
+| E.3 check | Status | Evidence / remaining gate |
+|---|---|---|
+| Scoped config versus internal compatibility | PASS (focused/static) | Internal remains default; scoped mode rejects missing/invalid key and peer configuration; isolated Stream Service scoped startup and V6 passed. No maintained deployment was switched. |
+| Authoritative-owner credential reuse and first-use serialization | PASS (focused source); PostgreSQL E.3 concurrency NOT RUN | Exact service test reused persisted ownership and active credential. The PostgreSQL-specific advisory-lock acceptance method was not executed. |
+| Distinct Agent publish and output-probe credentials | PASS (focused source); runtime NOT RUN | Exact worker test asserts different credential IDs/secrets and same canonical path; Rust probe selection filter passed. Actual Agent command dispatch requires runtime acceptance. |
+| Protected HLS READ credential distribution | PASS (focused source); runtime NOT RUN | Exact HTTP isolation test proves authorization precedes READ resolution and response playlist does not expose internal credentials. Actual PUBLIC/PRIVATE playlist and segment retrieval under scoped mode remains mandatory. |
+| Two-tenant real MediaMTX publishing/probing, no shared fallback, cross-tenant denial, lease reuse and secret-safe runtime observations | NOT RUN / BLOCKED | Fresh isolated app containers and V6 started. Keycloak did not issue a tenant-owner token; no Camera or Stream operation ran. Resolve the acceptance fixture login, then execute only the E.3 runtime subset. |
+
+The failed Keycloak setup is a harness blocker, not passing application evidence. No credentials or bearer tokens were retained in acceptance evidence. E.4 maintained-profile rollout and E.5 rotation remain pending; do not infer their completion from this checkpoint.
+
 ## Lease, idempotency and recovery
 
 - Parallel consumer acquisitions for same Camera create one StreamManager session and one agent pipeline; consumer release does not stop stream while another valid consumer remains.

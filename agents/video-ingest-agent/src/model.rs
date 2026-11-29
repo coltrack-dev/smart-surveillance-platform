@@ -89,6 +89,13 @@ pub struct StartPipelineRequest {
     #[serde(default)]
     pub video_mode: VideoMode,
     pub output: Output,
+    /// Optional per-pipeline read-only URL for probing a published RTSP output.
+    /// It must target the same MediaMTX host, port and path as `output`.
+    #[serde(default)]
+    pub output_probe_url: Option<String>,
+    /// Scoped deployments require an explicit per-pipeline read credential and may not use global fallback.
+    #[serde(default)]
+    pub require_output_probe_credentials: bool,
     #[serde(default = "default_reconnect")]
     pub reconnect: bool,
 }

@@ -9,6 +9,15 @@ public record AgentStartPipelineRequest(
         String transport,
         String videoMode,
         AgentOutput output,
+        String outputProbeUrl,
+        boolean requireOutputProbeCredentials,
         boolean reconnect
 ) {
+    @Override
+    public String toString() {
+        return "AgentStartPipelineRequest[commandId=" + commandId + ", cameraId=" + cameraId
+                + ", transport=" + transport + ", videoMode=" + videoMode
+                + ", output=<redacted>, outputProbeUrl=<redacted>, requireOutputProbeCredentials="
+                + requireOutputProbeCredentials + ", reconnect=" + reconnect + "]";
+    }
 }

@@ -1,0 +1,200 @@
+services:
+  postgres:
+    image: postgres:16.13-alpine
+    environment:
+      POSTGRES_DB: streaming
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${ACCEPTANCE_DB_PASSWORD:?required}
+    volumes:
+      - phase34e3-pg:/var/lib/postgresql/data
+      - ../../scripts/phase34-acceptance/phase34e3-roles.sql:/docker-entrypoint-initdb.d/000-roles.sql:ro
+      - ../../docker/streaming-db-init.sql:/docker-entrypoint-initdb.d/010-camera-base.sql:ro
+      - ../../services/identity-service/src/main/resources/db/migration/V1__identity_foundation.sql:/docker-entrypoint-initdb.d/020-identity-v1.sql:ro
+      - ../../services/identity-service/src/main/resources/db/migration/V2__organization_management.sql:/docker-entrypoint-initdb.d/021-identity-v2.sql:ro
+      - ../../services/identity-service/src/main/resources/db/migration/V3__tenant_quota_foundation.sql:/docker-entrypoint-initdb.d/022-identity-v3.sql:ro
+      - ../../services/identity-service/src/main/resources/db/migration/V4__restricted_runtime_read_functions.sql:/docker-entrypoint-initdb.d/023-identity-v4.sql:ro
+      - ../../scripts/phase34-acceptance/phase34e3-identity-history-stub.sql:/docker-entrypoint-initdb.d/024-identity-history.sql:ro
+      - ../../services/identity-service/src/main/resources/db/migration/V5__remove_runtime_migration_metadata_access.sql:/docker-entrypoint-initdb.d/025-identity-v5.sql:ro
+      - ../../services/identity-service/src/main/resources/db/migration/V6__viewer_quota_lookup.sql:/docker-entrypoint-initdb.d/026-identity-v6.sql:ro
+      - ../../scripts/phase34-acceptance/phase34e3-identity-fixture.sql:/docker-entrypoint-initdb.d/030-e3-owner-fixture.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d streaming"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    networks: [application]
+
+  keycloak-postgres:
+    image: postgres:16.13-alpine
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${ACCEPTANCE_KEYCLOAK_DB_PASSWORD:?required}
+    volumes:
+      - phase34e3-keycloak-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    networks: [application]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${ACCEPTANCE_KEYCLOAK_DB_PASSWORD:?required}
+      KC_BOOTSTRAP_ADMIN_USERNAME: e3-admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${ACCEPTANCE_KEYCLOAK_ADMIN_PASSWORD:?required}
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME: http://localhost:18180
+      KC_HOSTNAME_STRICT: "false"
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ${ACCEPTANCE_REALM_FILE:?required}:/opt/keycloak/data/import/realm-streaming-e3.json:ro
+    ports:
+      - "127.0.0.1:18180:8080"
+    depends_on:
+      keycloak-postgres:
+        condition: service_healthy
+    networks: [application]
+
+  camera-source:
+    image: bluenviron/mediamtx:1.13.1
+    volumes:
+      - ./phase34e3-source-mediamtx.yml:/mediamtx.yml:ro
+    expose: ["8554"]
+    networks: [application]
+
+  source-publisher:
+    image: linuxserver/ffmpeg:7.1.1
+    entrypoint: ["sh", "-c"]
+    command: ["until ffmpeg -hide_banner -loglevel error -re -f lavfi -i testsrc=size=640x360:rate=12 -c:v libx264 -preset ultrafast -tune zerolatency -g 12 -f rtsp -rtsp_transport tcp rtsp://camera-source:8554/live; do sleep 2; done"]
+    depends_on:
+      - camera-source
+    networks: [application]
+
+  mediamtx:
+    image: bluenviron/mediamtx:1.13.1
+    environment:
+      MTX_AUTHMETHOD: http
+      MTX_AUTHHTTPADDRESS: http://10.246.1.3:8094/internal/media-auth/authorize
+      MTX_AUTHHTTPTIMEOUT: 5s
+      MTX_LOGLEVEL: info
+      MTX_RTSPTRANSPORTS: tcp
+      MTX_HLS: "yes"
+    expose: ["8554", "8888"]
+    networks:
+      application: {}
+      media-auth:
+        ipv4_address: 10.246.1.2
+
+  video-ingest-agent:
+    image: surveillance/phase34e3-video-ingest-agent:source-20261129
+    environment:
+      AGENT_ID: phase34e3-isolated-agent
+      AGENT_BIND: 0.0.0.0:8098
+      AGENT_AUTH_MODE: required
+      AGENT_API_TOKEN: ${ACCEPTANCE_AGENT_TOKEN:?required}
+      AGENT_DATA_DIR: /data
+      AGENT_OUTPUT_READY_TIMEOUT_SECONDS: "25"
+      AGENT_OUTPUT_STALL_TIMEOUT_SECONDS: "20"
+      AGENT_MAX_PIPELINES: "8"
+      AGENT_MAX_CONCURRENT_PROBES: "4"
+      RUST_LOG: info
+    expose: ["8098"]
+    networks: [application]
+
+  camera-service:
+    image: surveillance/phase34c3-camera-service:0545e1bf5a4fbfd5
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/streaming
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: ${ACCEPTANCE_DB_PASSWORD:?required}
+      SPRING_FLYWAY_USER: postgres
+      SPRING_FLYWAY_PASSWORD: ${ACCEPTANCE_DB_PASSWORD:?required}
+      SPRING_KAFKA_LISTENER_AUTO_STARTUP: "false"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka-not-started:9092
+      APP_SECURITY_MODE: oidc
+      APP_SECURITY_OIDC_ISSUER_URI: http://localhost:18180/realms/streaming
+      APP_SECURITY_OIDC_JWK_SET_URI: http://keycloak:8080/realms/streaming/protocol/openid-connect/certs
+      APP_SECURITY_OIDC_AUDIENCE: streaming-api
+      STREAMING_INTERNAL_JWT_SECRET: ${ACCEPTANCE_INTERNAL_SECRET:?required}
+      CAMERA_CREDENTIALS_KEY: ${ACCEPTANCE_CAMERA_KEY:?required}
+      JAVA_OPTS: -Xms128m -Xmx512m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    ports:
+      - "127.0.0.1:18091:8091"
+    networks: [application]
+
+  stream-service:
+    image: surveillance/phase34e3-stream-service:source-20261129
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/streaming
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: ${ACCEPTANCE_DB_PASSWORD:?required}
+      SPRING_FLYWAY_USER: postgres
+      SPRING_FLYWAY_PASSWORD: ${ACCEPTANCE_DB_PASSWORD:?required}
+      SPRING_KAFKA_LISTENER_AUTO_STARTUP: "false"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka-not-started:9092
+      APP_SECURITY_MODE: oidc
+      APP_SECURITY_OIDC_ISSUER_URI: http://localhost:18180/realms/streaming
+      APP_SECURITY_OIDC_JWK_SET_URI: http://keycloak:8080/realms/streaming/protocol/openid-connect/certs
+      APP_SECURITY_OIDC_AUDIENCE: streaming-api
+      STREAMING_INTERNAL_JWT_SECRET: ${ACCEPTANCE_INTERNAL_SECRET:?required}
+      STREAMING_MEDIA_CREDENTIALS_MODE: scoped
+      STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY: ${ACCEPTANCE_ENCRYPTION_KEY:?required}
+      STREAMING_MEDIA_CREDENTIALS_CALLBACK_PEER_ADDRESS: 10.246.1.2
+      CAMERA_SERVICE_URL: http://camera-service:8091
+      STREAM_INGEST_AGENT_ENABLED: "true"
+      STREAM_INGEST_AGENT_URL: http://video-ingest-agent:8098
+      STREAM_INGEST_AGENT_TOKEN: ${ACCEPTANCE_AGENT_TOKEN:?required}
+      STREAM_INGEST_AGENT_PUBLISH_RTSP_BASE_URL: rtsp://${ACCEPTANCE_LEGACY_PUBLISH_USER:?required}:${ACCEPTANCE_LEGACY_PUBLISH_PASSWORD:?required}@mediamtx:8554
+      STREAM_INGEST_AGENT_SCOPED_PUBLISH_RTSP_BASE_URL: rtsp://mediamtx:8554
+      STREAM_INGEST_AGENT_INTERNAL_HLS_BASE_URL: http://mediamtx:8888
+      STREAM_INGEST_AGENT_PUBLIC_HLS_PREFIX: /media-hls
+      STREAMING_MEDIA_READ_USER: ${ACCEPTANCE_LEGACY_READ_USER:?required}
+      STREAMING_MEDIA_READ_PASSWORD: ${ACCEPTANCE_LEGACY_READ_PASSWORD:?required}
+      BROADCAST_PLAYBACK_SECRET: ${ACCEPTANCE_PLAYBACK_SECRET:?required}
+      BROADCAST_MANAGEMENT_TOKEN: ${ACCEPTANCE_MANAGEMENT_TOKEN:?required}
+      BROADCAST_PLAYER_BASE_URL: http://localhost:5173/watch
+      BROADCAST_RATE_LIMIT_PER_MINUTE: "600"
+      JAVA_OPTS: -Xms128m -Xmx512m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      camera-service:
+        condition: service_started
+      mediamtx:
+        condition: service_started
+      video-ingest-agent:
+        condition: service_started
+    ports:
+      - "127.0.0.1:18094:8094"
+    networks:
+      application: {}
+      media-auth:
+        ipv4_address: 10.246.1.3
+
+volumes:
+  phase34e3-pg:
+  phase34e3-keycloak-pg:
+
+networks:
+  application:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.246.0.0/24
+  media-auth:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.246.1.0/29
