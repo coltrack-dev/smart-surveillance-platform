@@ -122,6 +122,22 @@ pub(crate) async fn supervise(
         }
     };
 
+    let output_probe_url = match &request.output {
+        Output::Rtsp { url } => match ffmpeg::rtsp_output_probe_url(
+            url,
+            config.output_probe_host.as_deref(),
+            config.output_probe_username.as_deref(),
+            config.output_probe_password.as_deref(),
+        ) {
+            Ok(url) => Some(url),
+            Err(error) => {
+                fail_status(&status, error.to_string()).await;
+                return;
+            }
+        },
+        Output::Hls { .. } => None,
+    };
+
     // mutable backoff увеличивается после каждой неудачи: 1, 2, 4...30 секунд.
     let mut backoff = Duration::from_secs(1);
     loop {
@@ -268,8 +284,11 @@ pub(crate) async fn supervise(
         // открываем поток через ffprobe до публикации состояния RUNNING.
         let startup = match startup {
             StartupOutcome::Progress(first_progress) => match &request.output {
-                Output::Rtsp { url } => {
-                    let readiness = wait_for_rtsp_output(&config, url, &probe_slots);
+                Output::Rtsp { .. } => {
+                    let probe_url = output_probe_url
+                        .as_deref()
+                        .expect("RTSP output probe URL is built for RTSP outputs");
+                    let readiness = wait_for_rtsp_output(&config, probe_url, &probe_slots);
                     tokio::pin!(readiness);
                     tokio::select! {
                         result = &mut readiness => {
@@ -329,9 +348,11 @@ pub(crate) async fn supervise(
                 // сообщает результат supervisor-у, не блокируя stop/child.wait.
                 let (output_health_tx, mut output_health_rx) = mpsc::unbounded_channel();
                 let output_health_task = match &request.output {
-                    Output::Rtsp { url } => {
+                    Output::Rtsp { .. } => {
                         let ffprobe_bin = config.ffprobe_bin.clone();
-                        let output_url = url.clone();
+                        let output_url = output_probe_url
+                            .clone()
+                            .expect("RTSP output probe URL is built for RTSP outputs");
                         let interval = config.output_health_interval;
                         let timeout = config.output_ready_timeout;
                         let probe_slots = probe_slots.clone();

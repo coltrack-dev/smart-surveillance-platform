@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OVERRIDE = ROOT / "scripts/phase34-acceptance/compose.override.yml"
 OPTIONAL_OVERRIDE = ROOT / "scripts/phase34-acceptance/compose.optional.yml"
 MEDIA_OVERRIDE = ROOT / "scripts/phase34-acceptance/compose.media.override.yml"
+NETWORK_OVERRIDE = Path(os.environ.get("PHASE34_ACCEPTANCE_NETWORK_OVERRIDE", ""))
 AGENT_DOCKERFILE = ROOT / "agents/video-ingest-agent/Dockerfile"
 AGENT_ROOT = ROOT / "agents/video-ingest-agent"
 STATE = Path(os.environ.get("PHASE34_ACCEPTANCE_STATE_DIR", "/tmp/phase34c3-acceptance"))
@@ -80,9 +81,12 @@ def run(args: list[str], *, input_text: str | None = None, timeout: int = 120,
 
 
 def compose_args(config: dict) -> list[str]:
-    return ["docker", "compose", "--project-name", config["project"],
+    args = ["docker", "compose", "--project-name", config["project"],
             "--env-file", str(ENV_FILE), "-f", str(ROOT / "docker-compose.streaming.yml"),
             "-f", str(OVERRIDE), "-f", str(OPTIONAL_OVERRIDE), "-f", str(MEDIA_OVERRIDE)]
+    if NETWORK_OVERRIDE.is_file():
+        args.extend(["-f", str(NETWORK_OVERRIDE)])
+    return args
 
 
 def compose(config: dict, *args: str, timeout: int = 120,
@@ -523,7 +527,7 @@ def http_bytes(url: str, *, method: str = "GET", payload: dict | None = None,
     except urllib.error.HTTPError as error:
         return error.code, error.read()
     except (urllib.error.URLError, TimeoutError, OSError) as error:
-        raise HarnessError(f"HTTP media request failed for {urllib.parse.urlsplit(url).path}") from error
+        raise HarnessError(f"HTTP media request failed ({type(error).__name__}) for {urllib.parse.urlsplit(url).path}") from error
 
 
 def wait_for_http(url: str, *, expected: set[int] = {200}, timeout: int = 180) -> int:
@@ -1529,6 +1533,40 @@ def media_path_acceptance() -> bool:
         write_private(CONFIG_FILE, json.dumps(config, indent=2) + "\n")
         compose(config, "up", "-d", "phase34d-media-publisher-a", "phase34d-media-publisher-b", timeout=120)
         time.sleep(3)
+        # Repeated acceptance on the same dedicated project can find persisted
+        # Broadcasts whose StreamManager workers still hold an earlier Camera
+        # RTSP source URL. Release those shared Broadcast consumers before
+        # replacing the synthetic source, then reacquire them below.
+        for suffix, visibility in (("A", "PUBLIC"), ("B", "PRIVATE")):
+            owner = fixture["tenants"][suffix]["id"]
+            camera = fixture["cameras"][suffix]["id"]
+            code, broadcast = host_http(stream_base + "/api/broadcasts", token=users[suffix],
+                                        method="POST", payload={"cameraId": camera, "visibility": visibility},
+                                        extra_headers={"X-Tenant-ID": owner})
+            if code not in (200, 201) or not isinstance(broadcast, dict):
+                raise HarnessError(f"Broadcast fixture creation failed for tenant {suffix}: HTTP {code}")
+            code, _ = host_http(stream_base + f"/api/broadcasts/{broadcast['id']}/enabled",
+                                token=users[suffix], method="PUT", payload={"enabled": False},
+                                extra_headers={"X-Tenant-ID": owner})
+            if code != 200:
+                raise HarnessError(f"Broadcast quiesce failed for tenant {suffix}: HTTP {code}")
+            broadcasts[suffix] = broadcast
+        stop_deadline = time.monotonic() + 30
+        pending_cameras = set(("A", "B"))
+        while pending_cameras and time.monotonic() < stop_deadline:
+            for suffix in tuple(pending_cameras):
+                owner = fixture["tenants"][suffix]["id"]
+                camera = fixture["cameras"][suffix]["id"]
+                code, _ = host_http(stream_base + f"/api/streams/{camera}", token=users[suffix],
+                                    extra_headers={"X-Tenant-ID": owner})
+                if code == 404:
+                    pending_cameras.remove(suffix)
+                elif code != 200:
+                    raise HarnessError(f"Stream worker release check failed for tenant {suffix}: HTTP {code}")
+            if pending_cameras:
+                time.sleep(0.5)
+        if pending_cameras:
+            raise HarnessError("Broadcast workers did not release their shared stream leases before fixture replacement")
         for suffix in ("A", "B"):
             source_id = sources[suffix]
             owner = fixture["tenants"][suffix]["id"]
@@ -1550,18 +1588,20 @@ def media_path_acceptance() -> bool:
 
         for suffix, visibility in (("A", "PUBLIC"), ("B", "PRIVATE")):
             owner = fixture["tenants"][suffix]["id"]
-            camera = fixture["cameras"][suffix]["id"]
-            code, broadcast = host_http(stream_base + "/api/broadcasts", token=users[suffix],
-                                        method="POST", payload={"cameraId": camera, "visibility": visibility},
-                                        extra_headers={"X-Tenant-ID": owner})
-            if code not in (200, 201) or not isinstance(broadcast, dict):
-                raise HarnessError(f"Broadcast fixture creation failed for tenant {suffix}: HTTP {code}")
+            broadcast = broadcasts[suffix]
             code, _ = host_http(stream_base + f"/api/broadcasts/{broadcast['id']}/enabled",
                                 token=users[suffix], method="PUT", payload={"enabled": True},
                                 extra_headers={"X-Tenant-ID": owner})
             if code != 200:
                 raise HarnessError(f"Broadcast enable failed for tenant {suffix}: HTTP {code}")
             broadcasts[suffix] = broadcast
+
+        unauthorized_private_credential = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
+        unauthorized_private_status, _ = host_http(
+            stream_base + f"/api/playback/{broadcasts['B']['publicId']}/session",
+            method="POST", payload={"credential": unauthorized_private_credential})
+        if unauthorized_private_status != 401:
+            raise HarnessError(f"unauthorized PRIVATE playback admission was not rejected: HTTP {unauthorized_private_status}")
 
         credentials = {suffix: base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
                        for suffix in ("A", "B")}
@@ -1589,7 +1629,11 @@ def media_path_acceptance() -> bool:
             admissions[suffix] = admission
 
         hls_status: dict[str, int] = {}
+        media_playlist_status: dict[str, int] = {}
+        segment_status: dict[str, int] = {}
+        segment_bytes: dict[str, int] = {}
         renewals: dict[str, int] = {"A": 0, "B": 0}
+        last_media_error: str | None = None
         for suffix in ("A", "B"):
             deadline = time.monotonic() + 180
             next_renewal = 0.0
@@ -1607,15 +1651,57 @@ def media_path_acceptance() -> bool:
                     admissions[suffix] = renewed
                     renewals[suffix] += 1
                     next_renewal = now + 30
-                code, body = http_bytes(stream_base + admissions[suffix]["playlistUrl"])
-                if code == 200 and body.startswith(b"#EXTM3U"):
-                    break
+                try:
+                    code, body = http_bytes(stream_base + admissions[suffix]["playlistUrl"])
+                except HarnessError as error:
+                    last_media_error = str(error)
+                    time.sleep(1)
+                    continue
                 if code == 401:
                     raise HarnessError(f"authorized playback grant was rejected for tenant {suffix}")
+                if code == 200 and body.startswith(b"#EXTM3U"):
+                    master_text = body.decode("utf-8", errors="replace")
+                    variant = next((line.strip() for line in master_text.splitlines()
+                                    if line.strip() and not line.lstrip().startswith("#")
+                                    and urllib.parse.urlsplit(line.strip()).path.lower().endswith(".m3u8")), None)
+                    if variant and variant.startswith("/broadcast-play/"):
+                        try:
+                            media_code, media_body = http_bytes(stream_base + variant)
+                        except HarnessError as error:
+                            last_media_error = str(error)
+                            time.sleep(1)
+                            continue
+                        if media_code == 401:
+                            raise HarnessError(f"authorized media-playlist grant was rejected for tenant {suffix}")
+                        if media_code == 200 and media_body.startswith(b"#EXTM3U"):
+                            media_text = media_body.decode("utf-8", errors="replace")
+                            references = [line.strip() for line in media_text.splitlines()
+                                          if line.strip() and not line.lstrip().startswith("#")]
+                            references.extend(re.findall(r'(?i)URI="([^"]+)"', media_text))
+                            segment = next((reference for reference in references
+                                            if reference.startswith("/broadcast-play/")
+                                            and urllib.parse.urlsplit(reference).path.lower().endswith(
+                                                (".ts", ".m4s", ".mp4", ".aac", ".mp3"))), None)
+                            if segment:
+                                try:
+                                    segment_code, segment_body = http_bytes(stream_base + segment)
+                                except HarnessError as error:
+                                    last_media_error = str(error)
+                                    time.sleep(1)
+                                    continue
+                                if segment_code == 401:
+                                    raise HarnessError(f"authorized media-segment grant was rejected for tenant {suffix}")
+                                if segment_code == 200 and segment_body:
+                                    hls_status[suffix] = code
+                                    media_playlist_status[suffix] = media_code
+                                    segment_status[suffix] = segment_code
+                                    segment_bytes[suffix] = len(segment_body)
+                                    break
                 time.sleep(1)
-            hls_status[suffix] = code
-            if code != 200 or not body.startswith(b"#EXTM3U"):
-                raise HarnessError(f"authorized HLS playback failed for tenant {suffix}: HTTP {code}")
+            if suffix not in hls_status:
+                raise HarnessError("authorized master/media playlist and non-empty segment were not all retrieved "
+                                   f"for tenant {suffix}; last master status HTTP {code}; "
+                                   f"last transport result {last_media_error or 'HTTP response received'}")
 
         substituted = (stream_base + f"/broadcast-play/{broadcasts['B']['publicId']}/index.m3u8"
                        + "?token=" + urllib.parse.quote(admissions["A"]["token"], safe=""))
@@ -1690,6 +1776,9 @@ def media_path_acceptance() -> bool:
         return {"tenant_count": 2,
                 "canonical_paths": {suffix: f"{fixture['tenants'][suffix]['id']}/{fixture['cameras'][suffix]['id']}" for suffix in ("A", "B")},
                 "canonical_publish_observed": canonical_publishes, "authorized_hls_status": hls_status,
+                "authorized_media_playlist_status": media_playlist_status,
+                "authorized_segment_status": segment_status, "authorized_segment_bytes": segment_bytes,
+                "unauthorized_private_admission_status": unauthorized_private_status,
                 "cross_tenant_substitution_status": cross_status, "revoked_grant_status": revoked_status,
                 "viewer_session_renewals": renewals,
                 "viewer_usage_after_revocation": usage, "legacy_uuid_alias_status": legacy_codes,

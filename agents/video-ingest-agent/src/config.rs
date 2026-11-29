@@ -34,6 +34,11 @@ pub struct Config {
     pub ready_timeout: Duration,
     /// Максимальное ожидание доступности опубликованного RTSP-output.
     pub output_ready_timeout: Duration,
+    /// Отдельные учётные данные только для ffprobe published RTSP output.
+    /// Не логировать значения; пара отсутствует в legacy deployments.
+    pub output_probe_host: Option<String>,
+    pub output_probe_username: Option<String>,
+    pub output_probe_password: Option<String>,
     /// Интервал повторной проверки RTSP-output после успешного запуска.
     pub output_health_interval: Duration,
     /// Максимальное время без продвижения output timestamp после запуска.
@@ -100,6 +105,21 @@ impl Config {
             .parse::<u64>()
             .context("AGENT_OUTPUT_HEALTH_INTERVAL_SECONDS must be an integer")?;
 
+        let output_probe_host = optional_env("AGENT_OUTPUT_PROBE_HOST")?;
+        let output_probe_username = optional_env("AGENT_OUTPUT_PROBE_USERNAME")?;
+        let output_probe_password = optional_env("AGENT_OUTPUT_PROBE_PASSWORD")?;
+        let probe_values = [
+            output_probe_host.as_deref(),
+            output_probe_username.as_deref(),
+            output_probe_password.as_deref(),
+        ];
+        if probe_values.iter().any(|value| value == &Some(""))
+            || probe_values.iter().any(|value| value.is_some())
+                && probe_values.iter().any(|value| value.is_none())
+        {
+            anyhow::bail!("AGENT_OUTPUT_PROBE_HOST, AGENT_OUTPUT_PROBE_USERNAME, and AGENT_OUTPUT_PROBE_PASSWORD must be set together and non-empty");
+        }
+
         let max_pipelines = env::var("AGENT_MAX_PIPELINES")
             .unwrap_or_else(|_| "8".into())
             .parse::<usize>()
@@ -140,11 +160,22 @@ impl Config {
             probe_timeout: Duration::from_secs(probe_timeout_seconds),
             ready_timeout: Duration::from_secs(ready_timeout_seconds),
             output_ready_timeout: Duration::from_secs(output_ready_timeout_seconds),
+            output_probe_host,
+            output_probe_username,
+            output_probe_password,
             output_health_interval: Duration::from_secs(output_health_interval_seconds),
             output_stall_timeout: Duration::from_secs(output_stall_timeout_seconds),
             max_pipelines,
             max_concurrent_probes,
         })
+    }
+}
+
+fn optional_env(name: &str) -> Result<Option<String>> {
+    match env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(env::VarError::NotPresent) => Ok(None),
+        Err(_) => anyhow::bail!("{name} must be valid UTF-8"),
     }
 }
 

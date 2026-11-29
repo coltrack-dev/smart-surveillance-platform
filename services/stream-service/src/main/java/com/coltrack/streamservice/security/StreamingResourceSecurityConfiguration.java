@@ -1,6 +1,7 @@
 package com.coltrack.streamservice.security;
 
 import com.coltrack.security.OidcJwtValidators;
+import jakarta.servlet.DispatcherType;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -30,6 +31,7 @@ public class StreamingResourceSecurityConfiguration {
         return http
                 .csrf(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(authorize -> authorize
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/api/playback/**", "/broadcast-play/**").permitAll()
                         .requestMatchers("/hls/**", "/ws", "/ws/**").denyAll()
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()

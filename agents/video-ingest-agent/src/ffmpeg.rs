@@ -270,6 +270,38 @@ pub fn output_url(request: &StartPipelineRequest) -> Option<String> {
     }
 }
 
+/// Build a read-authenticated ffprobe URL without changing FFmpeg's publish URL.
+pub fn rtsp_output_probe_url(
+    output_url: &str,
+    probe_host: Option<&str>,
+    username: Option<&str>,
+    password: Option<&str>,
+) -> Result<String> {
+    match (probe_host, username, password) {
+        (None, None, None) => Ok(output_url.to_owned()),
+        (Some(probe_host), Some(username), Some(password))
+            if !probe_host.is_empty() && !username.is_empty() && !password.is_empty() =>
+        {
+            let mut url = Url::parse(output_url).context("RTSP output URL must be valid")?;
+            let expected = Url::parse(&format!("rtsp://{probe_host}/"))
+                .context("RTSP output probe host must be valid")?;
+            if url.scheme() != "rtsp"
+                || url.host_str() != expected.host_str()
+                || url.port_or_known_default() != expected.port_or_known_default()
+            {
+                // Do not send shared MediaMTX reader credentials to arbitrary output hosts.
+                return Ok(output_url.to_owned());
+            }
+            url.set_username(username)
+                .map_err(|_| anyhow!("RTSP output probe username is invalid"))?;
+            url.set_password(Some(password))
+                .map_err(|_| anyhow!("RTSP output probe password is invalid"))?;
+            Ok(url.to_string())
+        }
+        _ => anyhow::bail!("RTSP output probe host and credentials must be configured together"),
+    }
+}
+
 pub fn redact_url(value: &str) -> String {
     // Не режем строку вручную: Url корректно понимает userinfo и escaping.
     match Url::parse(value) {
@@ -332,13 +364,14 @@ mod tests {
     // `super` означает родительский модуль ffmpeg.
     use std::path::Path;
 
+    use url::Url;
     use uuid::Uuid;
 
     use crate::model::{Output, RtspTransport, StartPipelineRequest, VideoMode};
 
     use super::{
         build_args, effective_video_mode, output_url, parse_frame_rate, redact_url,
-        sanitize_message,
+        rtsp_output_probe_url, sanitize_message,
     };
 
     fn request() -> StartPipelineRequest {
@@ -374,6 +407,38 @@ mod tests {
         assert!(value.contains("mediamtx.local/live"));
         assert!(!value.contains("publisher"));
         assert!(!value.contains("publish-secret"));
+    }
+
+    #[test]
+    fn rtsp_output_probe_uses_reader_credentials_without_changing_publish_url() {
+        let publish = "rtsp://publisher:publish-secret@mediamtx.local:8554/tenant/camera";
+        let probe = rtsp_output_probe_url(
+            publish, Some("mediamtx.local:8554"), Some("reader"), Some("read-secret"),
+        ).unwrap();
+        let parsed = Url::parse(&probe).unwrap();
+
+        assert_eq!(parsed.username(), "reader");
+        assert_eq!(parsed.password(), Some("read-secret"));
+        assert_eq!(parsed.path(), "/tenant/camera");
+        assert!(!probe.contains("publisher"));
+        assert!(!probe.contains("publish-secret"));
+        assert_eq!(publish, "rtsp://publisher:publish-secret@mediamtx.local:8554/tenant/camera");
+    }
+
+    #[test]
+    fn rtsp_output_probe_retains_legacy_url_when_no_reader_credentials_are_configured() {
+        let publish = "rtsp://publisher:publish-secret@mediamtx.local:8554/tenant/camera";
+        assert_eq!(rtsp_output_probe_url(publish, None, None, None).unwrap(), publish);
+        assert!(rtsp_output_probe_url(publish, Some("mediamtx.local:8554"), Some("reader"), None).is_err());
+    }
+
+    #[test]
+    fn rtsp_output_probe_does_not_send_reader_credentials_to_other_hosts() {
+        let output = "rtsp://publisher:publish-secret@external.test/live";
+        assert_eq!(
+            rtsp_output_probe_url(output, Some("mediamtx.local:8554"), Some("reader"), Some("read-secret")).unwrap(),
+            output
+        );
     }
 
     #[test]

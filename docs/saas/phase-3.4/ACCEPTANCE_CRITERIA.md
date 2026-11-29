@@ -1,6 +1,6 @@
 # Phase 3.4 Acceptance Criteria
 
-Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed for its documented criteria. Phase 3.4C: PASS / closed for the C.3, C.4 and C.5 acceptance gates. Phase 3.4D: implementation in progress; MEDIA-D-01 is BLOCKED by live authorized HLS returning HTTP 401.** C2 AUTH-01—09, C3 ENV-01—10, C4 KAFKA-01—10 and C5 WS-01—03 evidence remains valid and was reused. Phase 3.4 overall remains open for 3.4D—F.
+Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed. Phase 3.4C: PASS / closed for C.3, C.4 and C.5. Phase 3.4D: PASS / closed for its documented criteria.** C2 AUTH-01—09, C3 ENV-01—10, C4 KAFKA-01—10 and C5 WS-01—03 evidence remains valid and was reused. Phase 3.4 overall remains open for 3.4E—F.
 
 ## Phase 3.4 closure status and remaining scope (2026-11-29)
 
@@ -8,7 +8,8 @@ Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed for its doc
 |---|---|---|
 | Completed mandatory B | AUTH-01—09 plus final missing/malformed/incorrect/retired bearer matrix across start/list/get/stop; pre-extraction rejection; side-effect checks; metrics/HLS protection; health/readiness; legacy behavior; secret redaction | **PASS**; evidence in `acceptance-evidence/phase34b-auth-20261129/evidence.jsonl` |
 | Completed mandatory C | C3 ENV-01—10, C4 KAFKA-01—10, C5 WS-01—03, focused metadata/payload compatibility tests and existing Surveillance global-route compatibility test | **PASS**; prior evidence retained, no C4/C5 matrix repeated |
-| Pending later phases | Live tenant/camera MediaMTX namespace and ACL/playback runtime gate (3.4D); scoped media credentials and overlap rotation (3.4E); deduplication/out-of-order handling, DLT operational ownership/replay and distributed recovery/fencing (3.4F) | D source/focused checks PASS, runtime pending; E/F NOT STARTED |
+| Completed mandatory D | Canonical ownership paths; bounded UUID compatibility; PUBLIC/PRIVATE protected HLS; grant binding/revocation; cross-tenant denial; viewer quota and shared leases; MediaMTX ACL/private ingress | **PASS — MEDIA-D-01**, evidence in `acceptance-evidence/phase34d-20261129/evidence.jsonl` |
+| Pending later phases | Scoped media credentials and overlap rotation (3.4E); deduplication/out-of-order handling, DLT operational ownership/replay and distributed recovery/fencing (3.4F) | E/F NOT STARTED |
 | Optional / not run | Search/Recording/OpenSearch runtime group; full Surveillance deployment runtime; broad regression, browser and load/stress runs | **NOT RUN**; no scoped B/C gate depends on these runs |
 | Blocked / gated | Public Streaming ingress and production data migration | **NOT APPROVED / NOT RUN**; separate release and migration gates remain |
 
@@ -67,11 +68,11 @@ Evidence stores only statuses, booleans, image ID and source digest. Failed harn
 
 ## Media namespace and credentials
 
-- **Source/focused tests PASS; live runtime pending.** Camera Service's signed internal connection supplies persisted owner; new OIDC streams publish only to `tenantUUID/cameraUUID`; Broadcast proxy uses persisted Broadcast ownership after validating grant. Wrong owner is rejected before lease insertion.
+- **PASS / closed for documented 3.4D criteria.** Camera Service's signed internal connection supplies persisted owner; new OIDC streams publish only to `tenantUUID/cameraUUID`; Broadcast proxy uses persisted Broadcast ownership after validating grant. Wrong owner is rejected before lease insertion.
 - Bounded compatibility: canonical master first; UUID-only read alias is considered only if canonical master returns 404. Once a master path is selected, segment misses fail closed without alias mixing. No new OIDC UUID-only publishing.
-- **Pending runtime:** two isolated tenants publish through actual FFmpeg/MediaMTX; both authorized HLS paths succeed; a tenant A grant substituted for tenant B resource is rejected before upstream access; ACL actions and private port bindings are verified.
-- PUBLIC playback remains consent-gated; PRIVATE requires active membership and revocation; viewer quota is unchanged.
-- Compose ACL syntax passes. Runtime must still verify publisher cannot read, reader cannot publish, and no direct MediaMTX host port is bound.
+- **MEDIA-D-01 PASS:** two isolated tenants published via FFmpeg/MediaMTX and retrieved master playlists, media playlists and nonempty segments through Broadcast playback (HTTP 200). Tenant A used PUBLIC access; tenant B used an authorized member for PRIVATE access. Anonymous PRIVATE admission, cross-tenant grant substitution, and revoked grants each returned 401. Grant resource/session binding, viewer-session usage, legacy UUID-only absence (404), publisher read denial, reader publish denial and zero MediaMTX host bindings passed.
+- Shared StreamManager semantics were retained; exact concurrent-acquire reuse and last-consumer-release tests passed. Existing Phase 3.2D PUBLIC/PRIVATE and Surveillance compatibility evidence was reused where unchanged.
+- Compose ACL syntax and runtime enforcement pass. Earlier failed attempts remain in the evidence JSONL as history; only the final MEDIA-D-01 record is the acceptance result.
 - Rotation with overlap keeps unrelated active streams healthy, then old credential is rejected. Measure interruption if republish is unavoidable.
 - No MediaMTX host/public port is added.
 
