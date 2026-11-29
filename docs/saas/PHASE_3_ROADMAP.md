@@ -72,7 +72,7 @@ Remaining before public ingress (Phase 3.2 acceptance evidence is complete):
 Implementation sequence:
 1. Phase 3.4B and the scoped Phase 3.4C gates are closed. Reuse their evidence; do not repeat KAFKA-01—10 or WS-01—03 unless a later change invalidates it. The optional Search/Recording/OpenSearch group was not started.
 2. 3.4D is closed on isolated MEDIA-D-01 evidence. Reuse its result; no production migration or stream restart was performed.
-3. 3.4E: replace shared media credentials with narrowly scoped publishing/reading credentials and an overlap-based rotation procedure; prove unrelated streams continue.
+3. 3.4E: follow `docs/saas/phase-3.4/MEDIA_CREDENTIAL_IMPLEMENTATION_PLAN.md`; implement resource/action-scoped auth in the existing Stream Service, a bounded overlap lifecycle and isolated acceptance. Measure established RTSP/HLS session behavior and any per-Camera republish interruption. Preserve MediaMTX privacy and Surveillance compatibility. Architecture, rotation and acceptance design are delivered; E implementation/acceptance remains NOT STARTED.
 4. 3.4F: define duplicate/out-of-order event handling, topic retry/backoff, DLT retention/alerts/replay ownership and deduplication for non-idempotent work; reconcile leases with Agent state across restarts and add distributed fencing only if multiple active managers are deployed.
 
 The detailed scopes, gates and focused test proposals are in `docs/saas/phase-3.4/IMPLEMENTATION_PLAN.md` and `ACCEPTANCE_CRITERIA.md`. Keep shared StreamManager leases, existing domain models, quota enforcement, PUBLIC/PRIVATE playback semantics and Surveillance compatibility. Do not mark Phase 3.4 complete until its implementation gates pass.

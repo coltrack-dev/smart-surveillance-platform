@@ -1,5 +1,12 @@
 # Smart Surveillance Platform — реестр тестов
 
+## Phase 3.4E.1 media credential design (2026-11-29)
+
+- **DESIGN ONLY; no application source changed, no tests or runtime acceptance executed.** Reviewed the pinned MediaMTX 1.13.1 auth configuration, Streaming/demo Compose wiring, Stream Service playback/ownership and Agent publish/probe credential flow, plus existing Identity membership capabilities.
+- Deliverables: `docs/saas/phase-3.4/MEDIA_CREDENTIAL_ARCHITECTURE.md`, `MEDIA_CREDENTIAL_ROTATION.md`, `MEDIA_CREDENTIAL_IMPLEMENTATION_PLAN.md`; acceptance matrix and roadmap/risk register updates are in their existing documents.
+- The existing MEDIA-D-01 and focused 3.4D results remain historical evidence for unchanged path, Broadcast grant, quota, lease and private-ingress behavior. They do not count as credential-scope, HTTP callback, overlap, retirement or established-session acceptance. Do not repeat D scenarios unless E changes the covered behavior; run only the new mandatory E matrix for changed guarantees.
+- **NOT RUN:** all Phase 3.4E runtime scenarios, MediaMTX reload/session experiments, performance/load checks, tests, builds, Compose operations and container actions. Phase 3.4E is NOT STARTED / OPEN.
+
 ## Phase 3.4D focused media path checks (2026-11-29)
 
 Scope was limited to path derivation, ownership validation before lease side effects, bounded UUID compatibility, HLS proxy path selection, Camera internal ownership, Agent output probes and the protected playback runtime. No full regression was run.
