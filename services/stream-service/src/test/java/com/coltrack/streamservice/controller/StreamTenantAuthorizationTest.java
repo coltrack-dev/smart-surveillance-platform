@@ -75,6 +75,23 @@ class StreamTenantAuthorizationTest {
     }
 
     @Test
+    void forbiddenCameraOwnershipLookupIsHiddenBeforeStreamManagerAccess() {
+        UUID tenantId = UUID.randomUUID(), userId = UUID.randomUUID(), cameraId = UUID.randomUUID();
+        StreamManager manager = mock(StreamManager.class);
+        CameraClient cameras = mock(CameraClient.class);
+        when(cameras.findById(cameraId, tenantId)).thenThrow(HttpClientErrorException.create(
+                HttpStatus.FORBIDDEN, "Forbidden", HttpHeaders.EMPTY, new byte[0], StandardCharsets.UTF_8));
+        StreamController controller = controller(manager, cameras, tenantId, userId, Role.OPERATOR);
+
+        ResponseStatusException hidden = assertThrows(ResponseStatusException.class,
+                () -> controller.get(cameraId, jwt(userId), tenantId));
+
+        assertEquals(404, hidden.getStatusCode().value());
+        verify(cameras).findById(cameraId, tenantId);
+        verifyNoInteractions(manager);
+    }
+
+    @Test
     void unassignedLegacyCameraCannotStartReadStatusOrReleaseAStreamLease() {
         UUID tenantId = UUID.randomUUID(), userId = UUID.randomUUID(), cameraId = UUID.randomUUID();
         StreamManager manager = mock(StreamManager.class);

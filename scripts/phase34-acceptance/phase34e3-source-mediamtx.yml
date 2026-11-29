@@ -11,8 +11,8 @@ authInternalUsers:
     ips: []
     permissions:
       - action: publish
-        path: all
+        path: ""
       - action: read
-        path: all
+        path: ""
 paths:
   all_others: {}

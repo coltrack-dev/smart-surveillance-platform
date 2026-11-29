@@ -2,15 +2,15 @@
 
 ## Status and boundaries
 
-**E.1 design complete; E.2 foundation and isolated callback/network acceptance PASS / CLOSED; Phase 3.4E remains OPEN.** This plan follows closed Phase 3.4D and is bounded to credential isolation and rotation. It does not start 3.4F. Preserve private MediaMTX, Phase 3.4D tenant-aware paths, Broadcast authorization, shared leases and Surveillance behavior. No zero-downtime claim is made.
+**E.1 design complete; E.2 foundation and isolated callback/network acceptance PASS / CLOSED; E.3 scoped credential distribution and client integration PASS / CLOSED. Phase 3.4E remains OPEN for E.4 rollout and E.5 rotation/recovery.** This plan follows closed Phase 3.4D and is bounded to credential isolation and rotation. It does not start 3.4F. Preserve private MediaMTX, Phase 3.4D tenant-aware paths, Broadcast authorization, shared leases and Surveillance behavior. No zero-downtime claim is made.
 
-**E.3 implementation checkpoint (2026-11-29): IMPLEMENTED / ACCEPTANCE INCOMPLETE.** Per-Camera PUBLISH and READ credential resolution/reuse is connected to StreamManager and protected Broadcast HLS. Targeted Java and Rust tests pass, and the isolated Stream/Camera services start with scoped mode and V6. The mandatory normal-operation runtime gate is blocked before Camera creation: the fresh Keycloak acceptance realm cannot issue a token (`unauthorized_client` / `invalid_client`) for the synthetic client despite admin-CLI client and password correction. No auth bypass was used and no E.3 runtime behavior is claimed accepted. Preserve this failed attempt in `acceptance-evidence/phase34e3-20261129/evidence.jsonl`; E.3 remains open until the login fixture is corrected and the documented workload-to-playback matrix passes.
+**E.3 final checkpoint (2026-11-30): PASS / CLOSED for E.3 scope.** The former Keycloak blocker was a fixture mismatch: the imported `streaming-vue` SPA disables Direct Access Grants and is not the C.3 test CLI client; the old host port 18180 also collided with an unrelated running Keycloak. A fresh isolated Keycloak database and the established `phase34c3-acceptance-cli` public client pattern passed issuer/audience/role and authenticated API preflight. PostgreSQL first-use advisory-lock acceptance passed. Two authenticated tenant-owned Cameras acquired and reused separate PUBLISH/READ credentials, published and passed output-read probes on canonical MediaMTX paths, and fetched protected PUBLIC/PRIVATE HLS media through Broadcast. Shared legacy principals were denied, cross-tenant Stream and grant substitutions were rejected, grants revoked, and no duplicate Agent pipeline/credential generation or secret leak was observed. A runtime ownership mismatch also exposed a Stream API 500 when Camera returned 403; Stream now hides both 403/404 as 404, covered by one exact focused regression. The earlier Keycloak failure and source-fixture failures remain historical evidence in `acceptance-evidence/phase34e3-20261129/evidence.jsonl`. No auth bypass was used.
 
-## Recommended target
+## Target architecture
 
 Implement MediaMTX 1.13.1 external HTTP authentication in the existing Stream Service, with a private-only endpoint and per-Camera/per-action credentials. Resolve ownership from the signed Camera Service lookup and persisted Camera data; validate exact path/action/credential binding on every request. Keep the Stream Service's HLS proxy as the only public playback route. Fail closed on malformed path, unknown owner, expired/retired/revoked credential, or auth dependency/storage failure. Do not enable MediaMTX Control API or query-string JWTs.
 
-Before committing to persistence details, decide whether the Stream Service will store verifier-only secrets plus reissue on recovery, or authenticated-encrypted secrets for secure re-delivery. Keep verifier/encryption key separate from the database and never return secret values through ordinary Camera/Broadcast APIs. Do not store secrets in event payloads.
+E.2 implements verifier hashes plus authenticated encryption for secure credential delivery. The encryption key remains deployment configuration visible to Docker administrators; key rotation/recovery is still an E.5 decision. Keep media secrets out of ordinary Camera/Broadcast APIs and event payloads.
 
 ## Bounded sequence
 
@@ -37,12 +37,12 @@ This E.2 runtime gate did not switch the maintained Streaming profile: productio
 
 ### E.3 — Credential distribution and client integration
 
-- Send one Camera-specific publish credential to the Ingest Agent; send a distinct read-only probe credential only if the Agent's existing output-probe design still needs it.
+- Send one Camera-specific publish credential to the Ingest Agent and a distinct read-only output-probe credential.
 - Send/resolve a Camera-specific read credential for Broadcast upstream requests after existing persisted Broadcast, grant, session and quota checks.
 - Keep secret fields out of response/status DTOs, exceptions, logs, metrics labels, Kafka events and URLs. Audit all client retry and pipeline-status paths.
 - Preserve StreamManager's one-session-per-Camera key and consumer leases. Credential versions do not become separate pipeline or lease identities.
 
-**Implementation checkpoint:** Core integrations and focused tests are present. Scoped mode defaults off (`internal`), validates required callback/encryption configuration at startup, resolves ownership from the signed Camera Service response, serializes first-use provisioning in PostgreSQL, reuses active credentials, sends distinct publish/probe credentials to the existing Agent request, and resolves the Broadcast READ secret only after playback authorization. Runtime acceptance through normal authenticated Camera and Stream APIs is NOT RUN: isolated Keycloak could not issue an application token. Do not close E.3 or claim MEDIA-E-01—13 complete. The source-level behavior and exact test runs are recorded in `TEST_INVENTORY.md`.
+**E.3 acceptance:** Focused source tests, PostgreSQL 16.13 concurrent first-use acceptance and the normal-operation two-tenant runtime matrix passed. Keycloak preflight succeeded with a dedicated test-only direct-grant client; MediaMTX 1.13.1 observed both publish paths and scoped reads; Agent output readiness passed; PUBLIC and authorized PRIVATE HLS master, media playlist and segment retrieval succeeded. Legacy shared publish/read principals received RTSP 401. Cross-tenant resource reads return hidden-resource 404, grant substitution and anonymous PRIVATE admission return 401, and released grants return 401. The exact focused Java test and JUnit XML contain only `StreamTenantAuthorizationTest.forbiddenCameraOwnershipLookupIsHiddenBeforeStreamManagerAccess`. See `TEST_INVENTORY.md` and the append-only evidence file. E.3 is closed; this does not close MEDIA-E-01—13 as a whole.
 
 ### E.4 — MediaMTX and compatibility rollout
 

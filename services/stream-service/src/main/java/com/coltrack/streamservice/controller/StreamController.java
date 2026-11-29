@@ -116,6 +116,8 @@ public class StreamController {
             cameraClient.findById(cameraId, tenantId);
         } catch (HttpClientErrorException.NotFound hiddenResource) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        } catch (HttpClientErrorException.Forbidden hiddenResource) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
     }
 

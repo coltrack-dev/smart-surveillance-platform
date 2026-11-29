@@ -1,6 +1,6 @@
 # Phase 3.4 Acceptance Criteria
 
-Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed. Phase 3.4C: PASS / closed for C.3, C.4 and C.5. Phase 3.4D: PASS / closed for its documented criteria. Phase 3.4E.2 foundation/runtime callback gate: PASS / closed.** C2 AUTH-01—09, C3 ENV-01—10, C4 KAFKA-01—10 and C5 WS-01—03 evidence remains valid and was reused. Phase 3.4 overall remains open for E.3—E.5 and 3.4F.
+Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed. Phase 3.4C: PASS / closed for C.3, C.4 and C.5. Phase 3.4D: PASS / closed for its documented criteria. Phase 3.4E.2: PASS / closed. Phase 3.4E.3: PASS / closed for credential distribution and client integration.** C2 AUTH-01—09, C3 ENV-01—10, C4 KAFKA-01—10, C5 WS-01—03, D MEDIA-D-01 and E.2 evidence remains valid and was reused. Phase 3.4 overall remains open for E.4 maintained-profile rollout, E.5 rotation/recovery and 3.4F.
 
 ## Phase 3.4 closure status and remaining scope (2026-11-29)
 
@@ -9,7 +9,7 @@ Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed. Phase 3.4C
 | Completed mandatory B | AUTH-01—09 plus final missing/malformed/incorrect/retired bearer matrix across start/list/get/stop; pre-extraction rejection; side-effect checks; metrics/HLS protection; health/readiness; legacy behavior; secret redaction | **PASS**; evidence in `acceptance-evidence/phase34b-auth-20261129/evidence.jsonl` |
 | Completed mandatory C | C3 ENV-01—10, C4 KAFKA-01—10, C5 WS-01—03, focused metadata/payload compatibility tests and existing Surveillance global-route compatibility test | **PASS**; prior evidence retained, no C4/C5 matrix repeated |
 | Completed mandatory D | Canonical ownership paths; bounded UUID compatibility; PUBLIC/PRIVATE protected HLS; grant binding/revocation; cross-tenant denial; viewer quota and shared leases; MediaMTX ACL/private ingress | **PASS — MEDIA-D-01**, evidence in `acceptance-evidence/phase34d-20261129/evidence.jsonl` |
-| Pending later phases | Scoped media credential distribution, production integration and overlap rotation (E.3—E.5); deduplication/out-of-order handling, DLT operational ownership/replay and distributed recovery/fencing (3.4F) | E.1 design and E.2 foundation/runtime callback gate complete; E.3—E.5 and 3.4F pending |
+| Pending later phases | Maintained-profile scoped-auth rollout and overlap rotation/recovery (E.4—E.5); deduplication/out-of-order handling, DLT operational ownership/replay and distributed recovery/fencing (3.4F) | E.1 design, E.2 foundation and E.3 distribution/runtime gate complete; E.4—E.5 and 3.4F pending |
 | Optional / not run | Search/Recording/OpenSearch runtime group; full Surveillance deployment runtime; broad regression, browser and load/stress runs | **NOT RUN**; no scoped B/C gate depends on these runs |
 | Blocked / gated | Public Streaming ingress and production data migration | **NOT APPROVED / NOT RUN**; separate release and migration gates remain |
 
@@ -113,19 +113,19 @@ Acceptance execution uses a fresh isolated Compose project and synthetic two-ten
 
 **Legacy Phase 3.4D evidence that remains reusable:** MEDIA-D-01 proves both tenants' canonical paths, PUBLIC/PRIVATE protected proxy playback through nonempty HLS segments, cross-tenant playback grant rejection, revocation/quota behavior, private ingress, publish/read action separation and shared leases on the internal-user auth configuration. It does not prove MEDIA-E-01—13 under scoped credentials; all newly introduced credential/callback/rotation guarantees need focused source/runtime evidence.
 
-### E.3 implementation and runtime checkpoint (2026-11-29)
+### E.3 implementation and runtime checkpoint (2026-11-30)
 
-**Status: E.3 implementation present; mandatory runtime acceptance INCOMPLETE.** Focused checks passed for scoped configuration, credential URL binding, active credential reuse, separate publish/read Agent command values, probe authorization selection, HLS upstream credentials after grant authorization, playlist secret exclusion, and shared StreamManager lease identity. Actual normal Camera registration, Agent publishing/probing and PUBLIC/PRIVATE protected HLS were not completed because the isolated Keycloak fixture could not issue a usable application token. See `acceptance-evidence/phase34e3-20261129/evidence.jsonl` and `TEST_INVENTORY.md`.
+**Status: PASS / CLOSED for E.3 scope.** The Keycloak blocker was fixture-only: the imported SPA disables Direct Access Grants; the isolated harness must provision its dedicated test CLI client. The old host port 18180 also collided with an unrelated Keycloak. A fresh project on 18181 and a dedicated Keycloak database passed the normal application token preflight. PostgreSQL first-use serialization and two-tenant Camera→StreamManager→Agent→MediaMTX→Broadcast runtime acceptance passed. The previous failed attempts remain in the append-only evidence file.
 
 | E.3 check | Status | Evidence / remaining gate |
 |---|---|---|
-| Scoped config versus internal compatibility | PASS (focused/static) | Internal remains default; scoped mode rejects missing/invalid key and peer configuration; isolated Stream Service scoped startup and V6 passed. No maintained deployment was switched. |
-| Authoritative-owner credential reuse and first-use serialization | PASS (focused source); PostgreSQL E.3 concurrency NOT RUN | Exact service test reused persisted ownership and active credential. The PostgreSQL-specific advisory-lock acceptance method was not executed. |
-| Distinct Agent publish and output-probe credentials | PASS (focused source); runtime NOT RUN | Exact worker test asserts different credential IDs/secrets and same canonical path; Rust probe selection filter passed. Actual Agent command dispatch requires runtime acceptance. |
-| Protected HLS READ credential distribution | PASS (focused source); runtime NOT RUN | Exact HTTP isolation test proves authorization precedes READ resolution and response playlist does not expose internal credentials. Actual PUBLIC/PRIVATE playlist and segment retrieval under scoped mode remains mandatory. |
-| Two-tenant real MediaMTX publishing/probing, no shared fallback, cross-tenant denial, lease reuse and secret-safe runtime observations | NOT RUN / BLOCKED | Fresh isolated app containers and V6 started. Keycloak did not issue a tenant-owner token; no Camera or Stream operation ran. Resolve the acceptance fixture login, then execute only the E.3 runtime subset. |
+| Scoped config versus internal compatibility | PASS | Internal remains default; scoped mode rejects missing/invalid key and peer configuration. Isolated scoped startup passed; maintained Streaming was not switched. |
+| Authoritative-owner credential reuse and first-use serialization | PASS | Focused source tests plus PostgreSQL 16.13 concurrent first resolution; two runtime Cameras each retained only generation-1 ACTIVE PUBLISH and READ credentials. |
+| Distinct Agent publish and output-probe credentials | PASS | Focused Java/Rust tests and real Agent runtime: both canonical publishers reached RUNNING only after scoped output-read readiness; legacy shared publish/read principals got RTSP 401. |
+| Protected HLS READ credential distribution | PASS | PUBLIC A and authorized PRIVATE B fetched actual master playlist, child playlist and nonempty segment via Broadcast. A grant on B and anonymous PRIVATE admission returned 401; release invalidated each grant. No internal RTSP credentials appeared in playlists. |
+| Two-tenant ownership, cross-tenant denial, lease reuse and secret-safe runtime observations | PASS | Persisted Camera ownership and tenant-scoped idempotency rows verified; wrong-tenant Stream reads returned 404; only two Agent pipelines existed with stable command IDs across repeated start; no duplicate credential generation or raw URL userinfo was observed. |
 
-The failed Keycloak setup is a harness blocker, not passing application evidence. No credentials or bearer tokens were retained in acceptance evidence. E.4 maintained-profile rollout and E.5 rotation remain pending; do not infer their completion from this checkpoint.
+The runtime initially exposed two fixture defects and one ownership-error mapping defect. The source MediaMTX fixture used a literal `path: all` instead of the pinned version's empty any-path field; after correction, real publish/read passed. Camera ownership denial returned 403, while Stream translated only 404 and emitted 500; a focused fix now maps both to hidden-resource 404. The exact filtered regression passed and its JUnit XML lists only that method. Evidence contains no secrets and retains all earlier failures. This checkpoint closes E.3 only; it does not complete MEDIA-E-01—13, E.4, E.5 or Phase 3.4E.
 
 ## Lease, idempotency and recovery
 

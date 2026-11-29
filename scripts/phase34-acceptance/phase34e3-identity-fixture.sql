@@ -1,7 +1,7 @@
 -- Synthetic E.3 owner shared by two isolated tenant fixtures; this DB is project-scoped.
 BEGIN;
 INSERT INTO identity.users (id, issuer, subject, email, email_verified, display_name) VALUES
-    ('c3400000-0000-4000-8000-000000000003', 'http://localhost:18180/realms/streaming',
+    ('c3400000-0000-4000-8000-000000000003', 'http://localhost:18181/realms/streaming',
      'd3400000-0000-4000-8000-000000000004', 'e3-owner@example.invalid', TRUE, 'E3 Acceptance Owner');
 
 INSERT INTO identity.tenants (id, slug, display_name, status) VALUES
