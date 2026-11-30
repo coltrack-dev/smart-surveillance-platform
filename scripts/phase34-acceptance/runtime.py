@@ -27,6 +27,13 @@ ROOT = Path(__file__).resolve().parents[2]
 OVERRIDE = ROOT / "scripts/phase34-acceptance/compose.override.yml"
 OPTIONAL_OVERRIDE = ROOT / "scripts/phase34-acceptance/compose.optional.yml"
 MEDIA_OVERRIDE = ROOT / "scripts/phase34-acceptance/compose.media.override.yml"
+E4_OVERRIDE = ROOT / "scripts/phase34-acceptance/phase34e4-rollout.override.yml"
+E4_REUSED_IMAGE_TAGS = {
+    "IDENTITY": "surveillance/phase34c3-identity-service:00a8c7011829907e",
+    "CAMERA": "surveillance/phase34c3-camera-service:7e31d3b70e82368f",
+    "STREAM": "surveillance/phase34e4-stream-service:e4-rollout-20261130",
+    "AGENT": "surveillance/phase34e3-video-ingest-agent:source-20261129",
+}
 NETWORK_OVERRIDE = Path(os.environ.get("PHASE34_ACCEPTANCE_NETWORK_OVERRIDE", ""))
 AGENT_DOCKERFILE = ROOT / "agents/video-ingest-agent/Dockerfile"
 AGENT_ROOT = ROOT / "agents/video-ingest-agent"
@@ -86,6 +93,8 @@ def compose_args(config: dict) -> list[str]:
             "-f", str(OVERRIDE), "-f", str(OPTIONAL_OVERRIDE), "-f", str(MEDIA_OVERRIDE)]
     if NETWORK_OVERRIDE.is_file():
         args.extend(["-f", str(NETWORK_OVERRIDE)])
+    if config.get("project", "").startswith("phase34e4-"):
+        args.extend(["-f", str(E4_OVERRIDE)])
     return args
 
 
@@ -198,8 +207,8 @@ def agent_fingerprint() -> str:
 
 
 def prepare() -> None:
-    if not re.fullmatch(r"phase34c[345]|phase34d", PROJECT_PREFIX):
-        raise HarnessError("acceptance project prefix must be phase34c3, phase34c4, phase34c5 or phase34d")
+    if not re.fullmatch(r"phase34c[345]|phase34d|phase34e4", PROJECT_PREFIX):
+        raise HarnessError("acceptance project prefix must be phase34c3, phase34c4, phase34c5, phase34d or phase34e4")
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     STATE.chmod(0o700)
     if CONFIG_FILE.exists():
@@ -215,6 +224,20 @@ def prepare() -> None:
             if name not in config["ports"]:
                 config["ports"][name] = choose_port(used)
         values = config["env_values"]
+        if PROJECT_PREFIX == "phase34e4":
+            values.update({
+                "PHASE34_APPLICATION_SUBNET": "10.248.0.0/24",
+                "STREAMING_MEDIA_AUTH_SUBNET": "10.248.1.0/29",
+                "STREAMING_MEDIA_AUTH_MEDIAMTX_IP": "10.248.1.2",
+                "STREAMING_MEDIA_AUTH_STREAM_SERVICE_IP": "10.248.1.3",
+                "STREAMING_MEDIA_CREDENTIALS_MODE": "internal",
+                "STREAMING_MEDIAMTX_AUTH_METHOD": "internal",
+            })
+            if not values.get("STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY"):
+                values["STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY"] = base64.b64encode(
+                    secrets.token_bytes(32)).decode()
+            for suffix, tag in E4_REUSED_IMAGE_TAGS.items():
+                values[f"PHASE34_IMAGE_{suffix}"] = tag
         if PROJECT_PREFIX in {"phase34c4", "phase34c5", "phase34d"} and not config.get("images"):
             if not BASE_IMAGES_FILE.exists():
                 raise HarnessError("verified acceptance image manifest is unavailable for reuse")
@@ -318,6 +341,19 @@ def prepare() -> None:
         "PHASE34_USER_A_PASSWORD": random_secret(24),
         "PHASE34_USER_B_PASSWORD": random_secret(24),
     }
+    if PROJECT_PREFIX == "phase34e4":
+        values.update({
+            "PHASE34_APPLICATION_SUBNET": "10.248.0.0/24",
+            "STREAMING_MEDIA_AUTH_SUBNET": "10.248.1.0/29",
+            "STREAMING_MEDIA_AUTH_MEDIAMTX_IP": "10.248.1.2",
+            "STREAMING_MEDIA_AUTH_STREAM_SERVICE_IP": "10.248.1.3",
+            "STREAMING_MEDIA_CREDENTIALS_MODE": "internal",
+            "STREAMING_MEDIAMTX_AUTH_METHOD": "internal",
+            "STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY": base64.b64encode(
+                secrets.token_bytes(32)).decode(),
+        })
+        for suffix, tag in E4_REUSED_IMAGE_TAGS.items():
+            values[f"PHASE34_IMAGE_{suffix}"] = tag
     # Compose evaluates all service blocks, including services not started yet.
     for key in IMAGE_SUFFIX.values():
         var = f"PHASE34_IMAGE_{key}"
@@ -376,7 +412,8 @@ def build(include_optional: bool = False, selected_services: list[str] | None = 
         suffix = IMAGE_SUFFIX[service]
         digest = agent_digest if service == "video-ingest-agent" else context_digest
         values[f"PHASE34_CONTEXT_{suffix}"] = digest
-        values[f"PHASE34_IMAGE_{suffix}"] = f"surveillance/phase34c3-{service}:{digest[:16]}"
+        family = "phase34e4" if config.get("project", "").startswith("phase34e4-") else "phase34c3"
+        values[f"PHASE34_IMAGE_{suffix}"] = f"surveillance/{family}-{service}:{digest[:16]}"
     values["PHASE34_SOURCE_REVISION"] = revision
     values["PHASE34_BUILD_TIMESTAMP"] = build_stamp
     values["PHASE34_WORKTREE_STATUS"] = "dirty" if changed_files else "clean"

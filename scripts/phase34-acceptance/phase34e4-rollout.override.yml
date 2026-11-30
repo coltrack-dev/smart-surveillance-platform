@@ -1,0 +1,30 @@
+services:
+  camera-source:
+    image: bluenviron/mediamtx:1.13.1
+    volumes:
+      - ./scripts/phase34-acceptance/phase34e3-source-mediamtx.yml:/mediamtx.yml:ro
+    expose:
+      - "8554"
+
+  source-publisher:
+    image: linuxserver/ffmpeg:7.1.1
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        until ffmpeg -nostdin -hide_banner -loglevel error -re -f lavfi
+        -i testsrc=size=640x360:rate=12 -c:v libx264 -preset ultrafast
+        -tune zerolatency -g 12 -f rtsp -rtsp_transport tcp
+        rtsp://camera-source:8554/live; do sleep 2; done
+    depends_on:
+      - camera-source
+    environment:
+      LEGACY_PUBLISH_USER: ${STREAMING_MEDIA_PUBLISH_USER:?Set a shared publish username}
+      LEGACY_PUBLISH_PASSWORD: ${STREAMING_MEDIA_PUBLISH_PASSWORD:?Set a shared publish password}
+      LEGACY_READ_USER: ${STREAMING_MEDIA_READ_USER:?Set a shared read username}
+      LEGACY_READ_PASSWORD: ${STREAMING_MEDIA_READ_PASSWORD:?Set a shared read password}
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${PHASE34_APPLICATION_SUBNET:?Set the isolated application subnet}

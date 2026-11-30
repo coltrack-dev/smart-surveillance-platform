@@ -1,6 +1,6 @@
 # Phase 3.4 Acceptance Criteria
 
-Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed. Phase 3.4C: PASS / closed for C.3, C.4 and C.5. Phase 3.4D: PASS / closed for its documented criteria. Phase 3.4E.2: PASS / closed. Phase 3.4E.3: PASS / closed for credential distribution and client integration.** C2 AUTH-01—09, C3 ENV-01—10, C4 KAFKA-01—10, C5 WS-01—03, D MEDIA-D-01 and E.2 evidence remains valid and was reused. Phase 3.4 overall remains open for E.4 maintained-profile rollout, E.5 rotation/recovery and 3.4F.
+Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed. Phase 3.4C: PASS / closed for C.3, C.4 and C.5. Phase 3.4D: PASS / closed for its documented criteria. Phase 3.4E.2: PASS / closed. Phase 3.4E.3: PASS / closed for credential distribution and client integration. Phase 3.4E.4: PASS / CLOSED for isolated maintained-profile rollout and rollback.** C2 AUTH-01—09, C3 ENV-01—10, C4 KAFKA-01—10, C5 WS-01—03, D MEDIA-D-01 and E.2/E.3 evidence remains valid and was reused. Phase 3.4E remains open for E.5 rotation/recovery; overall Phase 3.4 remains open for E.5 and 3.4F. The actual maintained deployment and its existing streams were not switched.
 
 ## Phase 3.4 closure status and remaining scope (2026-11-29)
 
@@ -126,6 +126,21 @@ Acceptance execution uses a fresh isolated Compose project and synthetic two-ten
 | Two-tenant ownership, cross-tenant denial, lease reuse and secret-safe runtime observations | PASS | Persisted Camera ownership and tenant-scoped idempotency rows verified; wrong-tenant Stream reads returned 404; only two Agent pipelines existed with stable command IDs across repeated start; no duplicate credential generation or raw URL userinfo was observed. |
 
 The runtime initially exposed two fixture defects and one ownership-error mapping defect. The source MediaMTX fixture used a literal `path: all` instead of the pinned version's empty any-path field; after correction, real publish/read passed. Camera ownership denial returned 403, while Stream translated only 404 and emitted 500; a focused fix now maps both to hidden-resource 404. The exact filtered regression passed and its JUnit XML lists only that method. Evidence contains no secrets and retains all earlier failures. This checkpoint closes E.3 only; it does not complete MEDIA-E-01—13, E.4, E.5 or Phase 3.4E.
+
+### E.4 scoped authentication rollout and rollback acceptance (2026-11-30)
+
+| E.4 check | Status | Evidence / boundary |
+|---|---|---|
+| Internal-auth baseline | PASS | Isolated maintained profile; two persisted synthetic Camera owners, two running Agent pipelines, exact four LEGACY/BROADCAST lease rows and PUBLIC/PRIVATE Broadcasts. Master playlist, media playlist and nonempty segment retrieval returned HTTP 200. |
+| Auth mode and required configuration | PASS | Focused `MediaCredentialPropertiesTest.scopedAndInternalModesRequireMatchingMediaMtxAuthentication` PASS (one method/one execution). `internal`/`internal` and `scoped`/`http` accepted; mismatches rejected. Scoped mode required a valid 32-byte key and callback peer. |
+| Scoped callback topology and authorization | PASS | MediaMTX 1.13.1 callback targets the Stream Service IP on the dedicated internal network; configured callback peer matches MediaMTX's address. Both tenant pipelines reached RUNNING with separate ACTIVE generation-1 PUBLISH/READ credentials. Shared legacy publisher and reader each received explicit RTSP 401 on both canonical paths. |
+| Camera/Broadcast continuity and playback | PASS | Ownership, Broadcast IDs, visibility and permanent watch URLs unchanged. Exact persisted lease rows unchanged and only two pipelines existed. PUBLIC A and authorized PRIVATE B returned actual master/media playlists and nonempty segments (HTTP 200). No MediaMTX host bindings. |
+| Measured interruption | PASS / OBSERVED | Isolated stop/switch/reacquire/playback scenario: 34.404s. This is not a production outage estimate and does not establish zero downtime. |
+| Rollback | PASS / TESTED | Same application image restored `internal`/`internal`; HLS recovered in 22.108s. Scoped credentials, Camera ownership, Broadcast IDs/watch URLs and lease rows remained intact; two Agent pipelines recovered. |
+| Surveillance/demo compatibility | PASS (static and reused compatibility evidence) | `docker-compose.demo.yml` and `docker/mediamtx.yml` unchanged; `docker compose -f docker-compose.demo.yml config -q` passed. Surveillance uses a separate MediaMTX service/config; existing Surveillance compatibility tests were reused. Full Surveillance runtime is optional and remains NOT RUN. |
+| Existing maintained deployment / existing streams | NOT RUN by scope | No actual maintained deployment, production database, existing Camera or stream was switched or modified. A separate controlled production maintenance/reconnect release is still required. |
+
+**E.4: PASS / CLOSED for its documented isolated acceptance scope. Phase 3.4E remains open for E.5.** MediaMTX 1.13.1 `authMethod` is process-wide; per-Camera authentication-mode selection is unsupported. A single-instance deployment switch therefore needs a coordinated maintenance/reconnect window. The production profile continues to default to internal auth until that separately approved release. E.5 rotation and existing-session behavior remain pending.
 
 ## Lease, idempotency and recovery
 

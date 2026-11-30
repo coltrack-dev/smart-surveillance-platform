@@ -9,6 +9,8 @@ import java.util.Base64;
 public class MediaCredentialProperties {
     /** INTERNAL preserves shared principals; SCOPED uses per-Camera credentials. */
     private String mode = "internal";
+    /** Must match the authentication mode configured on the paired MediaMTX instance. */
+    private String mediaMtxAuthMethod = "internal";
     /** Base64-encoded 256-bit AES key. Empty keeps unused credential issuance disabled by default. */
     private String encryptionKey = "";
     /** Exact MediaMTX source address on the dedicated internal callback network; blank denies callback use. */
@@ -17,6 +19,8 @@ public class MediaCredentialProperties {
     public String getMode() { return mode; }
     public void setMode(String mode) { this.mode = mode; }
     public boolean isScoped() { return "scoped".equalsIgnoreCase(mode); }
+    public String getMediaMtxAuthMethod() { return mediaMtxAuthMethod; }
+    public void setMediaMtxAuthMethod(String mediaMtxAuthMethod) { this.mediaMtxAuthMethod = mediaMtxAuthMethod; }
     public String getEncryptionKey() { return encryptionKey; }
     public void setEncryptionKey(String encryptionKey) { this.encryptionKey = encryptionKey; }
     public String getCallbackPeerAddress() { return callbackPeerAddress; }
@@ -26,6 +30,10 @@ public class MediaCredentialProperties {
     void validate() {
         if (!"internal".equalsIgnoreCase(mode) && !"scoped".equalsIgnoreCase(mode)) {
             throw new IllegalStateException("STREAMING_MEDIA_CREDENTIALS_MODE must be internal or scoped");
+        }
+        String requiredAuthMethod = isScoped() ? "http" : "internal";
+        if (!requiredAuthMethod.equalsIgnoreCase(mediaMtxAuthMethod)) {
+            throw new IllegalStateException("Media credential mode and MediaMTX authentication method must match");
         }
         if (isScoped()) {
             if (encryptionKey == null || encryptionKey.isBlank()) {
