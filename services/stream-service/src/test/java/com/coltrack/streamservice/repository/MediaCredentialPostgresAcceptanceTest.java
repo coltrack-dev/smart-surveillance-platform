@@ -33,6 +33,39 @@ import static org.mockito.Mockito.when;
 @EnabledIfEnvironmentVariable(named = "MEDIA_CREDENTIAL_PG_URL", matches = ".+")
 class MediaCredentialPostgresAcceptanceTest {
     @Test
+    void concurrentRotationPreparationSerializesToOnePreparedVersionInPostgres() throws Exception {
+        DriverManagerDataSource dataSource = dataSource();
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        MediaCredentialRepository repository = new MediaCredentialRepository(jdbc);
+        TransactionTemplate transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        UUID cameraId = UUID.randomUUID();
+        UUID tenantId = UUID.randomUUID();
+        repository.create(record(UUID.randomUUID(), cameraId, tenantId, 1, MediaCredentialState.ACTIVE, Instant.now()));
+
+        CameraClient cameras = mock(CameraClient.class);
+        when(cameras.ownership(cameraId)).thenReturn(new CameraOwnershipDto(cameraId, tenantId, "ACTIVE"));
+        MediaCredentialService service = service(repository, cameras);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch proceed = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> prepareRotation(transactions, service, cameraId, ready, proceed));
+            var second = executor.submit(() -> prepareRotation(transactions, service, cameraId, ready, proceed));
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            proceed.countDown();
+            assertNotEquals(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS));
+            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM media_credentials WHERE camera_id = ? AND action = 'PUBLISH' AND state = 'ACTIVE'",
+                    Integer.class, cameraId));
+            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM media_credentials WHERE camera_id = ? AND action = 'PUBLISH' AND state = 'PREPARED'",
+                    Integer.class, cameraId));
+            assertEquals(2, jdbc.queryForObject("SELECT max(generation) FROM media_credentials WHERE camera_id = ? AND action = 'PUBLISH'",
+                    Integer.class, cameraId));
+        } finally {
+            proceed.countDown();
+            jdbc.update("DELETE FROM media_credentials WHERE camera_id = ?", cameraId);
+        }
+    }
+
+    @Test
     void concurrentFirstResolutionReturnsOneActiveCredentialPerCameraAction() throws Exception {
         DriverManagerDataSource dataSource = dataSource();
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
@@ -164,6 +197,19 @@ class MediaCredentialPostgresAcceptanceTest {
                 service.issue(cameraId, MediaCredentialAction.PUBLISH, Instant.now().plusSeconds(300), "acceptance");
                 return true;
             });
+        } catch (RuntimeException conflict) {
+            return false;
+        }
+    }
+
+    private static boolean prepareRotation(TransactionTemplate transactions, MediaCredentialService service,
+                                           UUID cameraId, CountDownLatch ready, CountDownLatch proceed)
+            throws InterruptedException {
+        ready.countDown();
+        await(proceed);
+        try {
+            transactions.execute(status -> service.prepareRotation(cameraId, MediaCredentialAction.PUBLISH, "rotation-acceptance"));
+            return true;
         } catch (RuntimeException conflict) {
             return false;
         }

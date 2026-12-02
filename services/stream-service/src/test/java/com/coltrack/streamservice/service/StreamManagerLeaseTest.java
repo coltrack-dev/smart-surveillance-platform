@@ -9,6 +9,9 @@ import com.coltrack.streamservice.config.RtspStreamProperties;
 import com.coltrack.streamservice.metrics.StreamMetricsService;
 import com.coltrack.streamservice.model.StreamSession;
 import com.coltrack.streamservice.media.MediaCredentialProperties;
+import com.coltrack.streamservice.media.IssuedMediaCredential;
+import com.coltrack.streamservice.media.MediaCredentialAction;
+import com.coltrack.streamservice.media.MediaPath;
 import com.coltrack.streamservice.repository.StreamConsumerLeaseRepository;
 import com.coltrack.streamservice.websocket.StreamWebSocketPublisher;
 import org.junit.jupiter.api.BeforeEach;
@@ -123,6 +126,48 @@ class StreamManagerLeaseTest {
         verify(leases, times(count)).acquire(eq(cameraId), eq(tenantId), anyString(), eq("TEST"));
         verify(mediaCredentialService, never()).resolveOrCreateActive(any(), any());
         assertSame(active, manager.find(cameraId));
+    }
+
+    @Test
+    void publisherRotationKeepsCameraSessionAndLeasesWhileRequestingOnlyThatPipelineStop() throws Exception {
+        UUID tenantId = UUID.randomUUID();
+        active.setTenantId(tenantId);
+        mediaCredentialProperties.setMode("scoped");
+        when(findCameraClient().connection(cameraId, tenantId)).thenReturn(
+                new CameraConnectionDto(cameraId, "rtsp://camera/source",
+                        com.coltrack.streamservice.model.VideoProcessingMode.AUTO, tenantId));
+        var prepared = new IssuedMediaCredential(UUID.randomUUID(), cameraId, tenantId,
+                MediaCredentialAction.PUBLISH, 2, MediaPath.canonical(tenantId, cameraId), "synthetic-secret");
+        when(mediaCredentialService.prepareRotation(cameraId, MediaCredentialAction.PUBLISH, "operator"))
+                .thenReturn(prepared);
+
+        assertEquals(prepared.credentialId(), manager.rotateMediaCredential(cameraId, tenantId,
+                MediaCredentialAction.PUBLISH, null, "operator"));
+
+        verify(mediaCredentialService).activate(eq(prepared.credentialId()), any(), eq("operator"));
+        verify(leases, never()).release(any(), anyString());
+        verify(leases, never()).release(any(), any(), anyString());
+        assertSame(active, manager.find(cameraId));
+        assertTrue(active.isStopRequested());
+    }
+
+    @Test
+    void publisherCredentialReconciliationStopsOnlyTheCameraAndPreservesItsLeaseRows() throws Exception {
+        UUID tenantId = UUID.randomUUID();
+        active.setTenantId(tenantId);
+        mediaCredentialProperties.setMode("scoped");
+        when(findCameraClient().connection(cameraId, tenantId)).thenReturn(
+                new CameraConnectionDto(cameraId, "rtsp://camera/source",
+                        com.coltrack.streamservice.model.VideoProcessingMode.AUTO, tenantId));
+
+        manager.reconcileMediaCredentialConsumers(cameraId, tenantId, MediaCredentialAction.PUBLISH);
+
+        verify(leases, never()).release(any(), anyString());
+        verify(leases, never()).release(any(), any(), anyString());
+        verify(leases, never()).releaseAll(any());
+        verify(leases, never()).releaseAll(any(), any());
+        assertSame(active, manager.find(cameraId));
+        assertTrue(active.isStopRequested());
     }
 
     @Test

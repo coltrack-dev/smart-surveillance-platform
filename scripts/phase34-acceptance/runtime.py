@@ -28,6 +28,7 @@ OVERRIDE = ROOT / "scripts/phase34-acceptance/compose.override.yml"
 OPTIONAL_OVERRIDE = ROOT / "scripts/phase34-acceptance/compose.optional.yml"
 MEDIA_OVERRIDE = ROOT / "scripts/phase34-acceptance/compose.media.override.yml"
 E4_OVERRIDE = ROOT / "scripts/phase34-acceptance/phase34e4-rollout.override.yml"
+ROTATION_OVERRIDE = Path(os.environ.get("PHASE34_ACCEPTANCE_ROTATION_OVERRIDE", ""))
 E4_REUSED_IMAGE_TAGS = {
     "IDENTITY": "surveillance/phase34c3-identity-service:00a8c7011829907e",
     "CAMERA": "surveillance/phase34c3-camera-service:7e31d3b70e82368f",
@@ -93,8 +94,10 @@ def compose_args(config: dict) -> list[str]:
             "-f", str(OVERRIDE), "-f", str(OPTIONAL_OVERRIDE), "-f", str(MEDIA_OVERRIDE)]
     if NETWORK_OVERRIDE.is_file():
         args.extend(["-f", str(NETWORK_OVERRIDE)])
-    if config.get("project", "").startswith("phase34e4-"):
+    if config.get("project", "").startswith(("phase34e4-", "phase34e5-")):
         args.extend(["-f", str(E4_OVERRIDE)])
+    if ROTATION_OVERRIDE.is_file():
+        args.extend(["-f", str(ROTATION_OVERRIDE)])
     return args
 
 
@@ -207,8 +210,8 @@ def agent_fingerprint() -> str:
 
 
 def prepare() -> None:
-    if not re.fullmatch(r"phase34c[345]|phase34d|phase34e4", PROJECT_PREFIX):
-        raise HarnessError("acceptance project prefix must be phase34c3, phase34c4, phase34c5, phase34d or phase34e4")
+    if not re.fullmatch(r"phase34c[345]|phase34d|phase34e[45]", PROJECT_PREFIX):
+        raise HarnessError("unsupported acceptance project prefix")
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     STATE.chmod(0o700)
     if CONFIG_FILE.exists():
@@ -224,12 +227,16 @@ def prepare() -> None:
             if name not in config["ports"]:
                 config["ports"][name] = choose_port(used)
         values = config["env_values"]
-        if PROJECT_PREFIX == "phase34e4":
+        if PROJECT_PREFIX in {"phase34e4", "phase34e5"}:
+            app_subnet = "10.249.0.0/24" if PROJECT_PREFIX == "phase34e5" else "10.248.0.0/24"
+            media_subnet = "10.249.1.0/29" if PROJECT_PREFIX == "phase34e5" else "10.248.1.0/29"
+            media_mtx_ip = "10.249.1.2" if PROJECT_PREFIX == "phase34e5" else "10.248.1.2"
+            stream_media_ip = "10.249.1.3" if PROJECT_PREFIX == "phase34e5" else "10.248.1.3"
             values.update({
-                "PHASE34_APPLICATION_SUBNET": "10.248.0.0/24",
-                "STREAMING_MEDIA_AUTH_SUBNET": "10.248.1.0/29",
-                "STREAMING_MEDIA_AUTH_MEDIAMTX_IP": "10.248.1.2",
-                "STREAMING_MEDIA_AUTH_STREAM_SERVICE_IP": "10.248.1.3",
+                "PHASE34_APPLICATION_SUBNET": app_subnet,
+                "STREAMING_MEDIA_AUTH_SUBNET": media_subnet,
+                "STREAMING_MEDIA_AUTH_MEDIAMTX_IP": media_mtx_ip,
+                "STREAMING_MEDIA_AUTH_STREAM_SERVICE_IP": stream_media_ip,
                 "STREAMING_MEDIA_CREDENTIALS_MODE": "internal",
                 "STREAMING_MEDIAMTX_AUTH_METHOD": "internal",
             })
@@ -238,6 +245,12 @@ def prepare() -> None:
                     secrets.token_bytes(32)).decode()
             for suffix, tag in E4_REUSED_IMAGE_TAGS.items():
                 values[f"PHASE34_IMAGE_{suffix}"] = tag
+        if ROTATION_OVERRIDE.is_file():
+            values["STREAMING_MEDIA_CREDENTIALS_MODE"] = "scoped"
+            values["STREAMING_MEDIAMTX_AUTH_METHOD"] = "http"
+            values.setdefault("PHASE34_ROTATION_DRIVER_TOKEN", random_secret(48))
+            values.setdefault("PHASE34_MEDIAMTX_CONTROL_USER", "phase34-control-api")
+            values.setdefault("PHASE34_MEDIAMTX_CONTROL_PASSWORD", random_secret())
         if PROJECT_PREFIX in {"phase34c4", "phase34c5", "phase34d"} and not config.get("images"):
             if not BASE_IMAGES_FILE.exists():
                 raise HarnessError("verified acceptance image manifest is unavailable for reuse")
@@ -341,12 +354,16 @@ def prepare() -> None:
         "PHASE34_USER_A_PASSWORD": random_secret(24),
         "PHASE34_USER_B_PASSWORD": random_secret(24),
     }
-    if PROJECT_PREFIX == "phase34e4":
+    if PROJECT_PREFIX in {"phase34e4", "phase34e5"}:
+        app_subnet = "10.249.0.0/24" if PROJECT_PREFIX == "phase34e5" else "10.248.0.0/24"
+        media_subnet = "10.249.1.0/29" if PROJECT_PREFIX == "phase34e5" else "10.248.1.0/29"
+        media_mtx_ip = "10.249.1.2" if PROJECT_PREFIX == "phase34e5" else "10.248.1.2"
+        stream_media_ip = "10.249.1.3" if PROJECT_PREFIX == "phase34e5" else "10.248.1.3"
         values.update({
-            "PHASE34_APPLICATION_SUBNET": "10.248.0.0/24",
-            "STREAMING_MEDIA_AUTH_SUBNET": "10.248.1.0/29",
-            "STREAMING_MEDIA_AUTH_MEDIAMTX_IP": "10.248.1.2",
-            "STREAMING_MEDIA_AUTH_STREAM_SERVICE_IP": "10.248.1.3",
+            "PHASE34_APPLICATION_SUBNET": app_subnet,
+            "STREAMING_MEDIA_AUTH_SUBNET": media_subnet,
+            "STREAMING_MEDIA_AUTH_MEDIAMTX_IP": media_mtx_ip,
+            "STREAMING_MEDIA_AUTH_STREAM_SERVICE_IP": stream_media_ip,
             "STREAMING_MEDIA_CREDENTIALS_MODE": "internal",
             "STREAMING_MEDIAMTX_AUTH_METHOD": "internal",
             "STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY": base64.b64encode(
@@ -354,6 +371,14 @@ def prepare() -> None:
         })
         for suffix, tag in E4_REUSED_IMAGE_TAGS.items():
             values[f"PHASE34_IMAGE_{suffix}"] = tag
+    if ROTATION_OVERRIDE.is_file():
+        values.update({
+            "STREAMING_MEDIA_CREDENTIALS_MODE": "scoped",
+            "STREAMING_MEDIAMTX_AUTH_METHOD": "http",
+            "PHASE34_ROTATION_DRIVER_TOKEN": random_secret(48),
+            "PHASE34_MEDIAMTX_CONTROL_USER": "phase34-control-api",
+            "PHASE34_MEDIAMTX_CONTROL_PASSWORD": random_secret(),
+        })
     # Compose evaluates all service blocks, including services not started yet.
     for key in IMAGE_SUFFIX.values():
         var = f"PHASE34_IMAGE_{key}"
@@ -412,7 +437,8 @@ def build(include_optional: bool = False, selected_services: list[str] | None = 
         suffix = IMAGE_SUFFIX[service]
         digest = agent_digest if service == "video-ingest-agent" else context_digest
         values[f"PHASE34_CONTEXT_{suffix}"] = digest
-        family = "phase34e4" if config.get("project", "").startswith("phase34e4-") else "phase34c3"
+        family = "phase34e5" if config.get("project", "").startswith("phase34e5-") else (
+            "phase34e4" if config.get("project", "").startswith("phase34e4-") else "phase34c3")
         values[f"PHASE34_IMAGE_{suffix}"] = f"surveillance/{family}-{service}:{digest[:16]}"
     values["PHASE34_SOURCE_REVISION"] = revision
     values["PHASE34_BUILD_TIMESTAMP"] = build_stamp
@@ -617,8 +643,16 @@ def start_infrastructure(config: dict) -> dict:
 
 
 def start_applications(config: dict) -> dict:
-    compose(config, "up", "-d", "--no-build", "mediamtx", "video-ingest-agent", "identity-service",
-            "camera-service", "stream-service", "websocket-service")
+    services = ["mediamtx", "video-ingest-agent", "identity-service", "camera-service",
+                "stream-service"]
+    # Rotation acceptance does not exercise WebSockets. The maintained profile
+    # may reference a placeholder image for that service; keep this deployment
+    # minimal and avoid pulling/building an unrelated component.
+    if not ROTATION_OVERRIDE.is_file():
+        services.append("websocket-service")
+    if ROTATION_OVERRIDE.is_file():
+        services.append("camera-gateway")
+    compose(config, "up", "-d", "--no-build", *services)
     ports = config["ports"]
     checks = {
         "identity-service": (f"http://127.0.0.1:{ports['identity']}/actuator/health", {200}),
@@ -626,15 +660,30 @@ def start_applications(config: dict) -> dict:
         # its authenticated list route proves that Spring has completed startup
         # and the expected security filter chain is serving requests.
         "camera-service": (f"http://127.0.0.1:{ports['camera']}/api/cameras", {401}),
-        "stream-service": (f"http://127.0.0.1:{ports['stream']}/actuator/health", {200}),
-        "websocket-service": (f"http://127.0.0.1:{ports['websocket']}/actuator/health", {200}),
         "video-ingest-agent": (f"http://127.0.0.1:{ports['agent']}/ready", {200}),
     }
+    if not ROTATION_OVERRIDE.is_file():
+        checks["websocket-service"] = (f"http://127.0.0.1:{ports['websocket']}/actuator/health", {200})
+    if not ROTATION_OVERRIDE.is_file():
+        checks["stream-service"] = (f"http://127.0.0.1:{ports['stream']}/actuator/health", {200})
+    else:
+        checks["camera-gateway"] = (f"http://127.0.0.1:{ports['gateway']}/api/v1/cameras", {401})
     for name, (url, expected) in checks.items():
         try:
             wait_for_http(url, expected=expected, timeout=300)
         except HarnessError as error:
             raise HarnessError(f"{name} readiness check failed for {urllib.parse.urlsplit(url).path}") from error
+    if ROTATION_OVERRIDE.is_file():
+        deadline = time.monotonic() + 300
+        while time.monotonic() < deadline:
+            result = compose(config, "exec", "-T", "stream-service", "curl", "--fail", "--silent",
+                             "http://localhost:8094/actuator/health", check=False)
+            if result.returncode == 0:
+                checks["stream-service"] = ("internal-container-health", {200})
+                break
+            time.sleep(2)
+        else:
+            raise HarnessError("stream-service internal health check failed")
     return {name: "ready" for name in checks}
 
 

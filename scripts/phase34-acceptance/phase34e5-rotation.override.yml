@@ -1,0 +1,20 @@
+# Isolated-only E.5 rotation runtime configuration. Do not include in maintained profiles.
+services:
+  camera-gateway:
+    depends_on: !reset []
+  stream-service:
+    ports: !reset []
+    environment:
+      SPRING_PROFILES_ACTIVE: phase34-acceptance-rotation
+      STREAMING_ACCEPTANCE_ROTATION_DRIVER_ENABLED: "true"
+      STREAMING_ACCEPTANCE_ROTATION_DRIVER_TOKEN: ${PHASE34_ROTATION_DRIVER_TOKEN:?Acceptance rotation token is required}
+
+  mediamtx:
+    environment:
+      MTX_API: "yes"
+      MTX_APIADDRESS: ":9997"
+      MTX_AUTHINTERNALUSERS_2_USER: ${PHASE34_MEDIAMTX_CONTROL_USER:?Acceptance Control API user is required}
+      MTX_AUTHINTERNALUSERS_2_PASS: ${PHASE34_MEDIAMTX_CONTROL_PASSWORD:?Acceptance Control API password is required}
+      MTX_AUTHINTERNALUSERS_2_PERMISSIONS_0_ACTION: api
+    expose:
+      - "9997"

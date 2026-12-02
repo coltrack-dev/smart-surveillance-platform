@@ -44,6 +44,15 @@ public class IngestAgentClient {
                 return postStart(request);
             }
             if (existing.state() != AgentPipelineState.FAILED) {
+                if (request.requireOutputProbeCredentials()
+                        && !Objects.equals(existing.commandId(), request.commandId())) {
+                    // In scoped mode commandId is a stable non-secret desired-state
+                    // marker derived from Camera and publish credential generation.
+                    // Replace only this Camera's old Agent pipeline; its StreamManager
+                    // leases and Camera-keyed identity remain unchanged.
+                    stop(request.cameraId());
+                    return postStart(request);
+                }
                 return existing;
             }
 

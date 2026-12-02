@@ -24,13 +24,13 @@ class MediaHlsClientTest {
         String authorization = "Basic " + java.util.Base64.getEncoder().encodeToString("credential-id:camera-read-secret".getBytes());
         fixture.server.expect(requestTo("http://mediamtx:8888/" + tenant + "/" + camera + "/index.m3u8"))
                 .andExpect(header("Authorization", authorization))
-                .andRespond(withSuccess("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nmain.m3u8\n",
+                .andRespond(withSuccess("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nmain.m3u8?rendition=1\n",
                         MediaType.parseMediaType("application/vnd.apple.mpegurl")));
-        fixture.server.expect(requestTo("http://mediamtx:8888/" + tenant + "/" + camera + "/main.m3u8"))
+        fixture.server.expect(requestTo("http://mediamtx:8888/" + tenant + "/" + camera + "/main.m3u8?rendition=1"))
                 .andExpect(header("Authorization", authorization))
-                .andRespond(withSuccess("#EXTM3U\n#EXTINF:2,\nsegment.ts\n",
+                .andRespond(withSuccess("#EXTM3U\n#EXTINF:2,\nsegment.ts?sequence=9\n",
                         MediaType.parseMediaType("application/vnd.apple.mpegurl")));
-        fixture.server.expect(requestTo("http://mediamtx:8888/" + tenant + "/" + camera + "/segment.ts"))
+        fixture.server.expect(requestTo("http://mediamtx:8888/" + tenant + "/" + camera + "/segment.ts?sequence=9"))
                 .andExpect(header("Authorization", authorization))
                 .andRespond(withSuccess(new byte[]{0x47}, MediaType.parseMediaType("video/mp2t")));
 
@@ -41,15 +41,15 @@ class MediaHlsClientTest {
 
     @Test
     void selectsMediaPlaylistAndLatestSegment() {
-        String master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nmain_stream.m3u8\n";
-        String media = "#EXTM3U\n#EXTINF:2.0,\nsegment1.ts\n#EXTINF:2.0,\nsegment2.ts\n";
+        String master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nmain_stream.m3u8?rendition=1\n";
+        String media = "#EXTM3U\n#EXTINF:2.0,\nsegment1.ts?seq=1\n#EXTINF:2.0,\nsegment2.ts?seq=2\n";
 
         assertEquals(
-                "main_stream.m3u8",
+                "main_stream.m3u8?rendition=1",
                 MediaHlsClient.safeReference(master, ".m3u8").orElseThrow()
         );
         assertEquals(
-                "segment2.ts",
+                "segment2.ts?seq=2",
                 MediaHlsClient.safeReference(media, ".ts", ".m4s").orElseThrow()
         );
     }

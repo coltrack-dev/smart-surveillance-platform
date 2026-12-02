@@ -12,6 +12,7 @@ import com.coltrack.streamservice.config.IngestAgentProperties;
 import com.coltrack.streamservice.config.RtspStreamProperties;
 import com.coltrack.streamservice.media.MediaCredentialAction;
 import com.coltrack.streamservice.media.MediaCredentialProperties;
+import com.coltrack.streamservice.media.IssuedMediaCredential;
 import com.coltrack.streamservice.media.ScopedMediaCredentials;
 import com.coltrack.streamservice.metrics.StreamMetricsService;
 import com.coltrack.streamservice.model.StreamSession;
@@ -47,6 +48,7 @@ import com.coltrack.events.StreamFailedEvent;
 import com.coltrack.events.StreamReconnectingEvent;
 
 import java.time.Instant;
+import java.time.Duration;
 import org.slf4j.MDC;
 
 /**
@@ -272,6 +274,64 @@ public class StreamManager implements StreamListener {
     public synchronized void releaseAll(UUID cameraId, UUID tenantId) {
         leaseRepository.releaseAll(cameraId, tenantId);
         if (!leaseRepository.hasConsumers(cameraId)) stopWorker(cameraId);
+    }
+
+    /** Internal operation hook: rotate one persisted Camera/action without changing leases or pipeline identity. */
+    public synchronized UUID rotateMediaCredential(UUID cameraId, UUID tenantId,
+            MediaCredentialAction action, Duration overlap, String actorId) {
+        Duration effectiveOverlap = overlap == null ? MediaCredentialService.DEFAULT_ROTATION_OVERLAP : overlap;
+        if (!mediaCredentialProperties.isScoped() || cameraId == null || tenantId == null || action == null
+                || effectiveOverlap.isNegative() || effectiveOverlap.isZero()
+                || effectiveOverlap.compareTo(MediaCredentialService.MAX_ROTATION_OVERLAP) > 0) {
+            throw new IllegalStateException("Media credential rotation request rejected");
+        }
+        CameraConnectionDto owner = cameraClient.connection(cameraId, tenantId);
+        if (owner == null || !cameraId.equals(owner.id()) || !tenantId.equals(owner.tenantId())) {
+            throw new IllegalStateException("Camera ownership does not match the authorized tenant");
+        }
+        IssuedMediaCredential prepared = mediaCredentialService.prepareRotation(cameraId, action, actorId);
+        mediaCredentialService.activate(prepared.credentialId(), Instant.now().plus(effectiveOverlap), actorId);
+        if (action == MediaCredentialAction.PUBLISH) {
+            // Keep durable consumers/leases. The current worker stops this Camera;
+            // lease reconciliation starts it with the new active generation.
+            stopWorker(cameraId);
+        }
+        log.info("Media credential generation activated camera={} action={} generation={}",
+                cameraId, action, prepared.generation());
+        return prepared.credentialId();
+    }
+
+    /** Internal recovery/rollback hook; a publisher is restarted only for its own Camera. */
+    public synchronized void rollbackMediaCredential(UUID cameraId, UUID tenantId,
+            MediaCredentialAction action, UUID activeCredentialId, UUID previousCredentialId, String actorId) {
+        if (!mediaCredentialProperties.isScoped() || cameraId == null || tenantId == null) {
+            throw new IllegalStateException("Media credential rollback request rejected");
+        }
+        CameraConnectionDto owner = cameraClient.connection(cameraId, tenantId);
+        if (owner == null || !cameraId.equals(owner.id()) || !tenantId.equals(owner.tenantId())) {
+            throw new IllegalStateException("Camera ownership does not match the authorized tenant");
+        }
+        if (!mediaCredentialService.isActive(cameraId, action, activeCredentialId)) {
+            throw new IllegalStateException("Media credential scope mismatch");
+        }
+        mediaCredentialService.rollback(activeCredentialId, previousCredentialId, actorId);
+        if (action == MediaCredentialAction.PUBLISH) stopWorker(cameraId);
+        log.info("Media credential rollback completed camera={} action={}", cameraId, action);
+    }
+
+    /** Reapplies the persisted active PUBLISH generation without changing Camera leases. */
+    public synchronized void reconcileMediaCredentialConsumers(UUID cameraId, UUID tenantId,
+            MediaCredentialAction action) {
+        if (!mediaCredentialProperties.isScoped() || cameraId == null || tenantId == null
+                || action != MediaCredentialAction.PUBLISH) {
+            throw new IllegalStateException("Media credential reconciliation request rejected");
+        }
+        CameraConnectionDto owner = cameraClient.connection(cameraId, tenantId);
+        if (owner == null || !cameraId.equals(owner.id()) || !tenantId.equals(owner.tenantId())) {
+            throw new IllegalStateException("Camera ownership does not match the authorized tenant");
+        }
+        stopWorker(cameraId);
+        log.info("Media credential consumers scheduled for reconciliation camera={} action={}", cameraId, action);
     }
 
     public synchronized void reconcileAutoStart(UUID cameraId) {

@@ -58,6 +58,9 @@ class IngestAgentStreamWorkerTest {
         assertTrue(command.output().url().endsWith("/" + tenantId + "/" + cameraId));
         assertTrue(command.outputProbeUrl().endsWith("/" + tenantId + "/" + cameraId));
         assertTrue(command.requireOutputProbeCredentials());
+        assertEquals(IngestAgentStreamWorker.scopedCommandId(cameraId, 1), command.commandId());
+        assertNotEquals(IngestAgentStreamWorker.scopedCommandId(cameraId, 1),
+                IngestAgentStreamWorker.scopedCommandId(cameraId, 2));
         assertFalse(command.toString().contains("publish-secret"));
         assertFalse(command.toString().contains("read-secret"));
     }
@@ -181,13 +184,13 @@ class IngestAgentStreamWorkerTest {
                 Optional.of(running),
                 Optional.of(stopped)
         );
-        when(mediaHlsClient.isReady(cameraId)).thenReturn(false, true);
+        when(mediaHlsClient.isReady(null, cameraId)).thenReturn(false, true);
 
         new IngestAgentStreamWorker(
                 session, client, mediaHlsClient, properties, listener
         ).run();
 
-        verify(mediaHlsClient, times(2)).isReady(cameraId);
+        verify(mediaHlsClient, times(2)).isReady(null, cameraId);
         verify(listener, times(1)).started(session);
         verify(listener).stopped(session);
     }
@@ -212,7 +215,7 @@ class IngestAgentStreamWorkerTest {
 
     private MediaHlsClient readyHlsClient(UUID cameraId) {
         MediaHlsClient client = mock(MediaHlsClient.class);
-        when(client.isReady(cameraId)).thenReturn(true);
+        when(client.isReady(null, cameraId)).thenReturn(true);
         return client;
     }
 

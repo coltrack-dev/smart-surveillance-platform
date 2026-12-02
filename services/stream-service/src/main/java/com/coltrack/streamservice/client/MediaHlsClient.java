@@ -13,6 +13,7 @@ import org.springframework.web.client.RestClientResponseException;
 import java.util.Arrays;
 import java.util.Optional;
 import java.util.UUID;
+import java.net.URI;
 
 /**
  * Checks the actual browser-facing HLS output produced by MediaMTX.
@@ -122,9 +123,19 @@ public class MediaHlsClient {
         return Arrays.stream(playlist.split("\\R"))
                 .map(String::trim)
                 .filter(line -> !line.isEmpty() && !line.startsWith("#"))
-                .filter(line -> !line.startsWith("/") && !line.contains("://"))
-                .filter(line -> !line.contains(".."))
-                .filter(line -> Arrays.stream(suffixes).anyMatch(line::endsWith))
+                .filter(line -> isSafeReference(line, suffixes))
                 .reduce((first, second) -> second);
+    }
+
+    private static boolean isSafeReference(String reference, String... suffixes) {
+        try {
+            URI uri = URI.create(reference);
+            String path = uri.getPath(); // Decode escapes before traversal checks.
+            return uri.getScheme() == null && uri.getRawAuthority() == null && path != null
+                    && !path.startsWith("/") && !path.contains("..")
+                    && Arrays.stream(suffixes).anyMatch(suffix -> path.toLowerCase().endsWith(suffix));
+        } catch (IllegalArgumentException malformed) {
+            return false;
+        }
     }
 }

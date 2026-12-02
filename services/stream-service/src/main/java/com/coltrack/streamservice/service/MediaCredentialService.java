@@ -8,15 +8,20 @@ import com.coltrack.streamservice.media.MediaCredentialRecord;
 import com.coltrack.streamservice.media.MediaCredentialState;
 import com.coltrack.streamservice.repository.MediaCredentialRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 
 @Service
 public class MediaCredentialService {
+    /** 5s Agent reconnect + 30s HLS readiness + 60s margin; never extend beyond five minutes. */
+    public static final Duration DEFAULT_ROTATION_OVERLAP = Duration.ofMinutes(2);
+    public static final Duration MAX_ROTATION_OVERLAP = Duration.ofMinutes(5);
     private final MediaCredentialRepository credentials;
     private final CameraClient cameras;
     private final MediaCredentialCrypto crypto;
@@ -55,6 +60,24 @@ public class MediaCredentialService {
                 record.canonicalPath(), secret.secret());
     }
 
+    /** Prepare exactly one replacement while the current generation remains active. */
+    @Transactional
+    public IssuedMediaCredential prepareRotation(UUID cameraId, MediaCredentialAction action, String actorId) {
+        if (cameraId == null || action == null) throw new MediaCredentialException();
+        requireActor(actorId);
+        credentials.lockProvisioningScope(cameraId, action);
+        Instant now = clock.instant();
+        credentials.retireDue(cameraId, action, now, actorId);
+        credentials.expireDue(cameraId, action, now, actorId);
+        List<MediaCredentialRecord> scope = credentials.lockScope(cameraId, action);
+        long active = scope.stream().filter(row -> row.state() == MediaCredentialState.ACTIVE
+                && (row.expiresAt() == null || row.expiresAt().isAfter(now))).count();
+        boolean pending = scope.stream().anyMatch(row -> row.state() == MediaCredentialState.PREPARED
+                || row.state() == MediaCredentialState.OVERLAP);
+        if (active != 1 || pending) throw new MediaCredentialConflictException();
+        return issue(cameraId, action, null, actorId);
+    }
+
     /** Activates the prepared version and atomically moves the former active version into overlap. */
     @Transactional
     public void activate(UUID credentialId, Instant overlapUntil, String actorId) {
@@ -82,7 +105,8 @@ public class MediaCredentialService {
                 && record.retirementAt() != null && record.retirementAt().isAfter(now));
         if (hasOverlap) throw new MediaCredentialConflictException();
         if (!active.isEmpty()) {
-            if (active.size() != 1 || overlapUntil == null || !overlapUntil.isAfter(now)) {
+            if (active.size() != 1 || overlapUntil == null || !overlapUntil.isAfter(now)
+                    || overlapUntil.isAfter(now.plus(MAX_ROTATION_OVERLAP))) {
                 throw new MediaCredentialException();
             }
             MediaCredentialRecord previous = active.getFirst();
@@ -111,6 +135,16 @@ public class MediaCredentialService {
                         && (item.expiresAt() == null || item.expiresAt().isAfter(now)))
                 .findFirst().orElseThrow(MediaCredentialException::new);
         return issued(record, crypto.decrypt(record));
+    }
+
+    @Transactional(readOnly = true)
+    public boolean isActive(UUID cameraId, MediaCredentialAction action, UUID credentialId) {
+        if (cameraId == null || action == null || credentialId == null) return false;
+        UUID owner = activeOwner(cameraId).tenantId();
+        Instant now = clock.instant();
+        return credentials.findScope(cameraId, action).stream().anyMatch(row -> row.credentialId().equals(credentialId)
+                && row.state() == MediaCredentialState.ACTIVE && row.tenantId().equals(owner)
+                && (row.expiresAt() == null || row.expiresAt().isAfter(now)));
     }
 
     /** Returns the active credential or creates it once under a database scope lock. */
@@ -157,6 +191,49 @@ public class MediaCredentialService {
         Instant now = clock.instant();
         credentials.retireDue(now, actorId);
         credentials.expireDue(now, actorId);
+    }
+
+    /**
+     * Restores a previous generation only while it remains in its bounded overlap.
+     * The new generation is revoked in the same transaction; compromised/revoked
+     * or expired credentials are never reactivated.
+     */
+    @Transactional
+    public void rollback(UUID activeCredentialId, UUID previousCredentialId, String actorId) {
+        requireActor(actorId);
+        MediaCredentialRecord current = credentials.find(activeCredentialId)
+                .orElseThrow(MediaCredentialException::new);
+        MediaCredentialRecord previous = credentials.find(previousCredentialId)
+                .orElseThrow(MediaCredentialException::new);
+        if (!current.cameraId().equals(previous.cameraId()) || current.action() != previous.action()
+                || current.generation() <= previous.generation()) throw new MediaCredentialException();
+        List<MediaCredentialRecord> scope = credentials.lockScope(current.cameraId(), current.action());
+        Instant now = clock.instant();
+        credentials.retireDue(current.cameraId(), current.action(), now, actorId);
+        credentials.expireDue(current.cameraId(), current.action(), now, actorId);
+        scope = credentials.lockScope(current.cameraId(), current.action());
+        MediaCredentialRecord lockedCurrent = scope.stream().filter(row -> row.credentialId().equals(activeCredentialId))
+                .findFirst().orElseThrow(MediaCredentialException::new);
+        MediaCredentialRecord lockedPrevious = scope.stream().filter(row -> row.credentialId().equals(previousCredentialId))
+                .findFirst().orElseThrow(MediaCredentialException::new);
+        UUID owner = activeOwner(current.cameraId()).tenantId();
+        if (!owner.equals(lockedCurrent.tenantId()) || !owner.equals(lockedPrevious.tenantId())
+                || lockedCurrent.state() != MediaCredentialState.ACTIVE
+                || lockedPrevious.state() != MediaCredentialState.OVERLAP
+                || lockedPrevious.retirementAt() == null || !lockedPrevious.retirementAt().isAfter(now)) {
+            throw new MediaCredentialException();
+        }
+        if (credentials.revokeForRollback(activeCredentialId, now, actorId) != 1
+                || credentials.restoreOverlap(previousCredentialId, now, actorId) != 1) {
+            throw new MediaCredentialConflictException();
+        }
+    }
+
+    /** Restart recovery is idempotent: deadlines are enforced in queries and this sweep records them. */
+    @Scheduled(fixedDelayString = "${STREAM_MEDIA_CREDENTIAL_SWEEP_INTERVAL:30000}")
+    @Transactional
+    public void sweepExpiredLifecycle() {
+        retireDue("stream-service-rotation-sweeper");
     }
 
     @Transactional

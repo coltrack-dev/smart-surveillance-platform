@@ -62,6 +62,20 @@ class MediaCredentialServiceTest {
     }
 
     @Test
+    void prepareRotationRequiresOneActiveGenerationAndCreatesOnlyOnePreparedReplacement() {
+        var active = record(UUID.randomUUID(), MediaCredentialAction.READ, MediaCredentialState.ACTIVE, 1, NOW, null);
+        when(repository.lockScope(cameraId, MediaCredentialAction.READ)).thenReturn(List.of(active));
+
+        var prepared = service.prepareRotation(cameraId, MediaCredentialAction.READ, "operator-rotation");
+
+        assertEquals(2, prepared.generation());
+        verify(repository).lockProvisioningScope(cameraId, MediaCredentialAction.READ);
+        verify(repository).create(argThat(row -> row.generation() == 2
+                && row.state() == MediaCredentialState.PREPARED
+                && row.action() == MediaCredentialAction.READ));
+    }
+
+    @Test
     void authorizationBindsCredentialToPersistedCameraTenantAndAction() {
         var issued = issueAndActiveRecord(MediaCredentialAction.PUBLISH);
         when(repository.findUsable(issued.credentialId(), NOW)).thenReturn(Optional.of(issued.record()));
@@ -133,6 +147,57 @@ class MediaCredentialServiceTest {
         assertThrows(MediaCredentialService.MediaCredentialException.class,
                 () -> service.activate(id, null, "operator-3"));
         verify(repository, never()).activate(any(), any(), any());
+    }
+
+    @Test
+    void activationRejectsOverlapBeyondTheConfiguredHardBound() {
+        UUID oldId = UUID.randomUUID();
+        UUID nextId = UUID.randomUUID();
+        var old = record(oldId, MediaCredentialAction.READ, MediaCredentialState.ACTIVE, 1, NOW, null);
+        var next = record(nextId, MediaCredentialAction.READ, MediaCredentialState.PREPARED, 2, null, null);
+        when(repository.find(nextId)).thenReturn(Optional.of(next));
+        when(repository.lockScope(cameraId, MediaCredentialAction.READ)).thenReturn(List.of(old, next));
+
+        assertThrows(MediaCredentialService.MediaCredentialException.class,
+                () -> service.activate(nextId, NOW.plus(MediaCredentialService.MAX_ROTATION_OVERLAP).plusSeconds(1), "operator"));
+        verify(repository, never()).moveActiveToOverlap(any(), any(), any(), any());
+        verify(repository, never()).activate(any(), any(), any());
+    }
+
+    @Test
+    void rollbackRevokesCurrentGenerationAndRestoresOnlyItsUnexpiredPredecessor() {
+        UUID oldId = UUID.randomUUID();
+        UUID newId = UUID.randomUUID();
+        var old = record(oldId, MediaCredentialAction.PUBLISH, MediaCredentialState.OVERLAP, 1, NOW, null);
+        var current = record(newId, MediaCredentialAction.PUBLISH, MediaCredentialState.ACTIVE, 2, NOW, null);
+        when(repository.find(oldId)).thenReturn(Optional.of(old));
+        when(repository.find(newId)).thenReturn(Optional.of(current));
+        when(repository.lockScope(cameraId, MediaCredentialAction.PUBLISH)).thenReturn(List.of(current, old));
+        when(repository.revokeForRollback(newId, NOW, "operator")).thenReturn(1);
+        when(repository.restoreOverlap(oldId, NOW, "operator")).thenReturn(1);
+
+        service.rollback(newId, oldId, "operator");
+
+        verify(repository).revokeForRollback(newId, NOW, "operator");
+        verify(repository).restoreOverlap(oldId, NOW, "operator");
+    }
+
+    @Test
+    void rollbackRejectsExpiredPreviousGenerationWithoutRevokingCurrent() {
+        UUID oldId = UUID.randomUUID();
+        UUID newId = UUID.randomUUID();
+        var expiredPrevious = new MediaCredentialRecord(oldId, cameraId, tenantId, MediaCredentialAction.PUBLISH, 1,
+                new byte[32], new byte[12], new byte[]{1}, MediaCredentialState.OVERLAP, NOW, "test", "test",
+                NOW, null, NOW, null, null, null, NOW);
+        var current = record(newId, MediaCredentialAction.PUBLISH, MediaCredentialState.ACTIVE, 2, NOW, null);
+        when(repository.find(oldId)).thenReturn(Optional.of(expiredPrevious));
+        when(repository.find(newId)).thenReturn(Optional.of(current));
+        when(repository.lockScope(cameraId, MediaCredentialAction.PUBLISH)).thenReturn(List.of(current, expiredPrevious));
+
+        assertThrows(MediaCredentialService.MediaCredentialException.class,
+                () -> service.rollback(newId, oldId, "operator"));
+        verify(repository, never()).revokeForRollback(any(), any(), any());
+        verify(repository, never()).restoreOverlap(any(), any(), any());
     }
 
     @Test

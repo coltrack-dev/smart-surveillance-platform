@@ -163,6 +163,27 @@ public class MediaCredentialRepository {
                 """, Timestamp.from(now), actorId, Timestamp.from(now), credentialId);
     }
 
+    /** Denies the just-activated generation before restoring its predecessor. */
+    public int revokeForRollback(UUID credentialId, Instant now, String actorId) {
+        return jdbc.update("""
+                UPDATE media_credentials
+                SET state = 'REVOKED', active_slot = NULL, overlap_slot = NULL,
+                    revoked_at = ?, updated_by = ?, updated_at = ?
+                WHERE credential_id = ? AND state = 'ACTIVE'
+                """, Timestamp.from(now), actorId, Timestamp.from(now), credentialId);
+    }
+
+    /** Restores a still-valid overlap generation during a serialized rollback. */
+    public int restoreOverlap(UUID credentialId, Instant now, String actorId) {
+        return jdbc.update("""
+                UPDATE media_credentials
+                SET state = 'ACTIVE', active_slot = TRUE, overlap_slot = NULL,
+                    retirement_at = NULL, retired_at = NULL, updated_by = ?, updated_at = ?
+                WHERE credential_id = ? AND state = 'OVERLAP' AND retirement_at > ?
+                  AND (expires_at IS NULL OR expires_at > ?)
+                """, actorId, Timestamp.from(now), credentialId, Timestamp.from(now), Timestamp.from(now));
+    }
+
     private static Timestamp timestamp(Instant value) { return value == null ? null : Timestamp.from(value); }
     private static Instant instant(Timestamp value) { return value == null ? null : value.toInstant(); }
 }

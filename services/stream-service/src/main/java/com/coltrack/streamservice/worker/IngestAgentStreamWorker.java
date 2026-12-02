@@ -17,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -210,7 +211,8 @@ public class IngestAgentStreamWorker implements Runnable {
                     cameraId, MediaCredentialAction.READ, scopedCredentials.read());
         }
         return new AgentStartPipelineRequest(
-                UUID.randomUUID(),
+                scopedCredentials == null ? UUID.randomUUID() : scopedCommandId(cameraId,
+                        scopedCredentials.publish().generation()),
                 cameraId,
                 session.getRtspUrl(),
                 "TCP",
@@ -220,6 +222,12 @@ public class IngestAgentStreamWorker implements Runnable {
                 scopedCredentials != null,
                 true
         );
+    }
+
+    /** Stable, non-secret desired-state identity lets restart recovery detect a credential generation change. */
+    static UUID scopedCommandId(UUID cameraId, int generation) {
+        return UUID.nameUUIDFromBytes((cameraId + ":media-publish:" + generation)
+                .getBytes(StandardCharsets.UTF_8));
     }
 
     private boolean isHlsReady() {
