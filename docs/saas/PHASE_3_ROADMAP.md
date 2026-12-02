@@ -67,7 +67,7 @@ Remaining before public ingress (Phase 3.2 acceptance evidence is complete):
 
 ## Phase 3.4 — Async and media isolation follow-up
 
-**Current status (2026-12-02): Phase 3.4A–E CLOSED; Phase 3.4F.1 and F.2 PASS / CLOSED for documented scope. Phase 3.4F remains OPEN for F.3 only.** F.1's physical Kafka redelivery gate and F.2's retry/DLT/replay matrix passed in isolated project `phase34f2-20261202123238`. Earlier failed attempts are preserved in the append-only evidence. The maintained deployment remains on internal auth and was not changed; MediaMTX remains private. Dated prior-phase checkpoint text below is historical.
+**Current status (2026-12-03): Phase 3.4A–E and F.1–F.3 PASS / CLOSED for documented mandatory scope; F.4 not started.** The initial F.3 READ failure was an outdated Agent image; the final isolated baseline and all restart/reconciliation scenarios passed after correcting that fixture and two confirmed Stream Service recovery defects. Sanitized evidence is append-only at `acceptance-evidence/phase34f3-20261202/evidence.jsonl`. F.1's physical Kafka redelivery gate and F.2's retry/DLT/replay matrix passed in isolated project `phase34f2-20261202123238`. The maintained deployment remains unchanged on internal auth; MediaMTX remains private. Dated prior-phase checkpoint text below is historical.
 
 ### Phase 3.4F.1 — Streaming event idempotency and ordering (2026-12-02)
 
@@ -75,7 +75,17 @@ Streaming lifecycle handling uses current persisted Camera state for REGISTERED/
 
 ### Phase 3.4F.2 — Kafka failure management and safe DLT replay (2026-12-02)
 
-The four scoped lifecycle topics use a bounded one-second retry interval with three retries, then route to the matching `<source>.DLT` topic on the source partition. Runtime acceptance passed retry exhaustion, DLT routing/identity, rejection of unauthorized replay, normal-listener processing after dependency recovery, same-coordinate duplicate replay rejection, stale replay suppression, and continued processing of a later valid event. F.2 is PASS / CLOSED for its documented scope. Replay is an OS-authorized local JavaExec task; it preserves the source record and tenant metadata, runs through normal listener authorization, and writes a protected audit entry. It does not claim exactly-once delivery. Production DLT ACLs, retention and alert rules remain operational deployment requirements; the isolated Compose broker does not configure production policy. F.3 is not started.
+The four scoped lifecycle topics use a bounded one-second retry interval with three retries, then route to the matching `<source>.DLT` topic on the source partition. Runtime acceptance passed retry exhaustion, DLT routing/identity, rejection of unauthorized replay, normal-listener processing after dependency recovery, same-coordinate duplicate replay rejection, stale replay suppression, and continued processing of a later valid event. F.2 is PASS / CLOSED for its documented scope. Replay is an OS-authorized local JavaExec task; it preserves the source record and tenant metadata, runs through normal listener authorization, and writes a protected audit entry. It does not claim exactly-once delivery. Production DLT ACLs, retention and alert rules remain operational deployment requirements; the isolated Compose broker does not configure production policy.
+
+### Phase 3.4F.3 — Stream recovery and reconciliation initial blocked attempt (2026-12-02; superseded)
+
+The first isolated baseline reused an obsolete Agent image and is retained as a failed attempt in the append-only evidence. Its READ 401/playlist 404 did not represent the current E.3 Agent implementation.
+
+### Phase 3.4F.3 — final recovery and reconciliation acceptance (2026-12-03)
+
+**F.3 PASS / CLOSED.** The pre-E.3 Agent image was replaced with the already verified E.5 Agent image; no Agent rebuild or source change was needed. Synthetic MediaMTX environment credentials were regenerated without changing the encryption key. Focused acceptance then confirmed a healthy baseline for two persisted tenant-owned Cameras, scoped READ/PUBLISH credentials and PUBLIC/PRIVATE nonempty HLS segment retrieval.
+
+Runtime: Stream Service restart recovered in 14.58 s without changing pipeline identities or four persisted leases; Agent restart recovered in 20.54 s with identities/leases preserved; a missing pipeline recovered in 9.02 s using the same command identity; three reconciliation samples retained two pipelines/four leases; an Agent pipeline without desired demand was removed within 12 s while the other tenant's pipeline and lease remained; final lease removal left zero pipelines while ownership persisted. A confirmed startup-cleanup bug deleted tenant-owned `LEGACY` leases; deletion is now limited to unowned legacy rows. A confirmed Agent orphan gap was fixed by reconciling Agent inventory against desired leases. Focused tests passed: lease repository 1/1, StreamManager lease class 12/12. All 12 isolated project containers were stopped; volumes/evidence retained, unrelated environments unchanged, free space 28 GiB. See `acceptance-evidence/phase34f3-20261202/evidence.jsonl`. F.4 has not started. Distributed fencing remains deferred absent evidence of concurrent active managers.
 
 ### E.5 resumed runtime update (2026-11-30)
 

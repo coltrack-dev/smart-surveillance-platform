@@ -1,5 +1,20 @@
 # Smart Surveillance Platform — реестр тестов
 
+## Phase 3.4F.3 — Stream recovery and reconciliation (2026-12-03)
+
+- **PASS — READ baseline diagnosis:** F.3 reused the pre-E.3 Ingest Agent image, which ignored per-pipeline `outputProbeUrl` and `requireOutputProbeCredentials`; ffprobe therefore used PUBLISH credentials for READ and MediaMTX correctly returned 401. The E.5-verified Agent image was reused. No Agent source change or image rebuild was required. Synthetic MediaMTX environment credentials were regenerated without replacing the encryption key; persisted ciphertext remained decryptable and its verification hash matched.
+- **PASS — startup lease cleanup regression:** `StreamConsumerLeaseRepositoryTest.restartCleanupRemovesOnlyUnownedLegacyLeases`, 1 JUnit execution, 0 failures/errors/skips. Startup removes only unowned `LEGACY` rows and preserves tenant-owned OIDC leases and Broadcast rows.
+- **PASS — Agent reconciliation behavior:** `StreamManagerLeaseTest`, exact filtered class, 12 executions, 0 failures/errors/skips. Includes removing an Agent pipeline without demand, retaining one with demand, and not stopping pipelines when Agent inventory is unavailable.
+- **PASS — healthy runtime baseline:** two scoped Cameras owned by distinct tenants had exactly one output-ready Agent pipeline each; both had active generation-1 PUBLISH/READ credentials. PUBLIC and authorized PRIVATE HLS master/media playlists and three nonempty segments each returned HTTP 200.
+- **PASS — Stream Service restart:** 14.58 s to convergence, stable command IDs, four lease rows unchanged, and no Agent pipeline restart.
+- **PASS — Agent restart:** 20.54 s to convergence, same two command identities and leases.
+- **PASS — missing pipeline:** recovery in 9.02 s with the same command identity.
+- **PASS — repeated reconciliation:** three samples retained exactly two pipelines and four leases.
+- **PASS — orphan and final-demand cleanup:** a Camera with no demand was removed from the Agent within the 12 s observation bound while the other tenant's pipeline/lease remained. Normal removal of the last demand then left zero Agent pipelines and preserved ownership.
+- **Confirmed corrections:** startup cleanup had deleted every `LEGACY` consumer row, including tenant-owned OIDC leases; it now deletes only rows with no tenant owner. Stream Service lease reconciliation did not inventory Agent pipelines surviving its downtime; it now compares Agent inventory with desired leased Cameras and stops only orphans. Agent inventory errors fail closed and are retried at the next interval.
+- **Secret scan and cleanup:** 12 exact-project container logs (~4.24 MB), retained evidence and synthetic configured secret values were scanned in memory. Corrected scan found zero configured-secret, JWT/Bearer, grant-query or unmasked RTSP-userinfo matches. An initial broad scan's one match was the nonsecret `KEYCLOAK_ADMIN_USERNAME`. The exact 12 containers were stopped; volumes/state/images and evidence were preserved, unrelated environments unchanged, free disk 28 GiB.
+- **Historical failure retained:** the initial old-image READ 401 / HLS 404 and early orphan cleanup failure are preserved in the append-only evidence. No B/C/D/E or F.1/F.2 matrices or full regression suite were repeated. F.4 and distributed fencing were not started.
+
 ## Phase 3.4F.1 — Streaming event duplicate and ordering behavior (2026-12-02)
 
 - **PASS — Camera status handling:** `CameraStatusTenantEventTest`, one filtered Gradle invocation; JUnit XML: 6 executions, 0 failures/errors/skips. Covers persisted tenant ownership, no mutation/publication for equal/older timestamps or a deleted Camera, accepted source event time, and the Camera DB mutation remaining transactional.

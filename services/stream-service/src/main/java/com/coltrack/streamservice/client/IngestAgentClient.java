@@ -9,7 +9,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
+import org.springframework.core.ParameterizedTypeReference;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -88,6 +90,15 @@ public class IngestAgentClient {
         } catch (HttpClientErrorException.NotFound notFound) {
             return Optional.empty();
         }
+    }
+
+    public List<AgentPipelineStatus> list() {
+        List<AgentPipelineStatus> statuses = restClient.get()
+                .uri("/v1/pipelines")
+                .headers(authentication())
+                .retrieve()
+                .body(new ParameterizedTypeReference<>() {});
+        return Objects.requireNonNull(statuses, "ingest agent returned an empty pipeline list");
     }
 
     public AgentPipelineStatus stop(UUID cameraId) {

@@ -1,6 +1,6 @@
 # Phase 3.4 Acceptance Criteria
 
-Phase 3.4A–D and Phase 3.4E.1–E.5: PASS / CLOSED for documented scope. MEDIA-E-01—13 has passing mandatory evidence. Phase 3.4E is closed; Phase 3.4 overall remains open pending 3.4F. The maintained deployment remains on internal authentication. Earlier dated checkpoint tables are preserved as history and the 2026-12-01 final matrix below is authoritative.
+Phase 3.4A–D, E.1–E.5 and F.1–F.3: PASS / CLOSED for documented mandatory scope. MEDIA-E-01—13 has passing mandatory evidence. Phase 3.4 overall remains open pending F.4 and later documented scope. The maintained deployment remains on internal authentication. Earlier dated checkpoint tables are preserved as history; the current F.3 result is recorded below.
 
 Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed. Phase 3.4C: PASS / closed for C.3, C.4 and C.5. Phase 3.4D: PASS / closed for its documented criteria. Phase 3.4E.2: PASS / closed. Phase 3.4E.3: PASS / closed for credential distribution and client integration. Phase 3.4E.4: PASS / CLOSED for isolated maintained-profile rollout and rollback.** C2 AUTH-01—09, C3 ENV-01—10, C4 KAFKA-01—10, C5 WS-01—03, D MEDIA-D-01 and E.2/E.3 evidence remains valid and was reused. Phase 3.4E.5 PASS / closed for documented scope; Phase 3.4E PASS / closed. Overall Phase 3.4 remains open pending 3.4F. The actual maintained deployment and its existing streams were not switched.
 
@@ -11,7 +11,7 @@ Phase 3.4A audit was documentation-only. **Phase 3.4B: PASS / closed. Phase 3.4C
 | Completed mandatory B | AUTH-01—09 plus final missing/malformed/incorrect/retired bearer matrix across start/list/get/stop; pre-extraction rejection; side-effect checks; metrics/HLS protection; health/readiness; legacy behavior; secret redaction | **PASS**; evidence in `acceptance-evidence/phase34b-auth-20261129/evidence.jsonl` |
 | Completed mandatory C | C3 ENV-01—10, C4 KAFKA-01—10, C5 WS-01—03, focused metadata/payload compatibility tests and existing Surveillance global-route compatibility test | **PASS**; prior evidence retained, no C4/C5 matrix repeated |
 | Completed mandatory D | Canonical ownership paths; bounded UUID compatibility; PUBLIC/PRIVATE protected HLS; grant binding/revocation; cross-tenant denial; viewer quota and shared leases; MediaMTX ACL/private ingress | **PASS — MEDIA-D-01**, evidence in `acceptance-evidence/phase34d-20261129/evidence.jsonl` |
-| Pending later phases | Agent/lease restart reconciliation and any justified fencing decision (3.4F.3) | F.1 and F.2 PASS / CLOSED; F.3 not started |
+| Completed later phases | Event idempotency/order, retry/DLT replay, Agent/lease restart reconciliation (3.4F.1—F.3) | **PASS / CLOSED** for documented scope; F.4 not started |
 | Optional / not run | Search/Recording/OpenSearch runtime group; full Surveillance deployment runtime; broad regression, browser and load/stress runs | **NOT RUN**; no scoped B/C gate depends on these runs |
 | Blocked / gated | Public Streaming ingress and production data migration | **NOT APPROVED / NOT RUN**; separate release and migration gates remain |
 
@@ -383,4 +383,35 @@ The existing `lastStatusChangedAt` field is the durable per-Camera watermark and
 | Stale DLT replay and valid follow-up | Older event leaves newer Camera state unchanged; later valid lifecycle event is processed | **PASS** |
 | Actual Kafka redelivery after physical consumer restart (closes remaining F.1 gate) | Uncommitted event observed before SIGKILL; after restart and Kafka's 45-second member timeout the same pending offset is processed and committed | **PASS** |
 
-The DLT operator procedure, ownership and retention/monitoring requirements are documented in [`KAFKA_DLT_OPERATIONS.md`](KAFKA_DLT_OPERATIONS.md). No exactly-once claim is made. **Phase 3.4F.1 and F.2 are PASS / CLOSED** for the documented criteria and evidence at `acceptance-evidence/phase34f2-20261202/`. Production DLT ACLs/retention/alerts remain deployment requirements; the isolated broker did not configure them. F.3 has not started.
+The DLT operator procedure, ownership and retention/monitoring requirements are documented in [`KAFKA_DLT_OPERATIONS.md`](KAFKA_DLT_OPERATIONS.md). No exactly-once claim is made. **Phase 3.4F.1 and F.2 are PASS / CLOSED** for the documented criteria and evidence at `acceptance-evidence/phase34f2-20261202/`. Production DLT ACLs/retention/alerts remain deployment requirements; the isolated broker did not configure them.
+
+## Phase 3.4F.3 initial READ-blocked attempt (2026-12-02; superseded)
+
+| Mandatory scenario | F.3 result | Evidence / disposition |
+|---|---|---|
+| Healthy two-Camera baseline: one output-ready pipeline per active Camera, persisted ownership, scoped credentials, PUBLIC/PRIVATE HLS | **BLOCKED** | MediaMTX had two ready canonical RTSP paths receiving bytes, but Agent output probes received RTSP 401, had no output-ready timestamps, scoped READ readiness was false, and playlist fetches returned 404. |
+| Stream Service restart with active Agent pipelines | NOT RUN | Deferred because baseline was not healthy. |
+| Agent restart with persisted active leases | NOT RUN | Deferred because baseline was not healthy. |
+| Missing pipeline recovery | NOT RUN | Deferred because baseline was not healthy. |
+| Orphan pipeline cleanup | NOT RUN | No fault injection performed. |
+| Repeated reconciliation has no duplicate pipelines or leases | NOT RUN | No stable baseline to compare. |
+| Final desired lease removal cleans up its pipeline | NOT RUN | No final-demand scenario performed. |
+| Recovery uses current scoped credential generation | NOT RUN | Generation-1 credentials were present; output-probe/HLS authorization did not pass. |
+| Other Camera continuity and tenant isolation | PARTIAL / NOT ACCEPTED | Persisted ownership and canonical paths were distinct; sustained continuity through recovery was not measured. |
+
+The failed first baseline and its NOT RUN scenario rows are retained as historical evidence in `acceptance-evidence/phase34f3-20261202/evidence.jsonl`; they are superseded by the final acceptance below.
+
+## Phase 3.4F.3 final Stream recovery and reconciliation (2026-12-03)
+
+| Mandatory scenario | Result | Evidence |
+|---|---|---|
+| Two-tenant scoped output-ready baseline and protected HLS | **PASS** | Two RUNNING pipelines; each PUBLIC/PRIVATE path returned master and media playlists plus three nonempty HTTP 200 segments. |
+| Stream Service restart with active Agent pipelines | **PASS** | Converged in 14.58 s; command identities and four lease rows unchanged; no Agent pipeline restart. |
+| Agent restart with active leases | **PASS** | Converged in 20.54 s; same two identities and leases. |
+| Missing pipeline recovery | **PASS** | Recovered in 9.02 s under the same command identity. |
+| Orphan cleanup | **PASS** | Camera B demand removed while Stream Service was stopped; its Agent pipeline was absent within the 12 s observation bound; Camera A pipeline/lease remained. |
+| Repeated reconciliation | **PASS** | Three samples retained exactly two pipelines and four leases. |
+| Final desired lease removal | **PASS** | Zero Agent pipelines remained; persisted Camera ownership remained. |
+| Current scoped credential generation | **PASS** | Both publishers and output probes used generation-1 PUBLISH/READ credentials bound to their canonical tenant/Camera paths. |
+
+READ 401 cause: the F.3 state initially reused a pre-E.3 Agent image that ignored per-pipeline output-probe credentials and attempted ffprobe with PUBLISH material. The already verified E.5 image corrected the fixture; production Agent code was unchanged. Synthetic MediaMTX credentials were safely regenerated without changing the persisted credential encryption key. Two Stream Service defects were fixed: startup cleanup now deletes only unowned LEGACY leases, and scheduled reconciliation stops Agent pipelines absent from desired leases while preserving existing pipelines if Agent listing is unavailable. Focused tests: repository cleanup 1/1; StreamManager lease class 12/12; all passed. Secret scan: 12 isolated container logs, 4.24 MB, zero configured secret, JWT/Bearer, grant-query or unmasked RTSP userinfo matches; the initial broad scan's only match was the nonsecret Keycloak admin username. All project containers were stopped; volumes and evidence preserved; unrelated environments unchanged; root free space 28 GiB. **F.3 PASS / CLOSED. F.4 not started.**

@@ -45,7 +45,10 @@ public class StreamConsumerLeaseRepository {
     }
 
     public void releaseLegacyLeases() {
-        jdbc.update("DELETE FROM stream_consumer_leases WHERE consumer_type = 'LEGACY'");
+        // Only unowned pre-tenant legacy callers lack durable owner context.
+        // OIDC stream API leases use the same consumer type but are tenant-scoped
+        // and remain authoritative demand across a Stream Service restart.
+        jdbc.update("DELETE FROM stream_consumer_leases WHERE consumer_type = 'LEGACY' AND tenant_id IS NULL");
     }
 
     public boolean hasConsumers(UUID cameraId) {

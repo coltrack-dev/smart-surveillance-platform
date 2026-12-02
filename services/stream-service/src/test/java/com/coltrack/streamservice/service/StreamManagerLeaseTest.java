@@ -5,10 +5,13 @@ import com.coltrack.streamservice.client.dto.CameraConnectionDto;
 import com.coltrack.streamservice.client.dto.CameraDto;
 import com.coltrack.streamservice.client.IngestAgentClient;
 import com.coltrack.streamservice.client.MediaHlsClient;
+import com.coltrack.streamservice.client.dto.agent.AgentPipelineState;
+import com.coltrack.streamservice.client.dto.agent.AgentPipelineStatus;
 import com.coltrack.streamservice.config.IngestAgentProperties;
 import com.coltrack.streamservice.config.RtspStreamProperties;
 import com.coltrack.streamservice.metrics.StreamMetricsService;
 import com.coltrack.streamservice.model.StreamSession;
+import com.coltrack.streamservice.model.StreamConsumerLease;
 import com.coltrack.streamservice.media.MediaCredentialProperties;
 import com.coltrack.streamservice.media.IssuedMediaCredential;
 import com.coltrack.streamservice.media.MediaCredentialAction;
@@ -39,6 +42,7 @@ class StreamManagerLeaseTest {
     private StreamSession active;
     private MediaCredentialProperties mediaCredentialProperties;
     private MediaCredentialService mediaCredentialService;
+    private IngestAgentClient ingestAgentClient;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -47,10 +51,13 @@ class StreamManagerLeaseTest {
         kafka = mock(KafkaTemplate.class);
         mediaCredentialProperties = new MediaCredentialProperties();
         mediaCredentialService = mock(MediaCredentialService.class);
+        ingestAgentClient = mock(IngestAgentClient.class);
+        var ingestProperties = new IngestAgentProperties();
+        ingestProperties.setEnabled(true);
         manager = new StreamManager(
                 mock(CameraClient.class), mock(HlsService.class), kafka,
                 mock(StreamMetricsService.class), mock(RtspStreamProperties.class),
-                mock(IngestAgentProperties.class), mock(IngestAgentClient.class),
+                ingestProperties, ingestAgentClient,
                 mock(MediaHlsClient.class), mock(StreamWebSocketPublisher.class), leases,
                 mediaCredentialProperties, mediaCredentialService);
         Field field = StreamManager.class.getDeclaredField("sessions");
@@ -188,6 +195,36 @@ class StreamManagerLeaseTest {
         verify(leases, never()).releaseAll(any(), any());
         assertSame(active, manager.find(cameraId));
         assertTrue(active.isStopRequested());
+    }
+
+    @Test
+    void reconciliationStopsAgentPipelinesWithoutDesiredLeasesAndPreservesDemandedPipelines() {
+        UUID orphanCamera = UUID.randomUUID();
+        when(leases.findAll()).thenReturn(java.util.List.of(
+                new StreamConsumerLease(cameraId, "broadcast:active", "BROADCAST", UUID.randomUUID())));
+        when(ingestAgentClient.list()).thenReturn(java.util.List.of(
+                agentPipeline(cameraId), agentPipeline(orphanCamera)));
+
+        manager.reconcileLeases();
+
+        verify(ingestAgentClient).stop(orphanCamera);
+        verify(ingestAgentClient, never()).stop(cameraId);
+        assertFalse(active.isStopRequested());
+    }
+
+    @Test
+    void reconciliationKeepsAgentPipelineWhenAgentListingFails() {
+        when(leases.findAll()).thenReturn(java.util.List.of());
+        when(ingestAgentClient.list()).thenThrow(new IllegalStateException("agent unavailable"));
+
+        assertDoesNotThrow(manager::reconcileLeases);
+
+        verify(ingestAgentClient, never()).stop(any());
+    }
+
+    private AgentPipelineStatus agentPipeline(UUID id) {
+        return new AgentPipelineStatus("agent", UUID.randomUUID(), id, AgentPipelineState.RUNNING,
+                123L, 0, null, null, null, System.currentTimeMillis());
     }
 
     @Test

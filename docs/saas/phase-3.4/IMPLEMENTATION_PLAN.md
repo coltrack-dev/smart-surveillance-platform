@@ -89,6 +89,20 @@ F.2 focused common-kafka policy/replay tests and Camera/Stream/WebSocket product
 
 F.2 does not reconcile Agent state against leases after arbitrary restart, add a transactional outbox, or implement distributed fencing. Those are separate F.3 decisions; multi-active-manager fencing is only required if deployment evidence shows concurrent active managers.
 
+#### F.3 — Stream recovery and reconciliation initial blocked checkpoint (2026-12-02; superseded)
+
+**INCOMPLETE / blocked before recovery scenarios.** The isolated maintained-profile baseline created two persisted tenant-owned Cameras, enabled Broadcasts, four demand leases and active generation-1 scoped PUBLISH/READ credentials. MediaMTX reported one ready canonical publisher path per Camera with received bytes. The Agent nevertheless stayed `RECONNECTING`, with RTSP output-probe `DESCRIBE` 401 responses and no output-ready timestamps; scoped READ probes were false and protected PUBLIC/PRIVATE playlist fetches returned 404. No healthy baseline was established, so none of the required restart/reconciliation/cleanup scenarios were run or passed. No F.3 source change or focused test was made. Sanitized evidence: `acceptance-evidence/phase34f3-20261202/evidence.jsonl`.
+
+This checkpoint is historical and is superseded by the confirmed environment cause and F.3 completion below. Distributed fencing remains out of scope absent evidence of concurrent active managers.
+
+#### F.3 — Final recovery and reconciliation result (2026-12-03)
+
+The READ 401 was an isolated deployment-image mismatch: a pre-E.3 Agent image reused the PUBLISH credential for output probing because it did not consume the per-pipeline READ URL/credential fields. Selecting the previously verified E.5 Agent image restored both scoped output probes and actual PUBLIC/PRIVATE HLS segment retrieval; no Agent source changed. Synthetic MediaMTX environment credentials were regenerated without changing the encryption key or invalidating persisted encrypted credential rows.
+
+Runtime acceptance then exposed and corrected two Stream Service defects. Startup now clears only unowned legacy leases, preserving tenant-owned OIDC leases whose consumer type is also `LEGACY`. Scheduled reconciliation now inventories the Ingest Agent and stops pipelines absent from desired leases, while preserving Agent pipelines when listing fails and retrying later.
+
+All mandatory F.3 scenarios passed in the isolated maintained-profile project: healthy two-tenant baseline; Stream Service restart (14.58 s); Agent restart (20.54 s); same-identity missing-pipeline recovery (9.02 s); three repeated reconciliation samples without duplicate pipelines/leases; orphan cleanup within the 12 s observation bound while the unrelated tenant's Camera continued; and final-demand cleanup with ownership retained. Public and authorized Private HLS each returned master/media playlists and three nonempty segments. Focused repository test (1 execution) and StreamManager lease test class (12 executions) passed. Full F.3 runtime evidence and value-free secret scan: `acceptance-evidence/phase34f3-20261202/evidence.jsonl`. **F.3 PASS / CLOSED; F.4 not started.**
+
 ## Preserved-owner policy
 
 An event tenant ID is not authorization. For Camera/Broadcast/Stream mutations, consumers load persisted ownership through the signed internal lookup or tenant-qualified repository and compare/act using that result. V1 claims are checked for consistency but never authorize. Headerless legacy events remain accepted on established compatibility paths; tenant-side effects still require persisted ownership. Forged tenant, missing v1 tenant, deleted/tombstoned and unassigned cases are negative cases. Preserve Surveillance compatibility paths explicitly.

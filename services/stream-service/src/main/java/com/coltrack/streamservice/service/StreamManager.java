@@ -89,7 +89,7 @@ public class StreamManager implements StreamListener {
      */
     private final Map<UUID, StreamSession> sessions = new ConcurrentHashMap<>();
 
-    /** Legacy start/stop callers have no durable owner identity; discard their leases after a process restart. */
+    /** Discard only unowned legacy leases after a process restart; OIDC leases retain persisted tenant ownership. */
     @PostConstruct
     public void clearOrphanedLegacyLeases() {
         leaseRepository.releaseLegacyLeases();
@@ -439,6 +439,19 @@ public class StreamManager implements StreamListener {
             sessions.forEach((cameraId, session) -> {
                 if (!desiredCameras.contains(cameraId) && !session.isStopRequested()) stopWorker(cameraId);
             });
+            if (ingestAgentProperties.isEnabled()) {
+                try {
+                    for (var pipeline : ingestAgentClient.list()) {
+                        UUID cameraId = pipeline.cameraId();
+                        if (cameraId != null && !desiredCameras.contains(cameraId)) {
+                            log.info("Stopping agent pipeline without an active lease camera={}", cameraId);
+                            ingestAgentClient.stop(cameraId);
+                        }
+                    }
+                } catch (RuntimeException agentError) {
+                    log.warn("Could not reconcile orphan ingest-agent pipelines; retrying later", agentError);
+                }
+            }
         } catch (RuntimeException databaseError) {
             log.warn("Stream lease reconciliation failed; retrying later", databaseError);
         }
