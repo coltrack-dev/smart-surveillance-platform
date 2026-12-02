@@ -34,6 +34,7 @@ public interface CameraRepository
                        c.lastError = :reason,
                        c.lastStatusChangedAt = :changedAt
                  where c.id = :cameraId
+                   and (c.lastStatusChangedAt is null or c.lastStatusChangedAt < :changedAt)
             """)
     int updateStatus(
             @Param("cameraId") UUID cameraId,
@@ -49,6 +50,7 @@ public interface CameraRepository
                        c.lastError = :reason,
                        c.lastStatusChangedAt = :changedAt
                  where c.id = :cameraId and c.tenantId = :tenantId
+                   and (c.lastStatusChangedAt is null or c.lastStatusChangedAt < :changedAt)
             """)
     int updateStatus(
             @Param("cameraId") UUID cameraId,

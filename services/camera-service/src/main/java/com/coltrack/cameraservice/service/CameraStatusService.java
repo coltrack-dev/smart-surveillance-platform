@@ -37,6 +37,13 @@ public class CameraStatusService {
 
     @Transactional
     public void updateStatus(UUID cameraId, CameraStatus status, String reason, KafkaEventMetadata sourceMetadata) {
+        updateStatus(cameraId, status, reason, sourceMetadata,
+                sourceMetadata == null ? null : sourceMetadata.createdAt());
+    }
+
+    @Transactional
+    public void updateStatus(UUID cameraId, CameraStatus status, String reason,
+            KafkaEventMetadata sourceMetadata, Instant eventAt) {
 
         CameraEntity camera = cameraRepository.findById(cameraId).orElse(null);
         if (camera == null) return;
@@ -45,7 +52,11 @@ public class CameraStatusService {
         if (sourceMetadata != null && !sourceMetadata.legacy()
                 && (sourceMetadata.tenantId() == null || !java.util.Objects.equals(tenantId, sourceMetadata.tenantId()))) return;
 
-        Instant changedAt = Instant.now();
+        // The domain event's timestamp is the ordering watermark. Kafka headers are
+        // useful fallback metadata for older payload variants, but never override it.
+        Instant changedAt = eventAt != null ? eventAt
+                : sourceMetadata != null && sourceMetadata.createdAt() != null
+                        ? sourceMetadata.createdAt() : Instant.now();
 
         int changed = tenantId == null
                 ? cameraRepository.updateStatus(cameraId, status, reason, changedAt)

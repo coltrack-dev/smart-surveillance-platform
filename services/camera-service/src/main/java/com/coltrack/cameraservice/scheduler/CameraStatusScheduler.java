@@ -88,6 +88,7 @@ public class CameraStatusScheduler {
     ) {
 
         camera.setStatus(CameraStatus.OFFLINE);
+        camera.setLastStatusChangedAt(now);
 
         repository.save(camera);
 

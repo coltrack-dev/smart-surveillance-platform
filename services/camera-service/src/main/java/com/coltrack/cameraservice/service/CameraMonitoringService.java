@@ -36,6 +36,7 @@ public class CameraMonitoringService {
                 );
 
 
+        Instant checkedAt = Instant.now();
         camera.setStatus(
                 online
                         ? CameraStatus.ONLINE
@@ -44,8 +45,9 @@ public class CameraMonitoringService {
 
 
         camera.setLastHeartbeat(
-                Instant.now()
+                checkedAt
         );
+        camera.setLastStatusChangedAt(checkedAt);
 
 
         return repository.save(camera);
@@ -56,8 +58,10 @@ public class CameraMonitoringService {
         CameraEntity camera = repository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         boolean online = checker.check(rtspUrlResolver.resolve(camera));
+        Instant checkedAt = Instant.now();
         camera.setStatus(online ? CameraStatus.ONLINE : CameraStatus.ERROR);
-        camera.setLastHeartbeat(Instant.now());
+        camera.setLastHeartbeat(checkedAt);
+        camera.setLastStatusChangedAt(checkedAt);
         return repository.save(camera);
     }
 

@@ -2,6 +2,7 @@ package com.coltrack.streamservice.service;
 
 import com.coltrack.streamservice.client.CameraClient;
 import com.coltrack.streamservice.client.dto.CameraConnectionDto;
+import com.coltrack.streamservice.client.dto.CameraDto;
 import com.coltrack.streamservice.client.IngestAgentClient;
 import com.coltrack.streamservice.client.MediaHlsClient;
 import com.coltrack.streamservice.config.IngestAgentProperties;
@@ -126,6 +127,25 @@ class StreamManagerLeaseTest {
         verify(leases, times(count)).acquire(eq(cameraId), eq(tenantId), anyString(), eq("TEST"));
         verify(mediaCredentialService, never()).resolveOrCreateActive(any(), any());
         assertSame(active, manager.find(cameraId));
+    }
+
+    @Test
+    void duplicateAutoStartReconciliationReusesPipelineAndStableLeaseIdentity() throws Exception {
+        UUID tenantId = UUID.randomUUID();
+        active.setTenantId(tenantId);
+        Field mode = StreamManager.class.getDeclaredField("securityMode");
+        mode.setAccessible(true);
+        mode.set(manager, "oidc");
+        when(findCameraClient().findById(cameraId, tenantId)).thenReturn(
+                new CameraDto(cameraId, "owned", null, null, "ONLINE", null, null, true));
+
+        manager.reconcileAutoStart(cameraId, tenantId, "camera-correlation", UUID.randomUUID());
+        manager.reconcileAutoStart(cameraId, tenantId, "camera-correlation", UUID.randomUUID());
+
+        verify(leases, times(2)).acquire(cameraId, tenantId,
+                StreamManager.CAMERA_AUTO_START_CONSUMER_ID, StreamManager.CAMERA_AUTO_START_CONSUMER_TYPE);
+        assertSame(active, manager.find(cameraId));
+        assertTrue(sessions.size() == 1);
     }
 
     @Test

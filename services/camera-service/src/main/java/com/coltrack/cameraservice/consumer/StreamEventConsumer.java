@@ -54,7 +54,8 @@ public class StreamEventConsumer {
                     e.cameraId(),
                     CameraStatus.ONLINE,
                     null,
-                    metadata
+                    metadata,
+                    e.startedAt()
             );
 
 
@@ -64,7 +65,8 @@ public class StreamEventConsumer {
                     e.cameraId(),
                     CameraStatus.ONLINE,
                     null,
-                    metadata
+                    metadata,
+                    e.recoveredAt()
             );
 
 
@@ -74,7 +76,8 @@ public class StreamEventConsumer {
                     e.cameraId(),
                     CameraStatus.OFFLINE,
                     null,
-                    metadata
+                    metadata,
+                    e.stoppedAt()
             );
 
 
@@ -84,7 +87,8 @@ public class StreamEventConsumer {
                     e.cameraId(),
                     CameraStatus.ERROR,
                     e.reason(),
-                    metadata
+                    metadata,
+                    e.failedAt()
             );
 
 
@@ -94,7 +98,8 @@ public class StreamEventConsumer {
                     e.cameraId(),
                     CameraStatus.ERROR,
                     "Reconnecting",
-                    metadata
+                    metadata,
+                    e.reconnectingAt()
             );
 
 

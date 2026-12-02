@@ -372,6 +372,8 @@ public class CameraService {
 
         camera.setStatus(com.coltrack.cameraservice.entity.CameraStatus.ONLINE);
 
+        camera.setLastStatusChangedAt(now);
+
         camera.setLastHeartbeat(now);
 
         repository.save(camera);
@@ -392,6 +394,7 @@ public class CameraService {
         CameraEntity camera = findById(id, tenantId);
         Instant now = Instant.now();
         camera.setStatus(CameraStatus.ONLINE);
+        camera.setLastStatusChangedAt(now);
         camera.setLastHeartbeat(now);
         repository.save(camera);
         kafkaTemplate.send(KafkaTopics.CAMERA_HEARTBEAT, id.toString(), new CameraHeartbeatEvent(id, now));

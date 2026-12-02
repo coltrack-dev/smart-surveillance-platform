@@ -356,3 +356,16 @@ Residual limitations: established RTSP sessions survive retirement/revocation un
 ### Current final acceptance disposition (2026-12-01)
 
 The MEDIA-E-08, E-10 and E-13 table rows above supersede the dated PARTIAL/INCOMPLETE observations below them. Failed attempts remain intact in append-only evidence. E.5 and Phase 3.4E are closed only for the listed mandatory scope; optional full Surveillance runtime remains NOT RUN.
+
+## Phase 3.4F.1 — Streaming lifecycle duplicate and ordering acceptance (2026-12-02)
+
+| Requirement | Expected behavior | Evidence / result |
+|---|---|---|
+| Duplicate status delivery | An equal or older per-Camera event timestamp does not mutate status or publish another status snapshot. | `CameraStatusTenantEventTest.duplicateOrOutOfOrderStreamStatusDoesNotMutateOrRepublish`; PostgreSQL committed-redelivery rowcount 0. **PASS** |
+| Out-of-order status | A later source event timestamp wins even when the older event executes after it; the domain event timestamp, not a newer/forged Kafka header timestamp, orders status. | `CameraStatusOrderingPostgresAcceptanceTest.staleAndDuplicateUpdatesCannotOverwriteNewerStateAcrossTransactions`; `StreamEventConsumerOrderingTest`. **PASS** |
+| Transaction interruption | A rolled-back status/watermark update remains eligible for retry; a committed update suppresses redelivery. | PostgreSQL 16.13 independent-transaction acceptance. **PASS** |
+| Deleted Camera lifecycle | Stale REGISTERED/UPDATED events cannot reacquire auto-start after the persisted owner endpoint reports DELETED. | `CameraEventsConsumerTenantTest.staleRegisterAndUpdateAfterDeletionCannotRecreateAutoStartLease`. **PASS** |
+| Repeated external pipeline reconciliation | Repeated auto-start reconciliation uses the same consumer lease and existing Camera-keyed session/pipeline. | `StreamManagerLeaseTest.duplicateAutoStartReconciliationReusesPipelineAndStableLeaseIdentity`; prior shared-lease evidence reused. **PASS** |
+| Tenant isolation | Status writes remain scoped to the persisted Camera tenant; stale lifecycle handling requires the current persisted owner/tombstone. | Existing tenant-ownership checks reused; F.1 status unit tests use the tenant-qualified update. **PASS for focused scope** |
+
+The existing `lastStatusChangedAt` field is the durable per-Camera watermark and is updated atomically with status using a strict conditional update. A separate durable event inbox was not necessary for these state-reconciliation operations. Older and equal-time events are ignored; for distinct events with the same timestamp, the first database update wins. Kafka/DB/WebSocket notification delivery is still at-least-once: snapshots can be repeated, and the current DB/Kafka boundary can lose or duplicate a notification across interruption. This is not an exactly-once guarantee. Actual Kafka broker redelivery after a physical consumer restart was **NOT RUN**. DLT replay, broader Agent/lease restart reconciliation and distributed fencing remain outside F.1; Phase 3.4F remains open.

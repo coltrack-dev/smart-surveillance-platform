@@ -67,7 +67,11 @@ Remaining before public ingress (Phase 3.2 acceptance evidence is complete):
 
 ## Phase 3.4 — Async and media isolation follow-up
 
-**Current status (2026-12-01): Phase 3.4A–D CLOSED; Phase 3.4E.1–E.5 PASS / CLOSED for documented scope. Phase 3.4F NOT STARTED; overall Phase 3.4 remains open pending 3.4F.** The final E.5 MEDIA-E-08, E-10 and E-13 checks passed in the isolated project. Prior evidence is preserved and reused. The maintained deployment remains on internal auth and was not changed; MediaMTX remains private. Dated E.5 checkpoint text below is historical and superseded by the final 2026-12-01 acceptance addendum.
+**Current status (2026-12-02): Phase 3.4A–D CLOSED; Phase 3.4E.1–E.5 PASS / CLOSED for documented scope. Phase 3.4F.1 implementation and focused PostgreSQL acceptance are recorded below; broker-level redelivery after process restart remains NOT RUN, and Phase 3.4F remains OPEN.** The final E.5 MEDIA-E-08, E-10 and E-13 checks passed in the isolated project. Prior evidence is preserved and reused. The maintained deployment remains on internal auth and was not changed; MediaMTX remains private. Dated E.5 checkpoint text below is historical and superseded by the final 2026-12-01 acceptance addendum.
+
+### Phase 3.4F.1 — Streaming event idempotency and ordering (2026-12-02)
+
+Streaming lifecycle handling now uses current persisted Camera state for REGISTERED/UPDATED/DELETED reconciliation and the existing stable lease/Agent command identities for repeated side effects. Camera status writes from stream events use a strict per-Camera source-time watermark in the same conditional database update as status; duplicate or stale events do not mutate status or publish another status snapshot. Status heartbeat, monitoring and timeout writers advance the same watermark. Focused unit tests and an isolated PostgreSQL 16.13 concurrent-update, duplicate-redelivery and rollback test passed. No separate inbox table was needed. The DB/Kafka notification boundary remains at-least-once and is not exactly-once; broker replay after a real consumer process restart was not run. F.1 does not close Phase 3.4F: DLT operational policy/replay, broader Agent/lease restart reconciliation, and the conditional multi-manager fencing decision remain open.
 
 ### E.5 resumed runtime update (2026-11-30)
 

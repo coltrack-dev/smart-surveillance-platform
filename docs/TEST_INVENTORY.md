@@ -1,5 +1,16 @@
 # Smart Surveillance Platform — реестр тестов
 
+## Phase 3.4F.1 — Streaming event duplicate and ordering behavior (2026-12-02)
+
+- **PASS — Camera status handling:** `CameraStatusTenantEventTest`, one filtered Gradle invocation; JUnit XML: 6 executions, 0 failures/errors/skips. Covers persisted tenant ownership, no mutation/publication for equal/older timestamps or a deleted Camera, accepted source event time, and the Camera DB mutation remaining transactional.
+- **PASS — event timestamp propagation:** `StreamEventConsumerOrderingTest.forwardsSourceTimestampSoStatusPersistenceCanRejectRedeliveryAndStaleEvents`, one exact method; 1 execution, 0 failures/errors/skips.
+- **PASS — stale lifecycle events:** `CameraEventsConsumerTenantTest.staleRegisterAndUpdateAfterDeletionCannotRecreateAutoStartLease`, one exact method; 1 execution, 0 failures/errors/skips. Current persisted DELETED tombstone suppresses stale auto-start work.
+- **PASS — repeated reconciliation:** `StreamManagerLeaseTest.duplicateAutoStartReconciliationReusesPipelineAndStableLeaseIdentity`, one exact method; 1 execution, 0 failures/errors/skips. It verifies the stable auto-start lease identity and same active Camera session.
+- **PASS — PostgreSQL ordering/transaction acceptance:** `CameraStatusOrderingPostgresAcceptanceTest.staleAndDuplicateUpdatesCannotOverwriteNewerStateAcrossTransactions`, one exact opt-in method on isolated PostgreSQL 16.13; 1 execution, 0 failures/errors/skips. Independent transactions raced old/new timestamps; newer state won, committed redelivery was a no-op, and rollback left an event eligible for retry. The production tenant-scoped JPQL guard is asserted by the test. The test's synthetic table was removed afterward.
+- **Semantics:** REGISTERED/UPDATED/DELETED are current-state reconciliation requests, deduplicated by authoritative owner/tombstone and stable lease/Agent identities. Stream status DB mutation and `lastStatusChangedAt` watermark are one conditional update; no separate event inbox is required. Notifications remain at-least-once snapshots. No exactly-once guarantee is claimed.
+- **NOT RUN:** actual Kafka broker redelivery after a process restart; full application runtime acceptance; DLT replay; broader Agent-vs-lease restart reconciliation; multi-manager fencing; B/C/D/E matrices; full regression. The PostgreSQL check validates the conditional SQL transaction behavior, not a running Kafka listener stack.
+- Stream Service's first filtered invocation could not clear older `nobody`-owned Gradle result files and therefore executed no test. A task-local Gradle init script redirected results to a fresh Phase 3.4F.1 output directory; the exact test then passed. Existing generated result files were not chmodded or deleted.
+
 ## Phase 3.4E.5 resumed HLS and selective runtime acceptance (2026-11-30)
 
 - **PASS — HLS parser regression:** `MediaHlsClientTest`, one filtered class invocation; JUnit XML: 5 tests, 0 failures, 0 errors, 0 skipped. Covers query-bearing rendition and segment references, credential propagation, bounded legacy alias, external/traversal rejection and nonempty segment readiness. `python3 -m py_compile scripts/phase34-acceptance/phase34e5-rotation.py` also passed after removing a shadowed obsolete helper.

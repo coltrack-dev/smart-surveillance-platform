@@ -52,6 +52,22 @@ Bounded sequence: (E.2) credential state/persistence and fail-closed callback â€
 
 Define topic-specific retry/backoff, DLT creation/retention/alerts/replay ownership; define duplicate/out-of-order handling and add dedupe for non-idempotent side effects. Reconcile durable leases with agent state and test single pipeline through restart. Add distributed fencing only if deployment has multiple active managers.
 
+#### F.1 â€” Streaming lifecycle duplicate and ordering semantics
+
+| In-scope handler / effect | Classification | F.1 handling |
+|---|---|---|
+| Stream Service `CameraEventsConsumer`: REGISTERED/UPDATED reconciliation | Current-state operation; repeated lease acquisition uses the same Camera auto-start consumer key. | Reload current signed Camera ownership/state; reconcile `autoStart`; StreamManager/Agent reuse the Camera-keyed session and stable command identity. |
+| Stream Service `CameraEventsConsumer`: DELETED | Database cleanup and lease release; repeat-safe for the same Camera/tombstone. | Act only on the persisted DELETED tombstone and tenant; repeated Broadcast delete/`releaseAll` is idempotent. |
+| Camera Service `StreamEventConsumer`: stream status | Transactional database state mutation plus status-snapshot publication. | Atomic monotonic status/watermark update suppresses duplicate and stale status mutations/publications; no event inbox table. |
+| WebSocket Camera/Stream listeners | External notification delivery, non-transactional and at-least-once. | Treat events as replace-state snapshots; clients re-read authoritative API state after reconnect. No exactly-once or durable notification deduplication claim. |
+Camera lifecycle events in OIDC Streaming use the signed/current Camera ownership result as authority. REGISTERED and UPDATED are reconciliation requests against the current Camera row, not historical snapshots; they use the stable Camera auto-start consumer/lease identity and Camera-keyed Agent command identity. DELETED is actionable only while the persisted tombstone says DELETED. Repeated acquisition, deletion and lease release therefore reuse or remove the same desired state and do not need a separate event inbox.
+
+Stream lifecycle status events use their domain timestamp (`startedAt`, `recoveredAt`, `stoppedAt`, `failedAt`, or `reconnectingAt`) as a per-Camera ordering watermark. Camera status and `lastStatusChangedAt` are updated by one conditional database statement only when the incoming event timestamp is strictly newer. The existing Camera row is therefore both business state and durable watermark; no separate deduplication table is required. Older and equal-time events are no-ops; if distinct events share an identical timestamp, the first successful database update wins. The same tenant-qualified update enforces persisted ownership. Heartbeat, monitoring and offline-scheduler status writers advance the same watermark so older stream events cannot overwrite their newer observations.
+
+WebSocket status messages are state snapshots, not commands or durable alerts. They remain at-least-once; consumers and clients must apply them as replace-state updates and re-read authoritative API state after reconnect when current state matters. This does not claim exactly-once Kafka/database/WebSocket processing. A notification send may still be duplicated or lost across the existing DB/Kafka boundary; a transactional outbox is not introduced in F.1.
+
+F.1 verification is limited to focused service/consumer tests and an isolated PostgreSQL 16.13 ordering/rollback acceptance. Actual Kafka broker redelivery with a process restart was not run. Remaining F scope: topic retry policy, DLT ownership/retention/alerting/authorized replay, broader Agent-vs-lease restart reconciliation, and the conditional multi-active-manager fencing decision. DLT replay and distributed fencing are not part of F.1.
+
 ## Preserved-owner policy
 
 An event tenant ID is not authorization. For Camera/Broadcast/Stream mutations, consumers load persisted ownership through the signed internal lookup or tenant-qualified repository and compare/act using that result. V1 claims are checked for consistency but never authorize. Headerless legacy events remain accepted on established compatibility paths; tenant-side effects still require persisted ownership. Forged tenant, missing v1 tenant, deleted/tombstoned and unassigned cases are negative cases. Preserve Surveillance compatibility paths explicitly.
