@@ -1,0 +1,28 @@
+# Phase 3.4F.2 only: allow the host-side, operator-authorized replay command
+# to reach this isolated broker. Bind to loopback and retain the internal
+# listener for all application containers.
+services:
+  camera-service:
+    # Bounded DB failure detection makes the F.2 retry/DLT observation finite;
+    # this setting exists only in the isolated acceptance project.
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://streaming-postgres:5432/streaming?socketTimeout=2
+      SPRING_DATASOURCE_HIKARI_CONNECTIONTIMEOUT: "2000"
+  kafka:
+    environment:
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:29094,CONTROLLER://:29093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:${PHASE34_KAFKA_PORT}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+    ports:
+      - "127.0.0.1:${PHASE34_KAFKA_PORT}:29094"
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${PHASE34_APPLICATION_SUBNET}
+  media-auth:
+    ipam:
+      config:
+        - subnet: ${STREAMING_MEDIA_AUTH_SUBNET}

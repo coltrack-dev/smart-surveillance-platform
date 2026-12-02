@@ -18,3 +18,10 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
+
+tasks.register('streamingDltReplay', JavaExec) {
+    group = 'operations'
+    description = 'Replay one authorized, tenant-bound Streaming DLT record through its normal source topic.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.coltrack.kafka.ops.StreamingDltReplay'
+}

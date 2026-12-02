@@ -1,0 +1,48 @@
+{"at": "2026-12-02T12:43:46.558+00:00", "error_type": "HarnessError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "status": "FAILED"}
+{"at": "2026-12-02T12:47:24.449+00:00", "event_id": "bf5003c9-fc8d-4b92-99c5-8cad6556faa6", "project": "phase34f2-20261202123238", "scenario": "F2-BASELINE", "status": "PASSED"}
+{"at": "2026-12-02T12:47:24.449+00:00", "error_type": "HarnessError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "retry exhaustion and DLT routing", "status": "FAILED"}
+{"at": "2026-12-02T12:49:25.164+00:00", "event_id": "3cebf357-c327-4e57-a105-514d0c72162a", "project": "phase34f2-20261202123238", "scenario": "F2-BASELINE", "status": "PASSED"}
+{"at": "2026-12-02T12:49:25.165+00:00", "error_type": "HarnessError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "retry exhaustion and DLT routing", "status": "FAILED"}
+{"at": "2026-12-02T12:51:32.889+00:00", "event_id": "8d65f955-0061-4a6f-b6aa-63bed7210403", "project": "phase34f2-20261202123238", "scenario": "F2-BASELINE", "status": "PASSED"}
+{"at": "2026-12-02T12:51:32.889+00:00", "error_type": "HarnessError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "retry exhaustion and DLT routing", "status": "FAILED"}
+{"at": "2026-12-02T12:57:58.004+00:00", "event_id": "00189cc2-b9c8-4921-b297-56e19394c67f", "project": "phase34f2-20261202123238", "scenario": "F2-BASELINE", "status": "PASSED"}
+{"at": "2026-12-02T12:57:58.004+00:00", "error_type": "KafkaUtilityError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "retry exhaustion and DLT routing", "status": "FAILED"}
+{"at": "2026-12-02T13:00:41.936+00:00", "event_id": "6e43e0a4-6e37-4bf4-9efd-7593d07f4c12", "project": "phase34f2-20261202123238", "scenario": "F2-BASELINE", "status": "PASSED"}
+{"at": "2026-12-02T13:00:41.936+00:00", "dlt_offset": 2, "dlt_partition": 0, "event_id": "45ff1237-94f5-4caf-b914-14532ff8d3c5", "project": "phase34f2-20261202123238", "retries": 3, "scenario": "F2-RETRY-TO-DLT", "status": "PASSED"}
+{"at": "2026-12-02T13:00:41.936+00:00", "exit_code": 1, "project": "phase34f2-20261202123238", "scenario": "F2-UNAUTHORIZED-REPLAY", "status": "PASSED"}
+{"at": "2026-12-02T13:00:41.936+00:00", "error_type": "RuntimeError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "corrected DLT replay and duplicate protection", "status": "FAILED"}
+{"at": "2026-12-02T13:06:55.988+00:00", "event_id": "2c886e05-efee-4bea-a53d-40736fc95230", "project": "phase34f2-20261202123238", "scenario": "F2-BASELINE", "status": "PASSED"}
+{"at": "2026-12-02T13:06:55.988+00:00", "dlt_offset": 0, "dlt_partition": 0, "event_id": "b6341134-7dfe-463f-872b-7355e7a83f25", "project": "phase34f2-20261202123238", "retries": 3, "scenario": "F2-RETRY-TO-DLT", "status": "PASSED"}
+{"at": "2026-12-02T13:06:55.988+00:00", "exit_code": 1, "project": "phase34f2-20261202123238", "scenario": "F2-UNAUTHORIZED-REPLAY", "status": "PASSED"}
+{"at": "2026-12-02T13:06:55.988+00:00", "duplicate_exit_code": 1, "event_id": "b6341134-7dfe-463f-872b-7355e7a83f25", "project": "phase34f2-20261202123238", "scenario": "F2-REPLAY-AND-DUPLICATE", "status": "PASSED"}
+{"at": "2026-12-02T13:06:55.988+00:00", "error_type": "HarnessError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "physical consumer restart redelivery", "status": "FAILED"}
+{"at": "2026-12-02T13:10:30.552+00:00", "event_id": "9c3d396c-b898-44c0-8872-7dc989edfdee", "project": "phase34f2-20261202123238", "scenario": "F2-BASELINE", "status": "PASSED"}
+{"at": "2026-12-02T13:10:30.552+00:00", "dlt_offset": 1, "dlt_partition": 0, "event_id": "42613038-5a88-4de3-a710-26501077f748", "project": "phase34f2-20261202123238", "retries": 3, "scenario": "F2-RETRY-TO-DLT", "status": "PASSED"}
+{"at": "2026-12-02T13:10:30.552+00:00", "exit_code": 1, "project": "phase34f2-20261202123238", "scenario": "F2-UNAUTHORIZED-REPLAY", "status": "PASSED"}
+{"at": "2026-12-02T13:10:30.552+00:00", "duplicate_exit_code": 1, "event_id": "42613038-5a88-4de3-a710-26501077f748", "project": "phase34f2-20261202123238", "scenario": "F2-REPLAY-AND-DUPLICATE", "status": "PASSED"}
+{"at": "2026-12-02T13:10:30.552+00:00", "error_type": "HarnessError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "physical consumer restart redelivery", "status": "FAILED"}
+{"at": "2026-12-02T13:13:11.538+00:00", "event_id": "1476921e-ff71-4237-b1c7-20c6ed7b03b3", "project": "phase34f2-20261202123238", "scenario": "F2-BASELINE", "status": "PASSED"}
+{"at": "2026-12-02T13:13:11.538+00:00", "dlt_offset": 2, "dlt_partition": 0, "event_id": "b51183a3-50d3-4e28-939f-02919b4c8cac", "project": "phase34f2-20261202123238", "retries": 3, "scenario": "F2-RETRY-TO-DLT", "status": "PASSED"}
+{"at": "2026-12-02T13:13:11.538+00:00", "exit_code": 1, "project": "phase34f2-20261202123238", "scenario": "F2-UNAUTHORIZED-REPLAY", "status": "PASSED"}
+{"at": "2026-12-02T13:13:11.538+00:00", "duplicate_exit_code": 1, "event_id": "b51183a3-50d3-4e28-939f-02919b4c8cac", "project": "phase34f2-20261202123238", "scenario": "F2-REPLAY-AND-DUPLICATE", "status": "PASSED"}
+{"at": "2026-12-02T13:13:11.538+00:00", "error_type": "HarnessError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "physical restart: pause database", "status": "FAILED"}
+{"at": "2026-12-02T13:15:03.648+00:00", "event_id": "a6983120-b2f6-4163-a21b-ada7e5a7f92e", "project": "phase34f2-20261202123238", "scenario": "F2-BASELINE", "status": "PASSED"}
+{"at": "2026-12-02T13:15:03.648+00:00", "dlt_offset": 3, "dlt_partition": 0, "event_id": "a76a0976-3946-4c6e-8b93-2028db793449", "project": "phase34f2-20261202123238", "retries": 3, "scenario": "F2-RETRY-TO-DLT", "status": "PASSED"}
+{"at": "2026-12-02T13:15:03.648+00:00", "exit_code": 1, "project": "phase34f2-20261202123238", "scenario": "F2-UNAUTHORIZED-REPLAY", "status": "PASSED"}
+{"at": "2026-12-02T13:15:03.648+00:00", "duplicate_exit_code": 1, "event_id": "a76a0976-3946-4c6e-8b93-2028db793449", "project": "phase34f2-20261202123238", "scenario": "F2-REPLAY-AND-DUPLICATE", "status": "PASSED"}
+{"at": "2026-12-02T13:15:03.648+00:00", "error_type": "HarnessError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "physical restart: pause database", "status": "FAILED"}
+{"at": "2026-12-02T13:17:00.712+00:00", "event_id": "dc7fbc54-03e9-4809-870a-e0cf0e34f626", "project": "phase34f2-20261202123238", "scenario": "F2-BASELINE", "status": "PASSED"}
+{"at": "2026-12-02T13:17:00.712+00:00", "dlt_offset": 4, "dlt_partition": 0, "event_id": "c13d74de-6c45-462a-a6e3-317962135c23", "project": "phase34f2-20261202123238", "retries": 3, "scenario": "F2-RETRY-TO-DLT", "status": "PASSED"}
+{"at": "2026-12-02T13:17:00.712+00:00", "exit_code": 1, "project": "phase34f2-20261202123238", "scenario": "F2-UNAUTHORIZED-REPLAY", "status": "PASSED"}
+{"at": "2026-12-02T13:17:00.712+00:00", "duplicate_exit_code": 1, "event_id": "c13d74de-6c45-462a-a6e3-317962135c23", "project": "phase34f2-20261202123238", "scenario": "F2-REPLAY-AND-DUPLICATE", "status": "PASSED"}
+{"at": "2026-12-02T13:17:00.712+00:00", "error_type": "HarnessError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "physical restart: pause database", "status": "FAILED"}
+{"at": "2026-12-02T13:20:13.868+00:00", "error_type": "RuntimeError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "physical restart: read consumer offset before outage", "status": "FAILED"}
+{"at": "2026-12-02T13:21:08.681+00:00", "error_type": "RuntimeError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "physical restart: read consumer offset before outage", "status": "FAILED"}
+{"at": "2026-12-02T13:22:24.272+00:00", "error_type": "RuntimeError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "physical restart: read consumer offset before outage", "status": "FAILED"}
+{"at": "2026-12-02T13:23:57.378+00:00", "error_type": "RuntimeError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "physical restart: establish committed group offset", "status": "FAILED"}
+{"at": "2026-12-02T13:25:33.870+00:00", "error_type": "HarnessError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "physical restart: start new consumer process", "status": "FAILED"}
+{"at": "2026-12-02T13:27:27.911+00:00", "error_type": "RuntimeError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "physical restart: verify redelivery and commit", "status": "FAILED"}
+{"at": "2026-12-02T13:29:52.903+00:00", "error_type": "RuntimeError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "physical restart: verify offset committed", "status": "FAILED"}
+{"at": "2026-12-02T13:32:05.420+00:00", "error_type": "RuntimeError", "project": "phase34f2-20261202123238", "scenario": "F2-ACCEPTANCE", "stage": "physical restart: verify offset committed", "status": "FAILED"}
+{"at": "2026-12-02T13:43:20.600+00:00", "committed_after_restart": 28, "committed_before_restart": 27, "consumer_group": "camera-service", "event_id": "87493339-e7bd-4a39-a703-fb8503185bc1", "listener_receipts": 19, "project": "phase34f2-20261202123238", "scenario": "F1-PHYSICAL-REDELIVERY", "status": "PASSED"}
+{"at": "2026-12-02T13:43:20.600+00:00", "final_status": "OFFLINE", "newer_event_id": "39006258-b18a-4189-9a75-f8993f353b94", "project": "phase34f2-20261202123238", "scenario": "F2-STALE-REPLAY-AND-FOLLOWUP", "stale_event_id": "04f96dfa-ef81-4d32-95be-b66c4764b79e", "status": "PASSED"}

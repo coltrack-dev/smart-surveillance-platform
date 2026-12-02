@@ -66,7 +66,28 @@ Stream lifecycle status events use their domain timestamp (`startedAt`, `recover
 
 WebSocket status messages are state snapshots, not commands or durable alerts. They remain at-least-once; consumers and clients must apply them as replace-state updates and re-read authoritative API state after reconnect when current state matters. This does not claim exactly-once Kafka/database/WebSocket processing. A notification send may still be duplicated or lost across the existing DB/Kafka boundary; a transactional outbox is not introduced in F.1.
 
-F.1 verification is limited to focused service/consumer tests and an isolated PostgreSQL 16.13 ordering/rollback acceptance. Actual Kafka broker redelivery with a process restart was not run. Remaining F scope: topic retry policy, DLT ownership/retention/alerting/authorized replay, broader Agent-vs-lease restart reconciliation, and the conditional multi-active-manager fencing decision. DLT replay and distributed fencing are not part of F.1.
+F.1 verification includes focused service/consumer tests and isolated PostgreSQL 16.13 ordering/rollback acceptance. The remaining runtime gate passed in F.2: during a transient database outage the Camera listener received an uncommitted `stream.events` record, the process was SIGKILLed, and a restarted process resumed after Kafka's configured 45-second dead-member timeout, reprocessed the pending record and committed the next offset. F.1 is PASS / CLOSED. F.1 does not include DLT replay or distributed fencing.
+
+#### F.2 — Kafka failure management and safe DLT replay
+
+Use the same bounded one-second interval and three retries for the four in-scope topics. No distinct failure-class evidence justified different budgets, and changing the measured C.4 retry behavior would be unnecessary. `StreamingKafkaErrorHandlerConfig` applies an explicit allowlisted policy and routes exhausted records to the matching `<source>.DLT` topic on the original partition. Other application topic policies are unchanged.
+
+| In-scope effect | Failure / duplicate semantics | F.2 treatment |
+|---|---|---|
+| Camera status database mutation | Transactional update plus external notification; replay can repeat after a commit boundary. | Reuse the F.1 per-Camera timestamp predicate and persisted tenant ownership. Database state does not claim an atomic Kafka notification. |
+| Stream Manager lifecycle reconciliation | External Agent commands and durable leases. | Reuse persisted current Camera state, Camera-keyed lease identity and stable Agent command identity; no inbox table. |
+| WebSocket snapshots | Non-transactional at-least-once notifications. | Keep replace-state semantics. Clients re-read authoritative state after reconnect; notifications may repeat. |
+| Operator DLT replay | Broker write is external and may be ambiguous if the operator process stops. | Local OS-authorized task, exact DLT coordinate/event confirmation, append-only protected audit, single-host file lock, one attempt per DLT coordinate, bounded carried replay counter, and manual review for indeterminate outcomes. |
+
+Replay republishes original record bytes and business metadata to the original source topic/partition, then normal listener validation and tenant ownership checks run. Spring DLT transport headers are replaced with a bounded `f2-replay-count` and source coordinate. The tool refuses malformed origin/event metadata, tenantless records, mismatched key/resource IDs, unrelated topics, stale/repeated audit coordinates and replay counts beyond three. `PUBLISHED` is only broker acknowledgement; the operator verifies group offsets, resource state and subsequent DLT status. See `KAFKA_DLT_OPERATIONS.md`.
+
+DLT ownership is assigned to the service owning each consumer. Operational baseline: 30-day per-DLT topic retention; alert on new DLT records/retry exhaustion, growing triage lag/record age and broker storage pressure. The repository's Compose broker does not configure production DLT retention or ACLs, so those remain deployment/operator requirements and are not represented as already configured. DLT ACLs must limit read/write access to the owning service/operator role. Do not alter broker-wide retention.
+
+F.2 focused common-kafka policy/replay tests and Camera/Stream/WebSocket production compilation pass. Isolated Kafka 3.9.1 runtime acceptance passed bounded retry exhaustion and DLT routing; authorized replay after recovery; unauthorized and duplicate replay rejection; physical Camera process restart redelivery; stale replay suppression; and subsequent valid processing. The exact project, retained append-only evidence and historical failed harness attempts are recorded in `ACCEPTANCE_CRITERIA.md`, `RUNTIME_ACCEPTANCE_HARNESS.md` and `acceptance-evidence/phase34f2-20261202/`. C.4 KAFKA-01—10 and unchanged earlier evidence were reused. No complete matrix was repeated. No exactly-once guarantee is claimed.
+
+**F.1 and F.2 disposition:** PASS / CLOSED for their documented scope. Production DLT retention/ACL/alert configuration remains an operations/deployment action and was not changed by the isolated acceptance. Notification side effects remain at-least-once. Agent/lease restart reconciliation and conditional distributed fencing remain outside scope for F.3.
+
+F.2 does not reconcile Agent state against leases after arbitrary restart, add a transactional outbox, or implement distributed fencing. Those are separate F.3 decisions; multi-active-manager fencing is only required if deployment evidence shows concurrent active managers.
 
 ## Preserved-owner policy
 

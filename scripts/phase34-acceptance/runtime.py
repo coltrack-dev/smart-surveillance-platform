@@ -98,6 +98,8 @@ def compose_args(config: dict) -> list[str]:
         args.extend(["-f", str(E4_OVERRIDE)])
     if ROTATION_OVERRIDE.is_file():
         args.extend(["-f", str(ROTATION_OVERRIDE)])
+    if config.get("project", "").startswith("phase34f2-"):
+        args.extend(["-f", str(ROOT / "scripts/phase34-acceptance/compose.f2.override.yml")])
     return args
 
 
@@ -210,7 +212,7 @@ def agent_fingerprint() -> str:
 
 
 def prepare() -> None:
-    if not re.fullmatch(r"phase34c[345]|phase34d|phase34e[45]", PROJECT_PREFIX):
+    if not re.fullmatch(r"phase34c[345]|phase34d|phase34e[45]|phase34f2", PROJECT_PREFIX):
         raise HarnessError("unsupported acceptance project prefix")
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     STATE.chmod(0o700)
@@ -226,6 +228,15 @@ def prepare() -> None:
         for name in ("opensearch", "search", "recording", "recording_db"):
             if name not in config["ports"]:
                 config["ports"][name] = choose_port(used)
+        if PROJECT_PREFIX == "phase34f2":
+            config["ports"].setdefault("kafka", choose_port(used))
+            values = config["env_values"]
+            values["PHASE34_KAFKA_PORT"] = str(config["ports"]["kafka"])
+            values.update({"PHASE34_APPLICATION_SUBNET": "10.251.0.0/24",
+                           "STREAMING_MEDIA_AUTH_SUBNET": "10.251.1.0/29",
+                           "STREAMING_MEDIA_AUTH_MEDIAMTX_IP": "10.251.1.2",
+                           "STREAMING_MEDIA_AUTH_STREAM_SERVICE_IP": "10.251.1.3"})
+            config["env_values"] = values
         values = config["env_values"]
         if PROJECT_PREFIX in {"phase34e4", "phase34e5"}:
             app_subnet = "10.249.0.0/24" if PROJECT_PREFIX == "phase34e5" else "10.248.0.0/24"
@@ -290,6 +301,8 @@ def prepare() -> None:
              "player": choose_port(used), "opensearch": choose_port(used),
              "search": choose_port(used), "recording": choose_port(used),
              "recording_db": choose_port(used)}
+    if PROJECT_PREFIX == "phase34f2":
+        ports["kafka"] = choose_port(used)
     issuer = f"http://localhost:{ports['keycloak']}/realms/streaming"
     values = {
         "STREAMING_DB_ADMIN_PASSWORD": random_secret(),
@@ -354,6 +367,12 @@ def prepare() -> None:
         "PHASE34_USER_A_PASSWORD": random_secret(24),
         "PHASE34_USER_B_PASSWORD": random_secret(24),
     }
+    if PROJECT_PREFIX == "phase34f2":
+        values["PHASE34_KAFKA_PORT"] = str(ports["kafka"])
+        values.update({"PHASE34_APPLICATION_SUBNET": "10.251.0.0/24",
+                       "STREAMING_MEDIA_AUTH_SUBNET": "10.251.1.0/29",
+                       "STREAMING_MEDIA_AUTH_MEDIAMTX_IP": "10.251.1.2",
+                       "STREAMING_MEDIA_AUTH_STREAM_SERVICE_IP": "10.251.1.3"})
     if PROJECT_PREFIX in {"phase34e4", "phase34e5"}:
         app_subnet = "10.249.0.0/24" if PROJECT_PREFIX == "phase34e5" else "10.248.0.0/24"
         media_subnet = "10.249.1.0/29" if PROJECT_PREFIX == "phase34e5" else "10.248.1.0/29"
@@ -387,6 +406,27 @@ def prepare() -> None:
     values.update({"PHASE34_SOURCE_REVISION": "unbuilt", "PHASE34_BUILD_TIMESTAMP": "unbuilt",
                    "PHASE34_WORKTREE_STATUS": "unbuilt"})
     images: dict[str, dict] = {}
+    if PROJECT_PREFIX == "phase34f2":
+        # These two components are unchanged by F.2; Camera, Stream and
+        # WebSocket images are rebuilt independently for the modified handler.
+        reused = {
+            "identity-service": "surveillance/phase34c3-identity-service:00a8c7011829907e",
+            "video-ingest-agent": "surveillance/phase34c3-video-ingest-agent:6e3c8700a5cc808d",
+        }
+        for service, tag in reused.items():
+            image = docker_image_info(tag)
+            if not image:
+                raise HarnessError(f"verified reusable image is unavailable for {service}")
+            suffix = IMAGE_SUFFIX[service]
+            label_digest = image["labels"].get("com.coltrack.acceptance.context-sha256")
+            if not label_digest:
+                raise HarnessError(f"reusable image fingerprint is missing for {service}")
+            values[f"PHASE34_IMAGE_{suffix}"] = tag
+            values[f"PHASE34_CONTEXT_{suffix}"] = label_digest
+            image.update({"service": service, "tag": tag, "context_sha256": label_digest,
+                          "source_revision": image["labels"].get("com.coltrack.acceptance.source-revision"),
+                          "build_action": "reused-verified-image"})
+            images[service] = image
     if PROJECT_PREFIX in {"phase34c4", "phase34c5", "phase34d"}:
         if not BASE_IMAGES_FILE.exists():
             raise HarnessError("verified acceptance image manifest is unavailable for reuse")
@@ -437,8 +477,10 @@ def build(include_optional: bool = False, selected_services: list[str] | None = 
         suffix = IMAGE_SUFFIX[service]
         digest = agent_digest if service == "video-ingest-agent" else context_digest
         values[f"PHASE34_CONTEXT_{suffix}"] = digest
-        family = "phase34e5" if config.get("project", "").startswith("phase34e5-") else (
+        family = "phase34f2" if config.get("project", "").startswith("phase34f2-") else (
+            "phase34e5" if config.get("project", "").startswith("phase34e5-") else (
             "phase34e4" if config.get("project", "").startswith("phase34e4-") else "phase34c3")
+        )
         values[f"PHASE34_IMAGE_{suffix}"] = f"surveillance/{family}-{service}:{digest[:16]}"
     values["PHASE34_SOURCE_REVISION"] = revision
     values["PHASE34_BUILD_TIMESTAMP"] = build_stamp
@@ -1015,9 +1057,9 @@ def recent_camera_log(config: dict, camera_id: str, needle: str, timeout: float 
 
 
 def dlt_observed(config: dict, event_id: str, correlation_id: str | None,
-                 source_offset: int) -> dict:
+                 source_offset: int, timeout_ms: int = 20_000) -> dict:
     # Account for the application's bounded retries and asynchronous DLT publication.
-    observed = read_records(config, "stream.events.DLT", timeout_ms=20000, max_messages=200,
+    observed = read_records(config, "stream.events.DLT", timeout_ms=timeout_ms, max_messages=200,
                             event_id=event_id, correlation_id=correlation_id,
                             allow_application_topics=True)
     if not observed["event_id_matched"] or not observed["correlation_id_matched"]:
