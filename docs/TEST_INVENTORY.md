@@ -1186,3 +1186,17 @@ Added a host-managed Nginx reference config; no proxy service or image was added
 | Real host ingress source firewall, external DNS/certificate, production gateway peer | **NOT RUN — deployment gate** | Local listener was loopback-only; no maintained deployment was exposed. Set and verify exact proxy CIDRs/firewall and repeat at the actual deployment. |
 
 The exact project was stopped after acceptance; its Postgres used tmpfs and no named volumes were created. Synthetic realm/env/log evidence remains in the mode-0700 `/tmp/phase37b-oidc-20261203t` directory; no unrelated resources were changed. No images were built, no application code was changed, and no full regression ran. Historical failed starts and fixture attempts used distinct isolated state directories; their containers/networks were cleaned by the harness and their private synthetic diagnostics remain retained.
+
+## Phase 3.7C — scoped MediaMTX authentication production profile (2026-12-03)
+
+Changed only the opt-in production Compose overlay and rollout documentation; no application code, images, containers, maintained deployment, Surveillance defaults or preview defaults changed. The overlay now explicitly requires the `scoped`/`http` auth pair, preserved media credential key, private subnet and static callback addresses. A production-only rollback overlay switches both services back to `internal` while retaining production network and resource settings. Runbook: `docs/saas/phase-3.7/SCOPED_MEDIA_AUTH_ROLLOUT.md`.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Production merged Compose structure | **PASS** | Synthetic placeholder config resolved matched scoped/HTTP selectors, callback URI and peer, only MediaMTX and Stream attached to the internal auth network, and no MediaMTX/Stream host ports. |
+| Fail-closed Compose prerequisites | **PASS** | Removing each of the encryption key, auth subnet, Stream auth IP or MediaMTX auth IP caused `docker compose config -q` to fail with the corresponding missing required variable. |
+| Stream startup validation | **PASS — reused Phase 3.4E evidence** | Missing/invalid 32-byte key, malformed callback peer and mismatched auth modes fail closed; not repeated. |
+| Actual TLS edge → Gateway → Stream PUBLIC/PRIVATE and hostile encrypted-key runtime | **NOT RUN** | The 3.7B edge fixture used an API recorder and has no running app stack to reuse; actual deployment edge-to-service acceptance remains a gate. Existing 3.4E/3.5 evidence is reused for underlying authorization and URI rejection only. |
+| Real host rollout/rollback, secret provisioning and source boundaries | **NOT RUN — deployment gate** | Maintained deployment and production secrets were not touched; host/network-specific acceptance is pending. |
+
+`docker compose config -q` and `git diff --check` passed with synthetic values. No container operation, image build or regression test was run. Historical 3.4E switch/rollback timings (34.404s/22.108s) are isolated measurements only, not production estimates.

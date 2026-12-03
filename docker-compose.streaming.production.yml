@@ -62,6 +62,16 @@ services:
     pull_policy: always
     cpus: 2.0
     mem_limit: 4g
+    environment:
+      # Production uses the same process-wide mode as Stream Service. The
+      # callback target and exact peer are pinned to the private auth subnet.
+      MTX_AUTHMETHOD: http
+      MTX_AUTHHTTPADDRESS: http://${STREAMING_PRODUCTION_STREAM_AUTH_IP:?Set the Stream Service auth-network address}:8094/internal/media-auth/authorize
+      MTX_AUTHHTTPTIMEOUT: ${STREAMING_MEDIA_AUTH_HTTP_TIMEOUT:-5s}
+    networks: !override
+      default: {}
+      media-auth:
+        ipv4_address: ${STREAMING_PRODUCTION_MEDIAMTX_AUTH_IP:?Set the MediaMTX auth-network address}
     logging: *rotating-logs
 
   video-ingest-agent:
@@ -92,6 +102,16 @@ services:
       BROADCAST_PLAYER_BASE_URL: ${STREAMING_PUBLIC_PLAYER_BASE_URL:?Set the public HTTPS player watch URL}
       CORS_ALLOWED_ORIGIN: ${STREAMING_PUBLIC_PLAYER_ORIGIN:?Set the public HTTPS player origin}
       STREAM_HLS_PROXY_MAX_CONCURRENT_REQUESTS: ${STREAMING_PRODUCTION_HLS_CONCURRENCY:-32}
+      # Keep the application and MediaMTX auth modes paired. Stream Service
+      # fails startup when the encryption key or numeric callback peer is absent.
+      STREAMING_MEDIA_CREDENTIALS_MODE: scoped
+      STREAMING_MEDIAMTX_AUTH_METHOD: http
+      STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY: ${STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY:?Set the preserved 32-byte media credential encryption key}
+      STREAMING_MEDIA_CREDENTIALS_CALLBACK_PEER_ADDRESS: ${STREAMING_PRODUCTION_MEDIAMTX_AUTH_IP:?Set the MediaMTX auth-network address}
+    networks: !override
+      default: {}
+      media-auth:
+        ipv4_address: ${STREAMING_PRODUCTION_STREAM_AUTH_IP:?Set the Stream Service auth-network address}
     logging: *rotating-logs
 
   identity-service:
@@ -148,3 +168,12 @@ services:
     ports: !override
       - "127.0.0.1:${BROADCAST_PLAYER_PORT:-5173}:80"
     logging: *rotating-logs
+
+networks:
+  # Override the preview subnet defaults in the production profile. Keep this
+  # network internal and attach only MediaMTX and Stream Service to it.
+  media-auth: !override
+    internal: true
+    ipam:
+      config: !override
+        - subnet: ${STREAMING_PRODUCTION_MEDIA_AUTH_SUBNET:?Set a non-overlapping private media-auth subnet}

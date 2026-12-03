@@ -1,0 +1,12 @@
+# Emergency rollback companion for docker-compose.streaming.production.yml.
+# Use only during a coordinated maintenance/reconnect window after restoring
+# the required production environment and confirming the legacy principals.
+services:
+  mediamtx:
+    environment:
+      MTX_AUTHMETHOD: internal
+
+  stream-service:
+    environment:
+      STREAMING_MEDIA_CREDENTIALS_MODE: internal
+      STREAMING_MEDIAMTX_AUTH_METHOD: internal
