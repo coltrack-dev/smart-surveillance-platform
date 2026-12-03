@@ -1,0 +1,139 @@
+# Opt-in production configuration overlay for a single-host Streaming pilot.
+# Keep domains, secrets, source-boundary addresses and realm configuration in
+# the deployment environment; this file contains no deployment credentials.
+# Pilot limiter defaults account for 25 viewers behind a shared egress IP.
+# Raise only with matching acceptance: target admission/grant/release 4 rps
+# with burst 120 and HLS 180 rps/burst 300; stress admission/grant/release 8/240
+# and HLS 360 rps/burst 600.
+x-rotating-logs: &rotating-logs
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  streaming-postgres:
+    image: ${STREAMING_PRODUCTION_POSTGRES_IMAGE:?Set the immutable PostgreSQL image digest}
+    pull_policy: always
+    cpus: 4.0
+    mem_limit: 4g
+    logging: *rotating-logs
+
+  keycloak-postgres:
+    image: ${STREAMING_PRODUCTION_POSTGRES_IMAGE:?Set the immutable PostgreSQL image digest}
+    pull_policy: always
+    cpus: 2.0
+    mem_limit: 2g
+    logging: *rotating-logs
+
+  keycloak:
+    image: ${STREAMING_PRODUCTION_KEYCLOAK_IMAGE:?Set the immutable Keycloak image digest}
+    pull_policy: always
+    command: ["start", "--import-realm"]
+    cpus: 2.0
+    mem_limit: 2g
+    environment:
+      KC_HOSTNAME_STRICT: "true"
+      KC_PROXY_HEADERS: xforwarded
+    volumes:
+      - ${KEYCLOAK_REALM_IMPORT_FILE:?Set a production Keycloak realm export}:/opt/keycloak/data/import/realm-streaming.json:ro
+    logging: *rotating-logs
+
+  kafka:
+    image: ${STREAMING_PRODUCTION_KAFKA_IMAGE:?Set the immutable Kafka image digest}
+    pull_policy: always
+    cpus: 2.0
+    mem_limit: 2g
+    logging: *rotating-logs
+
+  playback-rate-limiter:
+    image: ${STREAMING_PRODUCTION_REDIS_IMAGE:?Set the immutable Redis image digest}
+    pull_policy: always
+    cpus: 1.0
+    mem_limit: 256m
+    logging: *rotating-logs
+
+  mediamtx:
+    image: ${STREAMING_PRODUCTION_MEDIAMTX_IMAGE:?Set the immutable MediaMTX image digest}
+    pull_policy: always
+    cpus: 2.0
+    mem_limit: 4g
+    logging: *rotating-logs
+
+  video-ingest-agent:
+    image: ${STREAMING_PRODUCTION_AGENT_IMAGE:?Set the immutable Ingest Agent image digest}
+    pull_policy: always
+    cpus: 12.0
+    mem_limit: 16g
+    environment:
+      AGENT_MAX_PIPELINES: ${STREAMING_PRODUCTION_MAX_PIPELINES:-10}
+    logging: *rotating-logs
+
+  camera-service:
+    image: ${STREAMING_PRODUCTION_CAMERA_IMAGE:?Set the immutable Camera Service image digest}
+    pull_policy: always
+    cpus: 1.0
+    mem_limit: 1g
+    environment:
+      IDENTITY_QUOTAS_DEFAULT_PLAN: ${STREAMING_PRODUCTION_DEFAULT_PLAN:-PRO}
+    logging: *rotating-logs
+
+  stream-service:
+    image: ${STREAMING_PRODUCTION_STREAM_IMAGE:?Set the immutable Stream Service image digest}
+    pull_policy: always
+    cpus: 4.0
+    mem_limit: 4g
+    environment:
+      IDENTITY_QUOTAS_DEFAULT_PLAN: ${STREAMING_PRODUCTION_DEFAULT_PLAN:-PRO}
+      BROADCAST_PLAYER_BASE_URL: ${STREAMING_PUBLIC_PLAYER_BASE_URL:?Set the public HTTPS player watch URL}
+      CORS_ALLOWED_ORIGIN: ${STREAMING_PUBLIC_PLAYER_ORIGIN:?Set the public HTTPS player origin}
+      STREAM_HLS_PROXY_MAX_CONCURRENT_REQUESTS: ${STREAMING_PRODUCTION_HLS_CONCURRENCY:-32}
+    logging: *rotating-logs
+
+  identity-service:
+    image: ${STREAMING_PRODUCTION_IDENTITY_IMAGE:?Set the immutable Identity Service image digest}
+    pull_policy: always
+    cpus: 1.0
+    mem_limit: 1g
+    environment:
+      IDENTITY_QUOTAS_DEFAULT_PLAN: ${STREAMING_PRODUCTION_DEFAULT_PLAN:-PRO}
+      IDENTITY_INVITATIONS_PUBLIC_BASE_URL: ${STREAMING_PUBLIC_PLAYER_ORIGIN:?Set the public HTTPS player origin}
+    logging: *rotating-logs
+
+  websocket-service:
+    image: ${STREAMING_PRODUCTION_WEBSOCKET_IMAGE:?Set the immutable WebSocket Service image digest}
+    pull_policy: always
+    cpus: 1.0
+    mem_limit: 1g
+    environment:
+      APP_WEBSOCKET_ALLOWED_ORIGINS: ${STREAMING_PUBLIC_PLAYER_ORIGIN:?Set the public HTTPS player origin}
+    logging: *rotating-logs
+
+  camera-gateway:
+    image: ${STREAMING_PRODUCTION_GATEWAY_IMAGE:?Set the immutable Gateway image digest}
+    pull_policy: always
+    cpus: 2.0
+    mem_limit: 1g
+    environment:
+      CORS_ALLOWED_ORIGIN: ${STREAMING_PUBLIC_PLAYER_ORIGIN:?Set the public HTTPS player origin}
+      STREAMING_RATE_LIMIT_SESSION_ADMISSION_REPLENISH_PER_SECOND: ${STREAMING_PRODUCTION_ADMISSION_RPS:-1.0}
+      STREAMING_RATE_LIMIT_SESSION_ADMISSION_BURST_CAPACITY: ${STREAMING_PRODUCTION_ADMISSION_BURST:-30}
+      STREAMING_RATE_LIMIT_GRANT_ISSUANCE_RENEWAL_REPLENISH_PER_SECOND: ${STREAMING_PRODUCTION_GRANT_RPS:-1.0}
+      STREAMING_RATE_LIMIT_GRANT_ISSUANCE_RENEWAL_BURST_CAPACITY: ${STREAMING_PRODUCTION_GRANT_BURST:-30}
+      STREAMING_RATE_LIMIT_SESSION_RELEASE_REPLENISH_PER_SECOND: ${STREAMING_PRODUCTION_RELEASE_RPS:-1.0}
+      STREAMING_RATE_LIMIT_SESSION_RELEASE_BURST_CAPACITY: ${STREAMING_PRODUCTION_RELEASE_BURST:-30}
+      STREAMING_RATE_LIMIT_HLS_REPLENISH_PER_SECOND: ${STREAMING_PRODUCTION_HLS_RPS:-50.0}
+      STREAMING_RATE_LIMIT_HLS_BURST_CAPACITY: ${STREAMING_PRODUCTION_HLS_BURST:-75}
+    logging: *rotating-logs
+
+  broadcast-player:
+    image: ${STREAMING_PRODUCTION_PLAYER_IMAGE:?Set the immutable player image digest}
+    pull_policy: always
+    cpus: 0.5
+    mem_limit: 256m
+    build:
+      args:
+        VITE_API_URL: ${STREAMING_PUBLIC_API_URL:?Set the public HTTPS API URL for the player build}
+        VITE_OIDC_ISSUER_URI: ${STREAMING_OIDC_ISSUER_URI:?Set the public HTTPS OIDC issuer URL}
+        VITE_OIDC_REDIRECT_URI: ${STREAMING_OIDC_REDIRECT_URI:?Set the public HTTPS OIDC redirect URI}
+    logging: *rotating-logs

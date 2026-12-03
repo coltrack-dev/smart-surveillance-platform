@@ -58,9 +58,9 @@ services:
       KC_HOSTNAME_STRICT: "false"
       KC_HEALTH_ENABLED: "true"
     volumes:
-      - ./docker/keycloak/realm-streaming-dev.json:/opt/keycloak/data/import/realm-streaming-dev.json:ro
+      - ./docker/keycloak/realm-streaming-dev.json:/opt/keycloak/data/import/realm-streaming.json:ro
     ports:
-      - "127.0.0.1:${KEYCLOAK_PORT:-8180}:8080"
+      - "${STREAMING_KEYCLOAK_BIND_ADDRESS:-127.0.0.1}:${KEYCLOAK_PORT:-8180}:8080"
     depends_on:
       keycloak-postgres:
         condition: service_healthy
