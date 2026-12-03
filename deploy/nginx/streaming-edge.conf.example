@@ -1,0 +1,124 @@
+# Host-managed Nginx reference edge for the single-host production profile.
+# Replace the example names and certificate paths in the deployment environment.
+# The Gateway, player and Keycloak host ports must remain bound to loopback.
+# If an external load balancer is added in front, configure Nginx real_ip only
+# for that load balancer's exact source CIDRs before using $remote_addr below.
+
+worker_processes auto;
+pid /run/nginx.pid;
+
+events {
+    worker_connections 2048;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    server_tokens off;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # Query-free and referrer-free. Do not replace $uri with $request or
+    # $request_uri: playback grants can be present in query parameters.
+    log_format streaming_privacy_safe '$remote_addr [$time_local] '
+        '"$request_method $uri $server_protocol" $status $body_bytes_sent '
+        'rt=$request_time ua="$http_user_agent"';
+    access_log /var/log/nginx/streaming-access.log streaming_privacy_safe;
+
+    map $http_upgrade $connection_upgrade {
+        default upgrade;
+        ''      close;
+    }
+
+    # Unknown Host values never reach an application service.
+    server {
+        listen 443 ssl default_server;
+        server_name _;
+        ssl_certificate     /etc/nginx/tls/streaming/fullchain.pem;
+        ssl_certificate_key /etc/nginx/tls/streaming/privatekey.pem;
+        return 421;
+    }
+
+    # Public player SPA. The player itself serves only static assets and the SPA.
+    server {
+        listen 443 ssl;
+        server_name watch.example.invalid;
+        ssl_certificate     /etc/nginx/tls/streaming/fullchain.pem;
+        ssl_certificate_key /etc/nginx/tls/streaming/privatekey.pem;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy no-referrer always;
+
+        location / {
+            proxy_pass http://127.0.0.1:5173;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-Host $host;
+            proxy_set_header X-Forwarded-Port 443;
+            proxy_set_header Forwarded "";
+            proxy_set_header X-Forwarded-Prefix "";
+        }
+    }
+
+    # Playback API. This edge intentionally exposes only public Broadcast
+    # session lifecycle and safe media references. Management and all other
+    # Gateway routes remain private; Gateway authorization remains authoritative.
+    server {
+        listen 443 ssl;
+        server_name api.example.invalid;
+        ssl_certificate     /etc/nginx/tls/streaming/fullchain.pem;
+        ssl_certificate_key /etc/nginx/tls/streaming/privatekey.pem;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy no-referrer always;
+
+        # Explicit internal, direct-media, actuator, metrics and acceptance
+        # denials provide an edge boundary even if Gateway routing changes.
+        location ~* ^/(?:media-hls|hls|ws|internal|actuator|metrics|prometheus|acceptance|v3)(?:/|$) {
+            return 404;
+        }
+
+        # OIDC public Broadcast admission and release. Gateway retains method,
+        # PUBLIC/PRIVATE and quota checks. OPTIONS is needed for browser CORS.
+        location ~ ^/api/playback/[A-Za-z0-9-]+/session$ {
+            if ($request_method !~ ^(POST|DELETE|OPTIONS)$) { return 405; }
+            proxy_pass http://127.0.0.1:8081;
+            include /etc/nginx/snippets/streaming-forwarded-headers.conf;
+        }
+
+        # The Stream Service's safe-reference validator remains authoritative.
+        location ~ ^/broadcast-play/[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ {
+            if ($request_method !~ ^(GET|OPTIONS)$) { return 405; }
+            proxy_pass http://127.0.0.1:8081;
+            include /etc/nginx/snippets/streaming-forwarded-headers.conf;
+        }
+
+        # No metadata, management, legacy token, WebSocket or arbitrary API path.
+        location / { return 404; }
+    }
+
+    # Keycloak public protocol resources only. Admin, health, metrics and other
+    # management paths are not exposed. Realm/client scope is still enforced by
+    # Keycloak; use a production realm with exact HTTPS redirect/origin values.
+    server {
+        listen 443 ssl;
+        server_name id.example.invalid;
+        ssl_certificate     /etc/nginx/tls/streaming/fullchain.pem;
+        ssl_certificate_key /etc/nginx/tls/streaming/privatekey.pem;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy no-referrer always;
+
+        location ^~ /realms/streaming/ {
+            proxy_pass http://127.0.0.1:8180;
+            include /etc/nginx/snippets/streaming-forwarded-headers.conf;
+        }
+        location ^~ /resources/ {
+            proxy_pass http://127.0.0.1:8180;
+            include /etc/nginx/snippets/streaming-forwarded-headers.conf;
+        }
+        location / { return 404; }
+    }
+}
