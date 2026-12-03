@@ -40,6 +40,16 @@ Focused acceptance for the supported Gateway edge and Stream Service OIDC route 
 
 # Smart Surveillance Platform — реестр тестов
 
+## Phase 3.5C — HLS upstream resource protection (2026-12-03)
+
+- **PASS — bounded proxy reads and failures:** `BroadcastPlaybackHttpIsolationTest`, 14 executions, 0 failures/errors/skips. Covers valid playlist/segment proxying, redirect denial, over-limit Content-Length and chunked bodies, slow upstream timeout, and permit recovery after oversize, timeout and client cancellation. The fixtures use isolated loopback HTTP servers.
+- **PASS — upstream concurrency:** `BroadcastPlaybackControllerTest`, 5 executions, 0 failures/errors/skips. All 32 configured permits were occupied, the next request was rejected, and a subsequent request succeeded after release. Its loopback fixture now uses a concurrent server executor so the test exercises the controller semaphore.
+- **PASS — readiness-client reads:** `MediaHlsClientTest`, 5 executions, 0 failures/errors/skips; bounded HLS playlist and segment readiness behavior.
+- **REUSED — authorization and grants:** Phase 3.2D PUBLIC/PRIVATE HLS authorization, grant enforcement/propagation and Phase 3.3C.3 viewer-session/quota lifecycle evidence. These acceptance matrices were not repeated.
+- **NOT RUN:** full regression, maintained deployment/MediaMTX runtime, load/soak, multi-replica aggregate concurrency, and deployment bitrate/segment-size qualification. No containers were started and no images were rebuilt.
+
+**Initial attempt:** the first concurrency fixture used HttpServer's single-thread executor and could not have 32 handlers blocked upstream simultaneously. The fixture now uses a cached worker pool; the focused class passed with the corrected setup. No application behavior was changed to accommodate the fixture.
+
 ## Phase 3.4F.3 — Stream recovery and reconciliation (2026-12-03)
 
 - **PASS — READ baseline diagnosis:** F.3 reused the pre-E.3 Ingest Agent image, which ignored per-pipeline `outputProbeUrl` and `requireOutputProbeCredentials`; ffprobe therefore used PUBLISH credentials for READ and MediaMTX correctly returned 401. The E.5-verified Agent image was reused. No Agent source change or image rebuild was required. Synthetic MediaMTX environment credentials were regenerated without replacing the encryption key; persisted ciphertext remained decryptable and its verification hash matched.

@@ -1,6 +1,8 @@
 package com.coltrack.streamservice.controller;
 
 import com.coltrack.streamservice.config.BroadcastProperties;
+import com.coltrack.streamservice.config.HlsProxyProperties;
+import com.coltrack.streamservice.config.RestClientConfig;
 import com.coltrack.streamservice.model.Broadcast;
 import com.coltrack.streamservice.model.BroadcastVisibility;
 import com.coltrack.streamservice.security.BroadcastRateLimiter;
@@ -23,6 +25,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.net.InetSocketAddress;
+import com.sun.net.httpserver.HttpServer;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -69,7 +73,6 @@ class BroadcastPlaybackControllerTest {
     }
 
     @Test
-    @SuppressWarnings({"rawtypes", "unchecked"})
     void capsConcurrentUpstreamRequestsAt32AndReleasesSlotsAfterCompletion() throws Exception {
         UUID publicId = UUID.randomUUID();
         Broadcast broadcast = new Broadcast(UUID.randomUUID(), UUID.randomUUID(), publicId,
@@ -79,27 +82,29 @@ class BroadcastPlaybackControllerTest {
 
         CountDownLatch enteredUpstream = new CountDownLatch(32);
         CountDownLatch releaseUpstream = new CountDownLatch(1);
-        RestClient.Builder builder = mock(RestClient.Builder.class);
-        RestClient client = mock(RestClient.class);
-        RestClient.RequestHeadersUriSpec uriSpec = mock(RestClient.RequestHeadersUriSpec.class);
-        RestClient.RequestHeadersSpec headersSpec = mock(RestClient.RequestHeadersSpec.class);
-        RestClient.ResponseSpec responseSpec = mock(RestClient.ResponseSpec.class);
+        HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ExecutorService upstreamWorkers = Executors.newCachedThreadPool();
+        upstream.setExecutor(upstreamWorkers);
+        upstream.createContext("/", exchange -> {
+            enteredUpstream.countDown();
+            try {
+                if (!releaseUpstream.await(10, TimeUnit.SECONDS)) return;
+                byte[] body = new byte[]{1, 2, 3};
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                exchange.close();
+            }
+        });
+        upstream.start();
         BroadcastProperties properties = new BroadcastProperties();
-        properties.setMediaHlsBaseUrl("http://mediamtx");
+        properties.setMediaHlsBaseUrl("http://127.0.0.1:" + upstream.getAddress().getPort());
         properties.setMediaReadUsername("reader");
         properties.setMediaReadPassword("read-secret");
-
-        when(builder.baseUrl(anyString())).thenReturn(builder);
-        when(builder.build()).thenReturn(client);
-        when(client.get()).thenReturn(uriSpec);
-        when(uriSpec.uri(anyString(), any(), any())).thenReturn(headersSpec);
-        when(headersSpec.headers(any())).thenReturn(headersSpec);
-        when(headersSpec.retrieve()).thenReturn(responseSpec);
-        when(responseSpec.body(byte[].class)).thenAnswer(invocation -> {
-            enteredUpstream.countDown();
-            if (!releaseUpstream.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("timed out waiting to release test response");
-            return new byte[]{1, 2, 3};
-        });
+        HlsProxyProperties hls = new HlsProxyProperties();
+        RestClient.Builder builder = new RestClientConfig().broadcastPlaybackRestClientBuilder(hls);
 
         BroadcastPlaybackController controller = new BroadcastPlaybackController(
                 service, properties, new BroadcastRateLimiter(), builder,
@@ -122,6 +127,8 @@ class BroadcastPlaybackControllerTest {
         } finally {
             releaseUpstream.countDown();
             workers.shutdownNow();
+            upstream.stop(0);
+            upstreamWorkers.shutdownNow();
         }
     }
 

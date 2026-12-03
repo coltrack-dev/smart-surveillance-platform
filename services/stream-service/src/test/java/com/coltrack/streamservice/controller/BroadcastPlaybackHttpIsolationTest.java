@@ -2,6 +2,7 @@ package com.coltrack.streamservice.controller;
 
 import com.coltrack.identity.security.TenantAuthorization;
 import com.coltrack.streamservice.config.BroadcastProperties;
+import com.coltrack.streamservice.config.HlsProxyProperties;
 import com.coltrack.streamservice.config.RestClientConfig;
 import com.coltrack.streamservice.client.CameraClient;
 import com.coltrack.streamservice.model.Broadcast;
@@ -26,11 +27,18 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
+import java.time.Duration;
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.*;
@@ -248,7 +256,8 @@ class BroadcastPlaybackHttpIsolationTest {
             properties.setMediaHlsBaseUrl("http://127.0.0.1:" + source.getAddress().getPort());
             properties.setMediaReadUsername("private-reader");
             properties.setMediaReadPassword("private-media-secret");
-            RestClient.Builder clientBuilder = new RestClientConfig().broadcastPlaybackRestClientBuilder();
+            RestClient.Builder clientBuilder = new RestClientConfig()
+                    .broadcastPlaybackRestClientBuilder(new HlsProxyProperties());
             MockMvc mvc = mvc(service, properties, clientBuilder);
 
             mvc.perform(get("/broadcast-play/{id}/index.m3u8", publicId).param("token", validGrant))
@@ -259,6 +268,152 @@ class BroadcastPlaybackHttpIsolationTest {
         } finally {
             source.stop(0);
             target.stop(0);
+        }
+    }
+
+    @Test
+    void oversizedContentLengthIsRejectedAndPermitIsReleased() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        upstream.createContext("/", exchange -> {
+            byte[] body = requests.incrementAndGet() == 1 ? new byte[65] : "ok".getBytes();
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        upstream.start();
+        try {
+            ProxyFixture fixture = proxyFixture(upstream, Duration.ofSeconds(2));
+            fixture.mvc().perform(get("/broadcast-play/{id}/segment.ts", fixture.publicId())
+                            .param("token", fixture.token()))
+                    .andExpect(status().isBadGateway());
+            fixture.mvc().perform(get("/broadcast-play/{id}/segment.ts", fixture.publicId())
+                            .param("token", fixture.token()))
+                    .andExpect(status().isOk()).andExpect(content().string("ok"));
+        } finally {
+            upstream.stop(0);
+        }
+    }
+
+    @Test
+    void oversizedChunkedResponseIsRejectedAndPermitIsReleased() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        upstream.createContext("/", exchange -> {
+            byte[] body = requests.incrementAndGet() == 1 ? new byte[65] : "ok".getBytes();
+            exchange.sendResponseHeaders(200, 0); // Chunked response without Content-Length.
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        upstream.start();
+        try {
+            ProxyFixture fixture = proxyFixture(upstream, Duration.ofSeconds(2));
+            fixture.mvc().perform(get("/broadcast-play/{id}/segment.ts", fixture.publicId())
+                            .param("token", fixture.token()))
+                    .andExpect(status().isBadGateway());
+            fixture.mvc().perform(get("/broadcast-play/{id}/segment.ts", fixture.publicId())
+                            .param("token", fixture.token()))
+                    .andExpect(status().isOk()).andExpect(content().string("ok"));
+        } finally {
+            upstream.stop(0);
+        }
+    }
+
+    @Test
+    void slowUpstreamTimesOutAndPermitIsReleased() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ExecutorService upstreamWorkers = Executors.newCachedThreadPool();
+        upstream.setExecutor(upstreamWorkers);
+        upstream.createContext("/", exchange -> {
+            if (requests.incrementAndGet() == 1) {
+                try {
+                    exchange.sendResponseHeaders(200, 0);
+                    exchange.getResponseBody().write(1);
+                    exchange.getResponseBody().flush();
+                    Thread.sleep(800);
+                    exchange.getResponseBody().write(2);
+                } catch (IOException | InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    exchange.close();
+                }
+            } else {
+                byte[] body = "ok".getBytes();
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+                exchange.close();
+            }
+        });
+        upstream.start();
+        try {
+            ProxyFixture fixture = proxyFixture(upstream, Duration.ofMillis(250));
+            fixture.mvc().perform(get("/broadcast-play/{id}/segment.ts", fixture.publicId())
+                            .param("token", fixture.token()))
+                    .andExpect(status().isGatewayTimeout());
+            fixture.mvc().perform(get("/broadcast-play/{id}/segment.ts", fixture.publicId())
+                            .param("token", fixture.token()))
+                    .andExpect(status().isOk()).andExpect(content().string("ok"));
+        } finally {
+            upstream.stop(0);
+            upstreamWorkers.shutdownNow();
+        }
+    }
+
+    @Test
+    void cancelledClientRequestReleasesUpstreamPermit() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        CountDownLatch firstRequestStarted = new CountDownLatch(1);
+        HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ExecutorService upstreamWorkers = Executors.newCachedThreadPool();
+        upstream.setExecutor(upstreamWorkers);
+        upstream.createContext("/", exchange -> {
+            if (requests.incrementAndGet() == 1) {
+                firstRequestStarted.countDown();
+                try {
+                    Thread.sleep(5_000);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    exchange.close();
+                }
+            } else {
+                byte[] body = "ok".getBytes();
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+                exchange.close();
+            }
+        });
+        upstream.start();
+        ExecutorService caller = Executors.newSingleThreadExecutor();
+        try {
+            ProxyFixture fixture = proxyFixture(upstream, Duration.ofSeconds(8));
+            Future<?> pending = caller.submit(() -> {
+                try {
+                    fixture.mvc().perform(get("/broadcast-play/{id}/segment.ts", fixture.publicId())
+                            .param("token", fixture.token()));
+                } catch (Exception ignored) {
+                    // Cancellation interrupts the in-flight MVC request.
+                }
+            });
+            assertTrue(firstRequestStarted.await(3, TimeUnit.SECONDS));
+            pending.cancel(true);
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            org.springframework.test.web.servlet.MvcResult result = null;
+            while (System.nanoTime() < deadline) {
+                result = fixture.mvc().perform(get("/broadcast-play/{id}/segment.ts", fixture.publicId())
+                                .param("token", fixture.token()))
+                        .andReturn();
+                if (result.getResponse().getStatus() != 429) break;
+                Thread.sleep(25);
+            }
+            assertNotNull(result);
+            assertEquals(200, result.getResponse().getStatus(), "cancellation must release the sole upstream slot");
+        } finally {
+            caller.shutdownNow();
+            upstream.stop(0);
+            upstreamWorkers.shutdownNow();
         }
     }
 
@@ -296,10 +451,19 @@ class BroadcastPlaybackHttpIsolationTest {
     private static MockMvc mvc(BroadcastService service, BroadcastProperties properties, RestClient.Builder clientBuilder,
                                String securityMode, MediaCredentialProperties mediaCredentialProperties,
                                MediaCredentialService mediaCredentialService) {
+        return mvc(service, properties, clientBuilder, securityMode, mediaCredentialProperties,
+                mediaCredentialService, new HlsProxyProperties());
+    }
+
+    private static MockMvc mvc(BroadcastService service, BroadcastProperties properties, RestClient.Builder clientBuilder,
+                               String securityMode, MediaCredentialProperties mediaCredentialProperties,
+                               MediaCredentialService mediaCredentialService, HlsProxyProperties hlsProxyProperties) {
         BroadcastPlaybackController controller = new BroadcastPlaybackController(service, properties,
                 new BroadcastRateLimiter(), clientBuilder,
                 new TenantAuthorization((principal, tenant) -> Optional.empty(), (principal, tenant, permission) -> false),
-                mediaCredentialProperties, mediaCredentialService);
+                mediaCredentialProperties, mediaCredentialService, hlsProxyProperties,
+                new com.coltrack.streamservice.metrics.PlaybackTelemetry(
+                        new io.micrometer.core.instrument.simple.SimpleMeterRegistry()));
         ReflectionTestUtils.setField(controller, "securityMode", securityMode);
         return MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
@@ -322,4 +486,26 @@ class BroadcastPlaybackHttpIsolationTest {
         when(repository.findByPublicId(broadcast.publicId())).thenReturn(Optional.of(broadcast));
         return new BroadcastService(repository, mock(CameraClient.class), mock(StreamManager.class), tokens, properties);
     }
+
+    private static ProxyFixture proxyFixture(HttpServer upstream, Duration responseTimeout) {
+        UUID publicId = UUID.randomUUID();
+        Broadcast broadcast = new Broadcast(UUID.randomUUID(), UUID.randomUUID(), publicId,
+                BroadcastVisibility.PUBLIC, true, 1, Instant.now(), Instant.now());
+        BroadcastService service = serviceWithValidGrant(broadcast);
+        String token = service.playbackToken(publicId).token();
+        BroadcastProperties properties = new BroadcastProperties();
+        properties.setMediaHlsBaseUrl("http://127.0.0.1:" + upstream.getAddress().getPort());
+        properties.setMediaReadUsername("reader");
+        properties.setMediaReadPassword("reader-password");
+        HlsProxyProperties bounds = new HlsProxyProperties();
+        bounds.setMaxMediaSegmentBytes(64);
+        bounds.setMaxConcurrentRequests(1);
+        bounds.setConnectTimeout(Duration.ofMillis(100));
+        bounds.setResponseTimeout(responseTimeout);
+        RestClient.Builder builder = new RestClientConfig().broadcastPlaybackRestClientBuilder(bounds);
+        MockMvc mvc = mvc(service, properties, builder, "legacy", new MediaCredentialProperties(), null, bounds);
+        return new ProxyFixture(mvc, publicId, token);
+    }
+
+    private record ProxyFixture(MockMvc mvc, UUID publicId, String token) {}
 }

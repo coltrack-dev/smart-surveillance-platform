@@ -2,9 +2,14 @@ package com.coltrack.streamservice.client;
 
 import com.coltrack.streamservice.config.IngestAgentProperties;
 import com.coltrack.streamservice.config.BroadcastProperties;
+import com.coltrack.streamservice.config.HlsProxyProperties;
 import com.coltrack.streamservice.media.MediaPath;
+import com.coltrack.streamservice.media.BoundedHlsResponseReader;
+import com.coltrack.streamservice.metrics.PlaybackTelemetry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -14,6 +19,9 @@ import java.util.Arrays;
 import java.util.Optional;
 import java.util.UUID;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 
 /**
  * Checks the actual browser-facing HLS output produced by MediaMTX.
@@ -24,16 +32,29 @@ public class MediaHlsClient {
 
     private final RestClient restClient;
     private final BroadcastProperties broadcastProperties;
+    private final HlsProxyProperties hlsProxyProperties;
+    private final PlaybackTelemetry telemetry;
 
+    @Autowired
     public MediaHlsClient(
             RestClient.Builder builder,
             IngestAgentProperties properties,
-            BroadcastProperties broadcastProperties
+            BroadcastProperties broadcastProperties,
+            HlsProxyProperties hlsProxyProperties,
+            PlaybackTelemetry telemetry
     ) {
         this.restClient = builder
                 .baseUrl(properties.getInternalHlsBaseUrl())
                 .build();
         this.broadcastProperties = broadcastProperties;
+        this.hlsProxyProperties = hlsProxyProperties;
+        this.telemetry = telemetry;
+    }
+
+    public MediaHlsClient(RestClient.Builder builder, IngestAgentProperties properties,
+                          BroadcastProperties broadcastProperties) {
+        this(builder, properties, broadcastProperties, new HlsProxyProperties(),
+                new PlaybackTelemetry(new io.micrometer.core.instrument.simple.SimpleMeterRegistry()));
     }
 
     /**
@@ -57,18 +78,21 @@ public class MediaHlsClient {
             } catch (RestClientResponseException error) {
                 // Only a missing canonical master selects the bounded UUID alias.
                 if (error.getStatusCode().value() != 404) {
-                    log.debug("MediaMTX HLS is not ready path={}: {}", path, error.getMessage());
+                    recordTimeout(error);
+                    log.debug("MediaMTX HLS is not ready path={} status={}", path, error.getStatusCode().value());
                     return false;
                 }
                 continue;
             } catch (RestClientException error) {
-                log.debug("MediaMTX HLS is not ready path={}: {}", path, error.getMessage());
+                recordTimeout(error);
+                log.debug("MediaMTX HLS is not ready path={}", path);
                 return false;
             }
             try {
                 return isReadyAt(path, master, username, password);
             } catch (RestClientException error) {
-                log.debug("MediaMTX HLS is not ready path={}: {}", path, error.getMessage());
+                recordTimeout(error);
+                log.debug("MediaMTX HLS is not ready path={}", path);
                 return false;
             }
         }
@@ -97,8 +121,23 @@ public class MediaHlsClient {
                 .headers(headers -> headers.setBasicAuth(
                         username, password
                 ))
-                .retrieve()
-                .toBodilessEntity();
+                .exchange((request, response) -> {
+                    requireSuccess(response.getStatusCode(), response.getHeaders());
+                    try {
+                        byte[] segment = BoundedHlsResponseReader.read(response,
+                                hlsProxyProperties.getMaxMediaSegmentBytes());
+                        if (segment.length == 0) {
+                            telemetry.hlsUpstreamRejected(PlaybackTelemetry.UpstreamRejection.EMPTY_RESPONSE);
+                            throw new RestClientException("Empty HLS segment response");
+                        }
+                        return segment.length;
+                    } catch (BoundedHlsResponseReader.ResponseTooLargeException oversized) {
+                        telemetry.hlsUpstreamRejected(PlaybackTelemetry.UpstreamRejection.OVERSIZED_RESPONSE);
+                        throw new RestClientException("HLS response exceeded its configured size limit", oversized);
+                    } catch (java.io.IOException readFailure) {
+                        throw new RestClientException("HLS response could not be read", readFailure);
+                    }
+                });
         return true;
     }
 
@@ -108,8 +147,47 @@ public class MediaHlsClient {
                 .headers(headers -> headers.setBasicAuth(
                         username, password
                 ))
-                .retrieve()
-                .body(String.class);
+                .exchange((request, response) -> {
+                    requireSuccess(response.getStatusCode(), response.getHeaders());
+                    try {
+                        byte[] bytes = BoundedHlsResponseReader.read(response, hlsProxyProperties.getMaxPlaylistBytes());
+                        String playlist = StandardCharsets.UTF_8.newDecoder()
+                                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                                .decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+                        if (!playlist.startsWith("#EXTM3U")) {
+                            telemetry.hlsUpstreamRejected(PlaybackTelemetry.UpstreamRejection.MALFORMED_PLAYLIST);
+                            throw new RestClientException("Malformed HLS playlist");
+                        }
+                        return playlist;
+                    } catch (BoundedHlsResponseReader.ResponseTooLargeException oversized) {
+                        telemetry.hlsUpstreamRejected(PlaybackTelemetry.UpstreamRejection.OVERSIZED_RESPONSE);
+                        throw new RestClientException("HLS playlist exceeded its configured size limit", oversized);
+                    } catch (java.nio.charset.CharacterCodingException malformed) {
+                        telemetry.hlsUpstreamRejected(PlaybackTelemetry.UpstreamRejection.MALFORMED_PLAYLIST);
+                        throw new RestClientException("Malformed HLS playlist", malformed);
+                    } catch (java.io.IOException readFailure) {
+                        throw new RestClientException("HLS playlist could not be read", readFailure);
+                    }
+                });
+    }
+
+    private static void requireSuccess(HttpStatusCode status, org.springframework.http.HttpHeaders headers) {
+        if (!status.is2xxSuccessful()) {
+            throw new org.springframework.web.client.RestClientResponseException(
+                    "HLS upstream returned a non-success response", status, status.toString(),
+                    headers, new byte[0], StandardCharsets.UTF_8);
+        }
+    }
+
+    private void recordTimeout(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof HttpTimeoutException || cause instanceof SocketTimeoutException
+                    || cause instanceof java.util.concurrent.TimeoutException) {
+                telemetry.hlsUpstreamTimeout();
+                return;
+            }
+        }
     }
 
     /**

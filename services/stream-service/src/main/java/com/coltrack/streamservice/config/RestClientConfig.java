@@ -40,12 +40,15 @@ public class RestClientConfig {
     @Bean("broadcastPlaybackRestClientBuilder")
     @Primary
     @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
-    public RestClient.Builder broadcastPlaybackRestClientBuilder() {
+    public RestClient.Builder broadcastPlaybackRestClientBuilder(HlsProxyProperties hlsProxyProperties) {
         // Service-to-service HTTP must not turn upstream redirects into SSRF or credential forwarding.
         HttpClient httpClient = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NEVER)
+                .connectTimeout(hlsProxyProperties.getConnectTimeout())
                 .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(hlsProxyProperties.getResponseTimeout());
         return RestClient.builder()
-                .requestFactory(new JdkClientHttpRequestFactory(httpClient));
+                .requestFactory(requestFactory);
     }
 }

@@ -54,6 +54,13 @@ stream:
   hls:
     #path: /opt/surveillance/hls
     path: ./data/hls
+    proxy:
+      connect-timeout: ${STREAM_HLS_PROXY_CONNECT_TIMEOUT:2s}
+      response-timeout: ${STREAM_HLS_PROXY_RESPONSE_TIMEOUT:6s}
+      max-playlist-bytes: ${STREAM_HLS_PROXY_MAX_PLAYLIST_BYTES:1048576}
+      max-init-segment-bytes: ${STREAM_HLS_PROXY_MAX_INIT_SEGMENT_BYTES:4194304}
+      max-media-segment-bytes: ${STREAM_HLS_PROXY_MAX_MEDIA_SEGMENT_BYTES:8388608}
+      max-concurrent-requests: ${STREAM_HLS_PROXY_MAX_CONCURRENT_REQUESTS:32}
   rtsp:
     probe-timeout: ${STREAM_RTSP_PROBE_TIMEOUT:10s}
     playlist-timeout: ${STREAM_RTSP_PLAYLIST_TIMEOUT:30s}

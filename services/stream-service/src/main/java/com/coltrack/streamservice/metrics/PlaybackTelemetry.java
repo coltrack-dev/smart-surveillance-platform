@@ -60,6 +60,21 @@ public class PlaybackTelemetry {
         });
     }
 
+    public void hlsUpstreamTimeout() {
+        meters.counter("hls_upstream_requests", "outcome", "timeout").increment();
+        log.warn("playback_audit action=hls_upstream outcome=timeout");
+    }
+
+    public void hlsUpstreamRejected(UpstreamRejection reason) {
+        meters.counter("hls_upstream_rejections", "reason", reason.label()).increment();
+        log.warn("playback_audit action=hls_upstream outcome=rejected reason={}", reason.label());
+    }
+
+    public void hlsUpstreamSaturated() {
+        meters.counter("hls_upstream_requests", "outcome", "saturated").increment();
+        log.warn("playback_audit action=hls_upstream outcome=saturated");
+    }
+
     private static void afterCommit(Runnable action) {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
             action.run();
@@ -87,6 +102,16 @@ public class PlaybackTelemetry {
 
         private final String label;
         Reason(String label) { this.label = label; }
+        public String label() { return label; }
+    }
+
+    public enum UpstreamRejection {
+        OVERSIZED_RESPONSE("oversized_response"), REDIRECT("redirect"),
+        UPSTREAM_STATUS("upstream_status"), MALFORMED_PLAYLIST("malformed_playlist"),
+        EMPTY_RESPONSE("empty_response");
+
+        private final String label;
+        UpstreamRejection(String label) { this.label = label; }
         public String label() { return label; }
     }
 }

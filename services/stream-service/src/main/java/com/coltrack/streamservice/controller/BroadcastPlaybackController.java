@@ -1,6 +1,9 @@
 package com.coltrack.streamservice.controller;
 
 import com.coltrack.streamservice.config.BroadcastProperties;
+import com.coltrack.streamservice.config.HlsProxyProperties;
+import com.coltrack.streamservice.media.BoundedHlsResponseReader;
+import com.coltrack.streamservice.metrics.PlaybackTelemetry;
 import com.coltrack.streamservice.security.BroadcastRateLimiter;
 import com.coltrack.streamservice.service.BroadcastService;
 import com.coltrack.streamservice.service.ViewerSessionService;
@@ -29,6 +32,11 @@ import org.springframework.beans.factory.annotation.Value;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -41,7 +49,7 @@ public class BroadcastPlaybackController {
     private static final Pattern URI_ATTRIBUTE = Pattern.compile("(?i)(?<![A-Za-z0-9_-])URI\\s*=\\s*\"([^\"]*)\"");
     private static final Pattern URI_ATTRIBUTE_MARKER = Pattern.compile("(?i)(?<![A-Za-z0-9_-])URI\\s*=");
     private static final Pattern SAFE_REFERENCE = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9._-]{0,179}");
-    private final Semaphore playbackSlots = new Semaphore(32);
+    private final Semaphore playbackSlots;
     private final BroadcastService broadcastService;
     private final BroadcastProperties properties;
     private final BroadcastRateLimiter rateLimiter;
@@ -49,6 +57,8 @@ public class BroadcastPlaybackController {
     private final TenantAuthorization tenantAuthorization;
     private final MediaCredentialProperties mediaCredentialProperties;
     private final MediaCredentialService mediaCredentialService;
+    private final HlsProxyProperties hlsProxyProperties;
+    private final PlaybackTelemetry telemetry;
     @Value("${app.security.mode:legacy}")
     private String securityMode;
 
@@ -58,7 +68,9 @@ public class BroadcastPlaybackController {
                                        @Qualifier("broadcastPlaybackRestClientBuilder") RestClient.Builder restClientBuilder,
                                        TenantAuthorization tenantAuthorization,
                                        MediaCredentialProperties mediaCredentialProperties,
-                                       MediaCredentialService mediaCredentialService) {
+                                       MediaCredentialService mediaCredentialService,
+                                       HlsProxyProperties hlsProxyProperties,
+                                       PlaybackTelemetry telemetry) {
         this.broadcastService = broadcastService;
         this.properties = properties;
         this.rateLimiter = rateLimiter;
@@ -66,6 +78,19 @@ public class BroadcastPlaybackController {
         this.tenantAuthorization = tenantAuthorization;
         this.mediaCredentialProperties = mediaCredentialProperties;
         this.mediaCredentialService = mediaCredentialService;
+        this.hlsProxyProperties = hlsProxyProperties;
+        this.telemetry = telemetry;
+        this.playbackSlots = new Semaphore(hlsProxyProperties.getMaxConcurrentRequests());
+    }
+
+    public BroadcastPlaybackController(BroadcastService broadcastService, BroadcastProperties properties,
+                                       BroadcastRateLimiter rateLimiter,
+                                       RestClient.Builder restClientBuilder, TenantAuthorization tenantAuthorization,
+                                       MediaCredentialProperties mediaCredentialProperties,
+                                       MediaCredentialService mediaCredentialService) {
+        this(broadcastService, properties, rateLimiter, restClientBuilder, tenantAuthorization,
+                mediaCredentialProperties, mediaCredentialService, new HlsProxyProperties(),
+                new PlaybackTelemetry(new io.micrometer.core.instrument.simple.SimpleMeterRegistry()));
     }
 
     public BroadcastPlaybackController(BroadcastService broadcastService, BroadcastProperties properties,
@@ -121,14 +146,23 @@ public class BroadcastPlaybackController {
         checkRateLimit("media:", request);
         var broadcast = broadcastService.authorizePlayback(publicId, token, Instant.now());
         if (!safeFileName(fileName)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        if (!playbackSlots.tryAcquire()) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+        if (!playbackSlots.tryAcquire()) {
+            telemetry.hlsUpstreamSaturated();
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+        }
 
         byte[] body;
+        long upstreamStarted = System.nanoTime();
         try {
             body = fetchAuthorizedMedia(broadcast, fileName, resolveReadCredentials(broadcast));
         } catch (ResponseStatusException error) {
             throw error;
         } catch (Exception error) {
+            if (isTimeout(error) || elapsedAtResponseDeadline(upstreamStarted)) {
+                telemetry.hlsUpstreamTimeout();
+                throw new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT,
+                        "Live media request timed out");
+            }
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Live media is temporarily unavailable");
         } finally {
             playbackSlots.release();
@@ -140,7 +174,26 @@ public class BroadcastPlaybackController {
                 : fileName.endsWith(".ts") ? MediaType.parseMediaType("video/mp2t")
                 : MediaType.APPLICATION_OCTET_STREAM;
         if (fileName.endsWith(".m3u8")) {
-            body = rewritePlaylist(new String(body, StandardCharsets.UTF_8), publicId, token).getBytes(StandardCharsets.UTF_8);
+            String playlist;
+            try {
+                playlist = StandardCharsets.UTF_8.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .decode(ByteBuffer.wrap(body)).toString();
+            } catch (CharacterCodingException malformed) {
+                telemetry.hlsUpstreamRejected(PlaybackTelemetry.UpstreamRejection.MALFORMED_PLAYLIST);
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "HLS upstream playlist is malformed");
+            }
+            if (!playlist.startsWith("#EXTM3U")) {
+                telemetry.hlsUpstreamRejected(PlaybackTelemetry.UpstreamRejection.MALFORMED_PLAYLIST);
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "HLS upstream playlist is malformed");
+            }
+            body = rewritePlaylist(playlist, publicId, token).getBytes(StandardCharsets.UTF_8);
+            if (body.length > hlsProxyProperties.getMaxPlaylistBytes()) {
+                telemetry.hlsUpstreamRejected(PlaybackTelemetry.UpstreamRejection.OVERSIZED_RESPONSE);
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                        "Rewritten HLS playlist exceeds the configured size limit");
+            }
         }
         return ResponseEntity.ok()
                 .contentType(contentType)
@@ -177,7 +230,8 @@ public class BroadcastPlaybackController {
             candidates = List.of(MediaPath.legacy(broadcast.cameraId()));
         }
 
-        RestClient client = restClientBuilder.baseUrl(trimSlash(properties.getMediaHlsBaseUrl())).build();
+        RestClient client = restClientBuilder.clone()
+                .baseUrl(trimSlash(properties.getMediaHlsBaseUrl())).build();
         String selectedPath = candidates.get(0);
         if (candidates.size() == 2 && !"index.m3u8".equals(fileName)) {
             ResponseEntity<byte[]> canonicalMaster = getMedia(client, selectedPath, "index.m3u8", readCredentials);
@@ -211,13 +265,37 @@ public class BroadcastPlaybackController {
         return client.get()
                 .uri("/" + path + "/" + fileName)
                 .headers(headers -> headers.setBasicAuth(readCredentials.username(), readCredentials.password()))
-                .retrieve()
-                .onStatus(status -> status.value() == 404, (request, response) -> {})
-                .onStatus(HttpStatusCode::is3xxRedirection, (request, response) -> {
-                    throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                            "HLS upstream redirects are not allowed");
-                })
-                .toEntity(byte[].class);
+                .exchange((request, response) -> {
+                    HttpStatusCode status = response.getStatusCode();
+                    if (status.value() == 404) return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+                    if (status.is3xxRedirection()) {
+                        telemetry.hlsUpstreamRejected(PlaybackTelemetry.UpstreamRejection.REDIRECT);
+                        throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                                "HLS upstream redirects are not allowed");
+                    }
+                    if (!status.is2xxSuccessful()) {
+                        telemetry.hlsUpstreamRejected(PlaybackTelemetry.UpstreamRejection.UPSTREAM_STATUS);
+                        throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                                "HLS upstream returned an invalid status");
+                    }
+                    byte[] body;
+                    try {
+                        body = BoundedHlsResponseReader.read(response, hlsProxyProperties.maxBytesFor(fileName));
+                    } catch (BoundedHlsResponseReader.ResponseTooLargeException oversized) {
+                        telemetry.hlsUpstreamRejected(PlaybackTelemetry.UpstreamRejection.OVERSIZED_RESPONSE);
+                        throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                                "HLS upstream response exceeds the configured size limit");
+                    } catch (java.io.IOException readFailure) {
+                        throw new org.springframework.web.client.ResourceAccessException(
+                                "HLS upstream response read failed", readFailure);
+                    }
+                    if (body.length == 0) {
+                        telemetry.hlsUpstreamRejected(PlaybackTelemetry.UpstreamRejection.EMPTY_RESPONSE);
+                        throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                                "HLS upstream returned an empty response");
+                    }
+                    return ResponseEntity.status(status).body(body);
+                });
     }
 
     private record MediaReadCredentials(String username, String password) {
@@ -238,6 +316,19 @@ public class BroadcastPlaybackController {
         if (!rateLimiter.allow(keyPrefix + remote, properties.getRateLimitPerMinute())) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
         }
+    }
+
+    private static boolean isTimeout(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof HttpTimeoutException || cause instanceof SocketTimeoutException
+                    || cause instanceof java.util.concurrent.TimeoutException) return true;
+        }
+        return false;
+    }
+
+    private boolean elapsedAtResponseDeadline(long startedNanos) {
+        long elapsed = System.nanoTime() - startedNanos;
+        return elapsed >= (long) (hlsProxyProperties.getResponseTimeout().toNanos() * 0.8);
     }
 
     static String rewritePlaylist(String playlist, UUID publicId, String token) {
