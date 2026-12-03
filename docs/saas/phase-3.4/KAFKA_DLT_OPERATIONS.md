@@ -17,7 +17,7 @@ The service owning a source consumer owns its corresponding DLT triage, payload 
 
 ## Retention and alerts
 
-Configure each Streaming DLT topic with a **30-day retention** (`retention.ms=2592000000`) and sufficient capacity for the service's incident response window. Verify the effective topic configuration after provisioning and alert if it differs. Do not change the broker-wide retention setting to implement this policy because it affects unrelated topics. The current Compose broker auto-creates topics and does not declare production retention; topic-level configuration remains an operator deployment requirement.
+Configure each Streaming DLT topic with a **30-day retention** (`retention.ms=2592000000`) and sufficient capacity for the service's incident response window. Verify the effective topic configuration after provisioning and alert if it differs. Do not change the broker-wide retention setting to implement this policy because it affects unrelated topics. The preview base still auto-creates topics; the production overlay disables auto-creation and `scripts/streaming-kafka-provision.sh` creates the five Streaming source topics, four DLT topics, per-DLT retention and the scoped ACLs before application services start. This is prepared and isolated-accepted, but must be applied and verified on the production host.
 
 Alert the owning service on every DLT record (or a nonzero DLT append rate), retry exhaustion, oldest-record age approaching 30 days, DLT consumer/triage lag, and storage approaching broker limits. Page when a DLT record is not acknowledged by an owner within the service's incident-response objective. Alert if replay publishes a record that returns to a DLT; the replay-attempt header is bounded at three.
 

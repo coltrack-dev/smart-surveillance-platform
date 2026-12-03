@@ -96,6 +96,7 @@ public final class StreamingDltReplay {
         consumerProperties.put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed");
         consumerProperties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
         consumerProperties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+        configureSasl(consumerProperties, System.getenv("STREAMING_KAFKA_DLT_OPERATOR_PASSWORD"));
 
         try (ReplayAuditJournal audit = new ReplayAuditJournal(auditPath);
              KafkaConsumer<byte[], byte[]> consumer = new KafkaConsumer<>(consumerProperties)) {
@@ -176,7 +177,20 @@ public final class StreamingDltReplay {
         properties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName());
         properties.put(ProducerConfig.ACKS_CONFIG, "all");
         properties.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true");
+        configureSasl(properties, System.getenv("STREAMING_KAFKA_DLT_OPERATOR_PASSWORD"));
         return properties;
+    }
+
+    static void configureSasl(Properties properties, String password) {
+        if (password == null || password.isBlank()) return;
+        if (!password.matches("[A-Za-z0-9_-]{32,128}")) {
+            throw new IllegalArgumentException("Invalid DLT operator broker credential configuration");
+        }
+        properties.put("security.protocol", "SASL_PLAINTEXT");
+        properties.put("sasl.mechanism", "PLAIN");
+        properties.put("sasl.jaas.config",
+                "org.apache.kafka.common.security.plain.PlainLoginModule required username=\"dlt_operator\" password=\""
+                        + password + "\";");
     }
 
     private static RecordHeaders replayHeaders(Headers source, String coordinate, int attempt) {

@@ -1187,6 +1187,22 @@ Added a host-managed Nginx reference config; no proxy service or image was added
 
 The exact project was stopped after acceptance; its Postgres used tmpfs and no named volumes were created. Synthetic realm/env/log evidence remains in the mode-0700 `/tmp/phase37b-oidc-20261203t` directory; no unrelated resources were changed. No images were built, no application code was changed, and no full regression ran. Historical failed starts and fixture attempts used distinct isolated state directories; their containers/networks were cleaned by the harness and their private synthetic diagnostics remain retained.
 
+## Phase 3.7D — production secrets, Kafka and Redis (2026-12-03)
+
+Commit `702eb36` records the completed 3.7C checkpoint; no push. Phase 3.7D changes are limited to the production Compose overlay, common Kafka DLT replay client's optional SASL/PLAIN configuration, test/operations scripts, and documentation. Preview and Surveillance behavior is unchanged. Production secrets are synthetic in acceptance only.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Kafka authenticated producer/consumer and least-privilege ACLs | **PASS (isolated)** | Project `phase37d-kafka-accept-20261203`, Kafka 3.9.1; Camera producer to Stream consumer/group succeeded. Camera write to Stream topic and unauthorized group access denied. Wrong password denied. |
+| Kafka DLT operator and replay permissions | **PASS (isolated)** | Dedicated DLT operator read DLT and wrote allowlisted source; application DLT read and operator DLT write denied. The actual `StreamingDltReplay` utility read a valid DLT record and published to the source using authenticated operator SASL. Unauthorized OS operator was rejected. |
+| DLT retention | **PASS (isolated)** | All four DLT topics reported `retention.ms=2592000000`; explicit provisioning was used with auto-create disabled. |
+| Redis authentication and limiter | **PASS (isolated)** | Correct Redis password returned PONG; absent and incorrect passwords were denied. Filtered `DistributedPlaybackRateLimitRedisAcceptanceTest.twoIndependentGatewayLimitersShareAtomicBucketsAndRecoverOnRefill` passed, including shared atomic bucket, refill, key TTL, admission and HLS decisions. |
+| Production secret validation | **PASS (focused)** | Valid synthetic env file passed; missing Kafka password, weak password, invalid Base64 key and group/world-readable file were rejected without displaying values. Merged Compose rejected missing Kafka secret. |
+| Operational secret scan | **PASS (focused)** | Four isolated Kafka/Redis logs scanned against the exact required synthetic-secret inventory; no secret values found. |
+| Actual production rollout / secret backup restore / password rotation | **NOT RUN — deployment gate** | No production secrets or maintained deployment were used. |
+
+Only verified local Kafka `apache/kafka:3.9.1` and Redis `8.12.0-alpine3.23` images were reused; no images were rebuilt. The final passing acceptance used dedicated project `phase37d-kafka-accept-20261203`; only Kafka/Redis were started. The acceptance broker listener and Redis port were loopback-only test overrides. An earlier harness iteration, `phase37d-sec-20261203`, is stopped with synthetic volumes retained. Unrelated projects, containers and volumes were unchanged. No full regression ran. Redis's two-second decision deadline and outage fail-closed behavior were reused from existing Phase 3.5 evidence and unchanged source. Sanitized acceptance records: `acceptance-evidence/phase37d-20261203/evidence.jsonl`.
+
 ## Phase 3.7C — scoped MediaMTX authentication production profile (2026-12-03)
 
 Changed only the opt-in production Compose overlay and rollout documentation; no application code, images, containers, maintained deployment, Surveillance defaults or preview defaults changed. The overlay now explicitly requires the `scoped`/`http` auth pair, preserved media credential key, private subnet and static callback addresses. A production-only rollback overlay switches both services back to `internal` while retaining production network and resource settings. Runbook: `docs/saas/phase-3.7/SCOPED_MEDIA_AUTH_ROLLOUT.md`.

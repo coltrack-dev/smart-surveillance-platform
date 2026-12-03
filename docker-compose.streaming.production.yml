@@ -48,6 +48,34 @@ services:
     pull_policy: always
     cpus: 2.0
     mem_limit: 2g
+    environment:
+      # The broker listener is private to the Compose network. Require unique
+      # service principals, default-deny ACLs, and explicit topic provisioning.
+      KAFKA_LISTENERS: INTERNAL://:29092,CONTROLLER://127.0.0.1:29093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@127.0.0.1:29093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:SASL_PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_LISTENER_NAME_INTERNAL_SASL_ENABLED_MECHANISMS: PLAIN
+      KAFKA_SASL_MECHANISM_INTER_BROKER_PROTOCOL: PLAIN
+      KAFKA_LISTENER_NAME_INTERNAL_PLAIN_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.plain.PlainLoginModule required
+        username="streaming_admin" password="${STREAMING_KAFKA_ADMIN_PASSWORD:?Set the Kafka administration password}"
+        user_streaming_admin="${STREAMING_KAFKA_ADMIN_PASSWORD:?Set the Kafka administration password}"
+        user_camera_service="${STREAMING_KAFKA_CAMERA_SERVICE_PASSWORD:?Set the Camera Kafka password}"
+        user_stream_service="${STREAMING_KAFKA_STREAM_SERVICE_PASSWORD:?Set the Stream Kafka password}"
+        user_websocket_service="${STREAMING_KAFKA_WEBSOCKET_SERVICE_PASSWORD:?Set the WebSocket Kafka password}"
+        user_dlt_operator="${STREAMING_KAFKA_DLT_OPERATOR_PASSWORD:?Set the DLT operator Kafka password}";
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: "false"
+      # KRaft's loopback-only PLAINTEXT controller listener authenticates as
+      # ANONYMOUS; no peer container can reach this listener.
+      KAFKA_SUPER_USERS: User:streaming_admin;User:ANONYMOUS
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      STREAMING_KAFKA_ADMIN_PASSWORD: ${STREAMING_KAFKA_ADMIN_PASSWORD:?Set the Kafka administration password}
+      STREAMING_KAFKA_CAMERA_SERVICE_PASSWORD: ${STREAMING_KAFKA_CAMERA_SERVICE_PASSWORD:?Set the Camera Kafka password}
+      STREAMING_KAFKA_STREAM_SERVICE_PASSWORD: ${STREAMING_KAFKA_STREAM_SERVICE_PASSWORD:?Set the Stream Kafka password}
+      STREAMING_KAFKA_WEBSOCKET_SERVICE_PASSWORD: ${STREAMING_KAFKA_WEBSOCKET_SERVICE_PASSWORD:?Set the WebSocket Kafka password}
+      STREAMING_KAFKA_DLT_OPERATOR_PASSWORD: ${STREAMING_KAFKA_DLT_OPERATOR_PASSWORD:?Set the DLT operator Kafka password}
     logging: *rotating-logs
 
   playback-rate-limiter:
@@ -90,6 +118,11 @@ services:
     mem_limit: 1g
     environment:
       IDENTITY_QUOTAS_DEFAULT_PLAN: ${STREAMING_PRODUCTION_DEFAULT_PLAN:-PRO}
+      SPRING_KAFKA_PROPERTIES_SECURITY_PROTOCOL: SASL_PLAINTEXT
+      SPRING_KAFKA_PROPERTIES_SASL_MECHANISM: PLAIN
+      SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.plain.PlainLoginModule required
+        username="camera_service" password="${STREAMING_KAFKA_CAMERA_SERVICE_PASSWORD:?Set the Camera Kafka password}";
     logging: *rotating-logs
 
   stream-service:
@@ -108,6 +141,12 @@ services:
       STREAMING_MEDIAMTX_AUTH_METHOD: http
       STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY: ${STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY:?Set the preserved 32-byte media credential encryption key}
       STREAMING_MEDIA_CREDENTIALS_CALLBACK_PEER_ADDRESS: ${STREAMING_PRODUCTION_MEDIAMTX_AUTH_IP:?Set the MediaMTX auth-network address}
+      BROADCAST_MANAGEMENT_TOKEN: ${BROADCAST_MANAGEMENT_TOKEN:?Set a strong Broadcast management token}
+      SPRING_KAFKA_PROPERTIES_SECURITY_PROTOCOL: SASL_PLAINTEXT
+      SPRING_KAFKA_PROPERTIES_SASL_MECHANISM: PLAIN
+      SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.plain.PlainLoginModule required
+        username="stream_service" password="${STREAMING_KAFKA_STREAM_SERVICE_PASSWORD:?Set the Stream Kafka password}";
     networks: !override
       default: {}
       media-auth:
@@ -131,6 +170,11 @@ services:
     mem_limit: 1g
     environment:
       APP_WEBSOCKET_ALLOWED_ORIGINS: ${STREAMING_PUBLIC_PLAYER_ORIGIN:?Set the public HTTPS player origin}
+      SPRING_KAFKA_PROPERTIES_SECURITY_PROTOCOL: SASL_PLAINTEXT
+      SPRING_KAFKA_PROPERTIES_SASL_MECHANISM: PLAIN
+      SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.plain.PlainLoginModule required
+        username="websocket_service" password="${STREAMING_KAFKA_WEBSOCKET_SERVICE_PASSWORD:?Set the WebSocket Kafka password}";
     logging: *rotating-logs
 
   camera-gateway:
