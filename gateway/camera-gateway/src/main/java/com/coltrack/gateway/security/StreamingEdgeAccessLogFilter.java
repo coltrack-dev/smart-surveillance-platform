@@ -21,6 +21,11 @@ public class StreamingEdgeAccessLogFilter implements GlobalFilter, Ordered {
     private static final List<String> FORWARDED_HEADERS = List.of(
             "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Port",
             "X-Forwarded-Proto", "X-Forwarded-Prefix");
+    private final PlaybackClientIdentityResolver identities;
+
+    public StreamingEdgeAccessLogFilter(PlaybackClientIdentityResolver identities) {
+        this.identities = identities;
+    }
 
     @Override
     public int getOrder() {
@@ -31,6 +36,10 @@ public class StreamingEdgeAccessLogFilter implements GlobalFilter, Ordered {
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         ServerHttpRequest request = exchange.getRequest();
         String path = request.getPath().value(); // Path excludes the query string.
+        if (isPlaybackPath(path)) {
+            identities.resolve(request).ifPresent(key ->
+                    exchange.getAttributes().put(PlaybackClientIdentityResolver.CLIENT_KEY_ATTRIBUTE, key));
+        }
         ServerHttpRequest sanitized = request.mutate()
                 .headers(headers -> FORWARDED_HEADERS.forEach(headers::remove))
                 .build();
@@ -44,5 +53,10 @@ public class StreamingEdgeAccessLogFilter implements GlobalFilter, Ordered {
             log.info("streaming_access method={} path={} status={} duration_ms={}",
                     request.getMethod(), path, status, elapsedMillis);
         });
+    }
+
+    private static boolean isPlaybackPath(String path) {
+        return path.startsWith("/broadcast-play/") || path.startsWith("/api/playback/")
+                || path.matches("/api/v1/broadcasts/[^/]+/playback");
     }
 }

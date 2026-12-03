@@ -126,7 +126,8 @@ public class BroadcastService {
         }
 
         repository.setEnabled(id, false, Instant.now());
-        repository.revokeViewerSessions(id, Instant.now());
+        repository.revokeViewerSessions(id, Instant.now(),
+                com.coltrack.streamservice.metrics.PlaybackTelemetry.Reason.BROADCAST_DISABLED);
         streamManager.release(current.cameraId(), broadcastConsumerId(id));
         return get(id);
     }
@@ -159,7 +160,8 @@ public class BroadcastService {
     public synchronized Broadcast setVisibility(UUID id, BroadcastVisibility visibility) {
         Broadcast current = get(id);
         Broadcast updated = repository.setVisibility(id, visibility, Instant.now());
-        if (current.visibility() != updated.visibility()) repository.revokeViewerSessions(id, Instant.now());
+        if (current.visibility() != updated.visibility()) repository.revokeViewerSessions(id, Instant.now(),
+                com.coltrack.streamservice.metrics.PlaybackTelemetry.Reason.VISIBILITY_CHANGED);
         return updated;
     }
 
@@ -170,7 +172,8 @@ public class BroadcastService {
         if (quotaLifecycle != null) return quotaLifecycle.setVisibility(id, tenantId, visibility);
         Broadcast current = get(id, tenantId);
         Broadcast updated = repository.setVisibility(id, tenantId, visibility, Instant.now());
-        if (current.visibility() != visibility) repository.revokeViewerSessions(id, Instant.now());
+        if (current.visibility() != visibility) repository.revokeViewerSessions(id, Instant.now(),
+                com.coltrack.streamservice.metrics.PlaybackTelemetry.Reason.VISIBILITY_CHANGED);
         return updated;
     }
 
@@ -178,7 +181,8 @@ public class BroadcastService {
     public synchronized void delete(UUID id) {
         Broadcast current = repository.find(id).orElse(null);
         if (current == null) return;
-        repository.revokeViewerSessions(id, Instant.now());
+        repository.revokeViewerSessions(id, Instant.now(),
+                com.coltrack.streamservice.metrics.PlaybackTelemetry.Reason.BROADCAST_DELETED);
         repository.delete(id); // invalidate playback before stopping media
         streamManager.release(current.cameraId(), broadcastConsumerId(id));
     }

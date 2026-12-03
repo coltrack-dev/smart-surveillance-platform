@@ -35,7 +35,10 @@ class StreamingEdgeAccessLogFilterTest {
         };
 
         try {
-            new StreamingEdgeAccessLogFilter().filter(exchange, chain).block();
+            var edge = new StreamingEdgeProperties();
+            edge.setIdentitySecret(java.util.Base64.getEncoder().encodeToString(new byte[32]));
+            var resolver = new PlaybackClientIdentityResolver(edge);
+            new StreamingEdgeAccessLogFilter(resolver).filter(exchange, chain).block();
             String records = appender.list.stream().map(ILoggingEvent::getFormattedMessage)
                     .reduce("", (left, right) -> left + "\n" + right);
             assertTrue(records.contains("path=/broadcast-play/11111111-1111-1111-1111-111111111111/index.m3u8"));

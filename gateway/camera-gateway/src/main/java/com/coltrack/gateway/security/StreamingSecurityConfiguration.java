@@ -19,6 +19,11 @@ import org.springframework.security.config.annotation.web.reactive.EnableWebFlux
 @ConditionalOnProperty(name = "app.security.mode", havingValue = "oidc")
 public class StreamingSecurityConfiguration {
     @Bean
+    PlaybackClientIdentityResolver playbackClientIdentityResolver(StreamingEdgeProperties properties) {
+        return new PlaybackClientIdentityResolver(properties);
+    }
+
+    @Bean
     ReactiveJwtDecoder streamingJwtDecoder(OidcSecurityProperties properties) {
         properties.validate();
         NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder

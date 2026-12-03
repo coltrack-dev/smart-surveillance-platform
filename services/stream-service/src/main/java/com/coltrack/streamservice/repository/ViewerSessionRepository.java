@@ -67,12 +67,12 @@ public class ViewerSessionRepository {
         return !rows.isEmpty() && rows.getFirst();
     }
 
-    public void revoke(UUID sessionId, Instant now) {
-        jdbc.update("UPDATE viewer_sessions SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL",
-                Timestamp.from(now), sessionId);
+    public boolean revoke(UUID sessionId, Instant now) {
+        return jdbc.update("UPDATE viewer_sessions SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL",
+                Timestamp.from(now), sessionId) > 0;
     }
 
-    public int deleteExpiredBatch(Instant now, int batchSize) {
+    public CleanupResult deleteExpiredBatch(Instant now, int batchSize) {
         int expired = jdbc.update("""
                 WITH expired AS (
                     SELECT session_id FROM viewer_sessions
@@ -91,8 +91,10 @@ public class ViewerSessionRepository {
                 )
                 DELETE FROM viewer_sessions s USING revoked r WHERE s.session_id = r.session_id
                 """, batchSize);
-        return expired + revoked;
+        return new CleanupResult(expired, revoked);
     }
+
+    public record CleanupResult(int expired, int revoked) {}
 
     public record ViewerSession(UUID sessionId, UUID tenantId, UUID broadcastId, UUID userId,
                                 Instant expiresAt, Instant revokedAt) {

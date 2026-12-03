@@ -10,6 +10,7 @@ import com.coltrack.streamservice.model.Broadcast;
 import com.coltrack.streamservice.model.BroadcastVisibility;
 import com.coltrack.streamservice.repository.BroadcastRepository;
 import com.coltrack.streamservice.repository.ViewerSessionRepository;
+import com.coltrack.streamservice.metrics.PlaybackTelemetry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -38,6 +39,7 @@ class ViewerSessionServiceTest {
     private JdbcTenantMembershipResolver memberships;
     private PlaybackTokenService tokens;
     private BroadcastProperties properties;
+    private PlaybackTelemetry telemetry;
     private ViewerSessionService service;
 
     @BeforeEach
@@ -51,7 +53,8 @@ class ViewerSessionServiceTest {
         properties.setPlaybackTtl(Duration.ofMinutes(10));
         properties.setViewerSessionTtl(Duration.ofSeconds(90));
         tokens = new PlaybackTokenService(properties);
-        service = new ViewerSessionService(broadcasts, sessions, quotas, memberships, tokens, properties);
+        telemetry = mock(PlaybackTelemetry.class);
+        service = new ViewerSessionService(broadcasts, sessions, quotas, memberships, tokens, properties, telemetry);
         when(broadcasts.findByPublicId(publicId)).thenReturn(Optional.of(broadcast(BroadcastVisibility.PUBLIC)));
         when(sessions.findByCredentialHash(any())).thenReturn(Optional.empty());
     }
@@ -82,6 +85,22 @@ class ViewerSessionServiceTest {
         verify(quotas).validateViewerAuthority(tenant);
         verify(quotas, never()).reserve(any(), any());
         verify(sessions).renew(eq(sessionId), eq(now), eq(now.plusSeconds(90)));
+        verify(telemetry).grantRenewal("success", PlaybackTelemetry.Reason.ACTIVE_RENEWAL);
+        verify(telemetry).grantIssued("issued", PlaybackTelemetry.Reason.ACTIVE_RENEWAL);
+    }
+
+    @Test
+    void failedRenewalEmitsFailureTelemetryWithoutCredentialContext() {
+        when(sessions.findByCredentialHash(any())).thenReturn(Optional.of(
+                new ViewerSessionRepository.ViewerSession(sessionId, tenant, broadcastId, null, now.plusSeconds(20), null)));
+        doThrow(new TenantQuotaGuard.QuotaAuthorityUnavailableException(new IllegalStateException("offline")))
+                .when(quotas).validateViewerAuthority(tenant);
+
+        assertThrows(TenantQuotaGuard.QuotaAuthorityUnavailableException.class,
+                () -> service.admitOrRenew(publicId, credential, null, null, now));
+
+        verify(telemetry).grantRenewal("failed", PlaybackTelemetry.Reason.QUOTA_UNAVAILABLE);
+        verify(telemetry).grantIssued("denied", PlaybackTelemetry.Reason.QUOTA_UNAVAILABLE);
     }
 
     @Test
@@ -126,6 +145,7 @@ class ViewerSessionServiceTest {
         when(broadcasts.findByPublicId(publicId)).thenReturn(Optional.of(broadcast(BroadcastVisibility.PRIVATE)));
         assertThrows(BroadcastService.PrivateBroadcastException.class,
                 () -> service.admitOrRenew(publicId, credential, null, tenant, now));
+        verify(telemetry).sessionAdmission("denied", "private", PlaybackTelemetry.Reason.PRIVATE_POLICY);
         verify(sessions, never()).create(any(), any(), any(), any(), any(), any(), any());
 
         when(broadcasts.findByPublicId(publicId)).thenReturn(Optional.of(broadcast(BroadcastVisibility.PUBLIC)));

@@ -192,13 +192,13 @@ Every token is media-only, short-lived, tenant/broadcast/audience-bound and revo
 5. CameraRegisteredEvent carries RTSP URL; credentials embedded in URL can persist in Kafka/history/logs. Replace with credential-free metadata and authenticated lookup; audit retention and rotate exposed credentials.
 6. MediaMTX users have shared UUID-wide permissions, not tenant isolation.
 7. UUID-based repository lookups/lists have no tenant predicates; UUID entropy is not authorization.
-8. Broadcast rate limiting is process-local and remote-address keyed; forwarded address trust needs explicit proxy configuration.
+8. OIDC Streaming Broadcast playback uses shared Redis token buckets at Gateway. Identity is derived from the socket peer unless that peer is in configured trusted-proxy CIDRs; then XFF is resolved right-to-left. A missing/malformed XFF chain from a configured proxy fails closed. Caller forwarding headers are stripped before proxying. Redis failure is fail-closed. The Surveillance legacy path retains its process-local limiter. The Streaming Redis instance is single-node and needs deployment-specific trusted CIDR configuration before ingress.
 9. Test/debug/health/metrics surfaces must remain private.
 10. Never log raw credentials, authorization headers, full RTSP URLs or tokenized playlist URLs.
 
 ## Public ingress allowlist
 
-When approved later, expose TLS gateway and static player only. Explicitly route public watch, token and protected media endpoints plus authenticated management APIs. Do not publish PostgreSQL, Kafka, Camera, Stream, Recording, Analytics, Rust agent, MediaMTX RTSP/HLS/API/metrics, or direct websocket-service ports. Internal services need workload identity as well as private networking. Surveillance keeps its existing trusted-installation network behavior and is not made public by enabling Streaming.
+When approved later, expose TLS Gateway and static player only. Explicitly route public session admission/release and protected Broadcast HLS methods plus authenticated management APIs; OIDC legacy token issuance returns 410. Do not publish PostgreSQL, Kafka, Camera, Stream, Recording, Analytics, Rust agent, Redis, MediaMTX RTSP/HLS/API/metrics, or direct websocket-service ports. Internal services need workload identity as well as private networking. Surveillance keeps its existing trusted-installation network behavior and is not made public by enabling Streaming.
 
 ## Phase 3.3A — Organization and invitation management
 

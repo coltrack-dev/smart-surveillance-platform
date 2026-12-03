@@ -3,6 +3,8 @@ package com.coltrack.streamservice.repository;
 import com.coltrack.streamservice.model.Broadcast;
 import com.coltrack.streamservice.model.BroadcastVisibility;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.coltrack.streamservice.metrics.PlaybackTelemetry;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
@@ -17,9 +19,17 @@ import java.util.UUID;
 @Repository
 public class BroadcastRepository {
     private final JdbcTemplate jdbc;
+    private final PlaybackTelemetry playbackTelemetry;
+
+    @Autowired
+    public BroadcastRepository(JdbcTemplate jdbc, PlaybackTelemetry playbackTelemetry) {
+        this.jdbc = jdbc;
+        this.playbackTelemetry = playbackTelemetry;
+    }
 
     public BroadcastRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+        this.playbackTelemetry = null;
     }
 
     private static final RowMapper<Broadcast> ROW_MAPPER = BroadcastRepository::map;
@@ -91,9 +101,15 @@ public class BroadcastRepository {
         jdbc.update("DELETE FROM broadcasts WHERE id = ? AND tenant_id = ?", id, tenantId);
     }
 
-    public void revokeViewerSessions(UUID broadcastId, Instant now) {
-        jdbc.update("UPDATE viewer_sessions SET revoked_at = ? WHERE broadcast_id = ? AND revoked_at IS NULL",
+    public int revokeViewerSessions(UUID broadcastId, Instant now) {
+        return jdbc.update("UPDATE viewer_sessions SET revoked_at = ? WHERE broadcast_id = ? AND revoked_at IS NULL",
                 Timestamp.from(now), broadcastId);
+    }
+
+    public int revokeViewerSessions(UUID broadcastId, Instant now, PlaybackTelemetry.Reason reason) {
+        int revoked = revokeViewerSessions(broadcastId, now);
+        if (playbackTelemetry != null) playbackTelemetry.sessionsRevoked(reason, revoked);
+        return revoked;
     }
 
     private static Broadcast map(ResultSet rs, int row) throws SQLException {

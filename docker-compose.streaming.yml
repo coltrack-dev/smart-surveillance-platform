@@ -87,6 +87,31 @@ services:
       - streaming-kafka-data:/var/lib/kafka/data
     restart: unless-stopped
 
+  playback-rate-limiter:
+    image: redis:8.12.0-alpine3.23
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - noeviction
+      - --requirepass
+      - ${PLAYBACK_RATE_LIMIT_REDIS_PASSWORD:?Set a dedicated playback rate-limit Redis password}
+    environment:
+      PLAYBACK_RATE_LIMIT_REDIS_PASSWORD: ${PLAYBACK_RATE_LIMIT_REDIS_PASSWORD:?Set a dedicated playback rate-limit Redis password}
+    expose:
+      - "6379"
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$${PLAYBACK_RATE_LIMIT_REDIS_PASSWORD} redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
   mediamtx:
     image: bluenviron/mediamtx:1.13.1
     environment:
@@ -318,6 +343,11 @@ services:
       JAVA_OPTS: ${GATEWAY_JAVA_OPTS:--Xms96m -Xmx256m}
       APP_SECURITY_MODE: oidc
       SERVER_FORWARD_HEADERS_STRATEGY: none
+      STREAMING_INTERNAL_JWT_SECRET: ${STREAMING_INTERNAL_JWT_SECRET:?Set a base64 encoded 32-byte internal service key}
+      STREAMING_TRUSTED_PROXY_CIDRS: ${STREAMING_TRUSTED_PROXY_CIDRS:-}
+      SPRING_DATA_REDIS_HOST: playback-rate-limiter
+      SPRING_DATA_REDIS_PORT: 6379
+      SPRING_DATA_REDIS_PASSWORD: ${PLAYBACK_RATE_LIMIT_REDIS_PASSWORD:?Set a dedicated playback rate-limit Redis password}
       APP_SECURITY_OIDC_ISSUER_URI: ${STREAMING_OIDC_ISSUER_URI:?Set the Keycloak realm issuer URL}
       APP_SECURITY_OIDC_JWK_SET_URI: http://keycloak:8080/realms/streaming/protocol/openid-connect/certs
       APP_SECURITY_OIDC_AUDIENCE: streaming-api
@@ -338,6 +368,8 @@ services:
         condition: service_started
       keycloak:
         condition: service_started
+      playback-rate-limiter:
+        condition: service_healthy
       mediamtx:
         condition: service_started
       identity-service:

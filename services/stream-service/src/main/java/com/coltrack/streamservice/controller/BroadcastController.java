@@ -121,12 +121,18 @@ public class BroadcastController {
     public BroadcastService.PlaybackInfo playbackInfo(@RequestHeader(value = "Authorization", required = false) String authorization,
                                                       @RequestHeader(value = "X-Tenant-ID", required = false) UUID selectedTenant,
                                                       @AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
-        TenantContext context = authorize(authorization, jwt, selectedTenant, "broadcast.read");
+        TenantContext context = authorize(authorization, jwt, selectedTenant, "broadcast.read", false);
         return context == null ? service.playbackInfo(id) : service.playbackInfo(id, context.tenantId());
     }
 
     private TenantContext authorize(String authorization, Jwt jwt, UUID selectedTenant, String permission) {
-        if (!rateLimiter.allow("management", 60)) throw new RateLimitException();
+        return authorize(authorization, jwt, selectedTenant, permission, true);
+    }
+
+    private TenantContext authorize(String authorization, Jwt jwt, UUID selectedTenant, String permission,
+                                    boolean applyLocalRateLimit) {
+        if (applyLocalRateLimit && !rateLimiter.allow("management", 60))
+            throw new RateLimitException();
         if (!"oidc".equalsIgnoreCase(securityMode)) {
             String expected = "Bearer " + properties.getManagementToken();
             if (authorization == null || !MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), authorization.getBytes(StandardCharsets.UTF_8))) {

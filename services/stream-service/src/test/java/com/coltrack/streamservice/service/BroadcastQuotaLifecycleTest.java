@@ -67,7 +67,8 @@ class BroadcastQuotaLifecycleTest {
 
         new BroadcastQuotaLifecycle(repository, quotas).setEnabled(id, tenant, false);
 
-        verify(repository).revokeViewerSessions(eq(id), any());
+        verify(repository).revokeViewerSessions(eq(id), any(),
+                eq(com.coltrack.streamservice.metrics.PlaybackTelemetry.Reason.BROADCAST_DISABLED));
     }
 
     @Test
@@ -85,7 +86,8 @@ class BroadcastQuotaLifecycleTest {
 
         new BroadcastQuotaLifecycle(repository, quotas).setVisibility(id, tenant, BroadcastVisibility.PRIVATE);
 
-        verify(repository).revokeViewerSessions(eq(id), any());
+        verify(repository).revokeViewerSessions(eq(id), any(),
+                eq(com.coltrack.streamservice.metrics.PlaybackTelemetry.Reason.VISIBILITY_CHANGED));
     }
 
     @Test
@@ -101,7 +103,8 @@ class BroadcastQuotaLifecycleTest {
         new BroadcastQuotaLifecycle(repository, quotas).delete(id, tenant);
 
         var order = inOrder(repository);
-        order.verify(repository).revokeViewerSessions(eq(id), any());
+        order.verify(repository).revokeViewerSessions(eq(id), any(),
+                eq(com.coltrack.streamservice.metrics.PlaybackTelemetry.Reason.BROADCAST_DELETED));
         order.verify(repository).delete(id, tenant);
     }
 }

@@ -9,7 +9,9 @@ import com.coltrack.streamservice.model.Broadcast;
 import com.coltrack.streamservice.model.BroadcastVisibility;
 import com.coltrack.streamservice.repository.BroadcastRepository;
 import com.coltrack.streamservice.repository.ViewerSessionRepository;
+import com.coltrack.streamservice.metrics.PlaybackTelemetry;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.MessageDigest;
@@ -27,72 +29,102 @@ public class ViewerSessionService {
     private final JdbcTenantMembershipResolver memberships;
     private final PlaybackTokenService tokens;
     private final BroadcastProperties properties;
+    private final PlaybackTelemetry telemetry;
 
+    @Autowired
     public ViewerSessionService(BroadcastRepository broadcasts, ViewerSessionRepository sessions,
                                 TenantQuotaGuard quotas, JdbcTenantMembershipResolver memberships,
-                                PlaybackTokenService tokens, BroadcastProperties properties) {
+                                PlaybackTokenService tokens, BroadcastProperties properties,
+                                PlaybackTelemetry telemetry) {
         this.broadcasts = broadcasts;
         this.sessions = sessions;
         this.quotas = quotas;
         this.memberships = memberships;
         this.tokens = tokens;
         this.properties = properties;
+        this.telemetry = telemetry;
+    }
+
+    public ViewerSessionService(BroadcastRepository broadcasts, ViewerSessionRepository sessions,
+                                TenantQuotaGuard quotas, JdbcTenantMembershipResolver memberships,
+                                PlaybackTokenService tokens, BroadcastProperties properties) {
+        this(broadcasts, sessions, quotas, memberships, tokens, properties,
+                new PlaybackTelemetry(new io.micrometer.core.instrument.simple.SimpleMeterRegistry()));
     }
 
     @Transactional
     public Admission admitOrRenew(UUID publicId, String credential, AuthenticatedPrincipal principal,
                                   UUID selectedTenant, Instant now) {
-        byte[] hash = credentialHash(credential);
-        Broadcast initial = broadcasts.findByPublicId(publicId)
-                .orElseThrow(() -> new BroadcastService.BroadcastNotFoundException(publicId));
-        UUID tenantId = initial.tenantId();
-        if (tenantId == null) throw new BroadcastService.BroadcastNotFoundException(publicId);
+        String operation = "admission";
+        String visibility = "unknown";
+        try {
+            byte[] hash = credentialHash(credential);
+            Broadcast initial = broadcasts.findByPublicId(publicId)
+                    .orElseThrow(() -> new BroadcastService.BroadcastNotFoundException(publicId));
+            UUID tenantId = initial.tenantId();
+            if (tenantId == null) throw new BroadcastService.BroadcastNotFoundException(publicId);
 
-        // Lock the authoritative tenant before re-reading desired state or counting active sessions.
-        quotas.lock(tenantId);
-        Broadcast broadcast = broadcasts.findByPublicId(publicId)
-                .orElseThrow(() -> new BroadcastService.BroadcastNotFoundException(publicId));
-        if (!tenantId.equals(broadcast.tenantId())) throw new BroadcastService.BroadcastNotFoundException(publicId);
-        if (!broadcast.enabled()) throw new BroadcastService.BroadcastOfflineException();
+            // Lock the authoritative tenant before re-reading desired state or counting active sessions.
+            quotas.lock(tenantId);
+            Broadcast broadcast = broadcasts.findByPublicId(publicId)
+                    .orElseThrow(() -> new BroadcastService.BroadcastNotFoundException(publicId));
+            if (!tenantId.equals(broadcast.tenantId())) throw new BroadcastService.BroadcastNotFoundException(publicId);
+            if (!broadcast.enabled()) throw new BroadcastService.BroadcastOfflineException();
+            visibility = broadcast.visibility().name().toLowerCase(java.util.Locale.ROOT);
 
-        UUID userId = null;
-        if (broadcast.visibility() == BroadcastVisibility.PRIVATE) {
-            if (principal == null || !tenantId.equals(selectedTenant))
-                throw new BroadcastService.PrivateBroadcastException();
-            TenantMembership membership = memberships.findMembership(principal, tenantId)
-                    .filter(value -> memberships.hasPermission(principal, tenantId, "playback.view"))
-                    .orElseThrow(BroadcastService.PrivateBroadcastException::new);
-            userId = membership.userId();
-        }
-
-        Optional<ViewerSessionRepository.ViewerSession> existing = sessions.findByCredentialHash(hash);
-        UUID sessionId;
-        if (existing.isPresent()) {
-            ViewerSessionRepository.ViewerSession session = existing.get();
-            if (!tenantId.equals(session.tenantId()) || !broadcast.id().equals(session.broadcastId())
-                    || !java.util.Objects.equals(userId, session.userId()) || session.revoked()) {
-                throw new SessionCredentialConflictException();
+            UUID userId = null;
+            if (broadcast.visibility() == BroadcastVisibility.PRIVATE) {
+                if (principal == null || !tenantId.equals(selectedTenant))
+                    throw new BroadcastService.PrivateBroadcastException();
+                TenantMembership membership = memberships.findMembership(principal, tenantId)
+                        .filter(value -> memberships.hasPermission(principal, tenantId, "playback.view"))
+                        .orElseThrow(BroadcastService.PrivateBroadcastException::new);
+                userId = membership.userId();
             }
-            if (session.expiredAt(now)) {
-                quotas.requireCapacity(tenantId, TenantQuotaGuard.Resource.VIEWER);
-                sessionId = UUID.randomUUID(); // invalidate every grant tied to the expired session id
-                sessions.renew(session.sessionId(), sessionId, now, expiry(now));
+
+            Optional<ViewerSessionRepository.ViewerSession> existing = sessions.findByCredentialHash(hash);
+            UUID sessionId;
+            PlaybackTelemetry.Reason operationReason;
+            if (existing.isPresent()) {
+                ViewerSessionRepository.ViewerSession session = existing.get();
+                if (!tenantId.equals(session.tenantId()) || !broadcast.id().equals(session.broadcastId())
+                        || !java.util.Objects.equals(userId, session.userId()) || session.revoked()) {
+                    throw new SessionCredentialConflictException();
+                }
+                if (session.expiredAt(now)) {
+                    operationReason = PlaybackTelemetry.Reason.EXPIRED_REPLACEMENT;
+                    quotas.requireCapacity(tenantId, TenantQuotaGuard.Resource.VIEWER);
+                    sessionId = UUID.randomUUID(); // invalidate every grant tied to the expired session id
+                    sessions.renew(session.sessionId(), sessionId, now, expiry(now));
+                } else {
+                    operation = "renewal";
+                    operationReason = PlaybackTelemetry.Reason.ACTIVE_RENEWAL;
+                    quotas.validateViewerAuthority(tenantId);
+                    sessionId = session.sessionId();
+                    sessions.renew(sessionId, now, expiry(now));
+                }
             } else {
-                quotas.validateViewerAuthority(tenantId);
-                sessionId = session.sessionId();
-                sessions.renew(sessionId, now, expiry(now));
+                operationReason = PlaybackTelemetry.Reason.CREATED;
+                quotas.reserve(tenantId, TenantQuotaGuard.Resource.VIEWER);
+                sessionId = UUID.randomUUID();
+                sessions.create(sessionId, tenantId, broadcast.id(), userId, hash, now, expiry(now));
             }
-        } else {
-            quotas.reserve(tenantId, TenantQuotaGuard.Resource.VIEWER);
-            sessionId = UUID.randomUUID();
-            sessions.create(sessionId, tenantId, broadcast.id(), userId, hash, now, expiry(now));
-        }
 
-        Instant grantExpiry = now.plus(properties.getPlaybackTtl());
-        String grant = tokens.issue(broadcast.id(), broadcast.playbackVersion(), grantExpiry,
-                tenantId, userId, sessionId);
-        return new Admission(sessionId, grantExpiry, grant,
-                "/broadcast-play/" + publicId + "/index.m3u8?token=" + grant);
+            Instant grantExpiry = now.plus(properties.getPlaybackTtl());
+            String grant = tokens.issue(broadcast.id(), broadcast.playbackVersion(), grantExpiry,
+                    tenantId, userId, sessionId);
+            if ("renewal".equals(operation)) telemetry.grantRenewal("success", operationReason);
+            else telemetry.sessionAdmission("admitted", visibility, operationReason);
+            telemetry.grantIssued("issued", operationReason);
+            return new Admission(sessionId, grantExpiry, grant,
+                    "/broadcast-play/" + publicId + "/index.m3u8?token=" + grant);
+        } catch (RuntimeException failure) {
+            PlaybackTelemetry.Reason reason = safeReason(failure);
+            if ("renewal".equals(operation)) telemetry.grantRenewal("failed", reason);
+            else telemetry.sessionAdmission("denied", visibility, reason);
+            telemetry.grantIssued("denied", reason);
+            throw failure;
+        }
     }
 
     public boolean isActive(UUID sessionId, UUID tenantId, UUID broadcastId, UUID userId, Instant now) {
@@ -108,7 +140,8 @@ public class ViewerSessionService {
         quotas.lock(broadcast.tenantId());
         sessions.findByCredentialHash(hash).ifPresent(session -> {
             if (broadcast.tenantId().equals(session.tenantId()) && broadcast.id().equals(session.broadcastId()))
-                sessions.revoke(session.sessionId(), now);
+                telemetry.sessionsRevoked(PlaybackTelemetry.Reason.EXPLICIT_RELEASE,
+                        sessions.revoke(session.sessionId(), now) ? 1 : 0);
         });
     }
 
@@ -118,6 +151,17 @@ public class ViewerSessionService {
     }
 
     private Instant expiry(Instant now) { return now.plus(properties.getViewerSessionTtl()); }
+
+    private static PlaybackTelemetry.Reason safeReason(RuntimeException error) {
+        if (error instanceof BroadcastService.PrivateBroadcastException) return PlaybackTelemetry.Reason.PRIVATE_POLICY;
+        if (error instanceof BroadcastService.BroadcastOfflineException) return PlaybackTelemetry.Reason.BROADCAST_OFFLINE;
+        if (error instanceof BroadcastService.BroadcastNotFoundException) return PlaybackTelemetry.Reason.NOT_FOUND;
+        if (error instanceof InvalidSessionCredentialException) return PlaybackTelemetry.Reason.INVALID_CREDENTIAL;
+        if (error instanceof SessionCredentialConflictException) return PlaybackTelemetry.Reason.SESSION_CONFLICT;
+        if (error instanceof TenantQuotaGuard.QuotaExceededException) return PlaybackTelemetry.Reason.QUOTA_EXCEEDED;
+        if (error instanceof TenantQuotaGuard.QuotaAuthorityUnavailableException) return PlaybackTelemetry.Reason.QUOTA_UNAVAILABLE;
+        return PlaybackTelemetry.Reason.DATABASE_OR_INTERNAL;
+    }
 
     private static byte[] credentialHash(String credential) {
         if (credential == null || credential.length() > 64) throw new InvalidSessionCredentialException();

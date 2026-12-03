@@ -232,6 +232,8 @@ public class BroadcastPlaybackController {
     }
 
     private void checkRateLimit(String keyPrefix, HttpServletRequest request) {
+        // OIDC playback requests are centrally limited by the Gateway's shared Redis buckets.
+        if ("oidc".equalsIgnoreCase(securityMode)) return;
         String remote = request.getRemoteAddr() == null ? "unknown" : request.getRemoteAddr();
         if (!rateLimiter.allow(keyPrefix + remote, properties.getRateLimitPerMinute())) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
