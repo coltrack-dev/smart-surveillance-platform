@@ -94,8 +94,11 @@ class DistributedPlaybackRateLimitRedisAcceptanceTest {
                 new SimpleMeterRegistry(), properties);
         var exchange = exchange(UUID.randomUUID().toString().replace("-", ""));
         try {
+            long started = System.nanoTime();
             filter.filter(exchange, ignored -> Mono.empty()).block(Duration.ofSeconds(8));
+            long elapsedMillis = Duration.ofNanos(System.nanoTime() - started).toMillis();
             assertEquals(HttpStatus.SERVICE_UNAVAILABLE, exchange.getResponse().getStatusCode());
+            assertTrue(elapsedMillis < 4_000, "Redis outage decision must be bounded, took " + elapsedMillis + " ms");
         } finally {
             factory.destroy();
         }

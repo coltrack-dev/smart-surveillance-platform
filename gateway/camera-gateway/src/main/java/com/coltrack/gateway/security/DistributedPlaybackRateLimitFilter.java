@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -46,6 +47,7 @@ public class DistributedPlaybackRateLimitFilter implements GlobalFilter, Ordered
             return allowed
             """;
     private static final RedisScript<Long> TOKEN_BUCKET = new DefaultRedisScript<>(LUA, Long.class);
+    private static final Duration REDIS_DECISION_TIMEOUT = Duration.ofSeconds(2);
 
     private final ReactiveStringRedisTemplate redis;
     private final MeterRegistry meters;
@@ -87,6 +89,7 @@ public class DistributedPlaybackRateLimitFilter implements GlobalFilter, Ordered
 
         return redis.execute(TOKEN_BUCKET, List.of(key), args.toArray())
                 .single()
+                .timeout(REDIS_DECISION_TIMEOUT)
                 .onErrorResume(error -> Mono.just(-1L))
                 .flatMap(allowed -> {
                     if (allowed < 0) return denyDependency(exchange, named.name());

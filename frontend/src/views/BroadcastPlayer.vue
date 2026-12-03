@@ -54,7 +54,7 @@ const embedCode = computed(() => {
   return `<iframe src="${url}" title="Live broadcast" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen loading="lazy"></iframe>`
 })
 
-async function playbackAuthorization(forceRenewal = false) {
+async function playbackAuthorization(forceRenewal = false, retryInvalidSession = true) {
   if (!forceRenewal && cachedAuthorization && cachedAuthorization.expiresAt > Date.now() + 60_000) return cachedAuthorization
   const apiRoot = API_URL.replace(/\/$/, '')
   const sessionUrl = `${apiRoot}/playback/${encodeURIComponent(publicId.value)}/session`
@@ -83,6 +83,7 @@ async function playbackAuthorization(forceRenewal = false) {
       const error = await response.json().catch(() => null) as { code?: string } | null
       if (error?.code === 'PLAYBACK_SESSION_INVALID') {
         rotateViewerCredential()
+        if (retryInvalidSession) return playbackAuthorization(true, false)
         throw new Error('This playback session expired. Try again to start a new session.')
       }
     }
@@ -226,6 +227,12 @@ async function copyEmbed() {
   window.setTimeout(() => copied.value = false, 1800)
 }
 
+function retryPlayback() {
+  cachedAuthorization = null
+  retryCount = 0
+  void attachPlayer()
+}
+
 onMounted(attachPlayer)
 onBeforeUnmount(() => {
   hls?.destroy()
@@ -249,7 +256,7 @@ onBeforeUnmount(() => {
         <div v-if="loading || offline" class="player-overlay" role="status">
           <span class="status-dot" :class="{ offline }" />
           <p>{{ message }}</p>
-          <button v-if="offline" type="button" @click="retryCount = 0; attachPlayer()">Try again</button>
+          <button v-if="offline" type="button" @click="retryPlayback">Try again</button>
         </div>
       </div>
       <footer v-if="route.query.embed !== '1'" class="player-footer">
