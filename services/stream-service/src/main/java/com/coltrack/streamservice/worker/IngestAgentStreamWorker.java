@@ -10,6 +10,7 @@ import com.coltrack.streamservice.config.IngestAgentProperties;
 import com.coltrack.streamservice.media.MediaCredentialAction;
 import com.coltrack.streamservice.media.MediaCredentialUrls;
 import com.coltrack.streamservice.media.ScopedMediaCredentials;
+import com.coltrack.streamservice.service.StreamManagerOwnershipLock;
 import com.coltrack.streamservice.model.StreamSession;
 import com.coltrack.streamservice.model.StreamStatus;
 import com.coltrack.streamservice.model.VideoProcessingMode;
@@ -37,6 +38,7 @@ public class IngestAgentStreamWorker implements Runnable {
     private final IngestAgentProperties properties;
     private final StreamListener listener;
     private final ScopedMediaCredentials scopedCredentials;
+    private final StreamManagerOwnershipLock ownershipLock;
 
     public IngestAgentStreamWorker(StreamSession session, IngestAgentClient client, MediaHlsClient mediaHlsClient,
                                    IngestAgentProperties properties, StreamListener listener) {
@@ -46,12 +48,20 @@ public class IngestAgentStreamWorker implements Runnable {
     public IngestAgentStreamWorker(StreamSession session, IngestAgentClient client, MediaHlsClient mediaHlsClient,
                                    IngestAgentProperties properties, StreamListener listener,
                                    ScopedMediaCredentials scopedCredentials) {
+        this(session, client, mediaHlsClient, properties, listener, scopedCredentials, null);
+    }
+
+    public IngestAgentStreamWorker(StreamSession session, IngestAgentClient client, MediaHlsClient mediaHlsClient,
+                                   IngestAgentProperties properties, StreamListener listener,
+                                   ScopedMediaCredentials scopedCredentials,
+                                   StreamManagerOwnershipLock ownershipLock) {
         this.session = session;
         this.client = client;
         this.mediaHlsClient = mediaHlsClient;
         this.properties = properties;
         this.listener = listener;
         this.scopedCredentials = scopedCredentials;
+        this.ownershipLock = ownershipLock;
     }
 
     @Override
@@ -71,6 +81,7 @@ public class IngestAgentStreamWorker implements Runnable {
             while (!session.isStopRequested()) {
                 AgentPipelineStatus status;
                 try {
+                    if (properties.isEnabled() && ownershipLock != null) ownershipLock.assertOwned();
                     if (!pipelineObserved) {
                         // Повторяется тот же request: если POST дошёл до агента,
                         // но ответ потерялся, commandId обеспечивает идемпотентность.
@@ -180,6 +191,9 @@ public class IngestAgentStreamWorker implements Runnable {
             client.stop(session.getCameraId());
             listener.stopped(session);
             stoppedPublished = true;
+        } catch (StreamManagerOwnershipLock.OwnershipLostException ownershipLost) {
+            session.setLastError("StreamManager ownership was lost");
+            log.error("Stopping stream worker after ownership loss camera={}", session.getCameraId());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             session.setLastError("Ingest agent worker was interrupted");

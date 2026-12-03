@@ -312,4 +312,11 @@ In exact state `/tmp/phase34f3-20261202`, Compose project `phase34f2-20261202144
 
 Focused tests: `StreamConsumerLeaseRepositoryTest.restartCleanupRemovesOnlyUnownedLegacyLeases` (1 execution) and `StreamManagerLeaseTest` (12 executions, including orphan stop, desired-pipeline preservation and Agent inventory failure handling) passed with 0 failures/errors/skips. A value-free scan of all 12 project container logs (~4.24 MB) and retained evidence found zero configured secrets, bearer/JWT values, grant queries or unmasked RTSP userinfo. The initial broad scan's sole configured-value match was the nonsecret `KEYCLOAK_ADMIN_USERNAME`; a corrected secret-only scan had zero matches. The exact 12 project containers were stopped; volumes and evidence were preserved; unrelated environments were unchanged. Free space after cleanup: 28 GiB.
 
-**Result: Phase 3.4F.3 PASS / CLOSED for documented recovery scope. Phase 3.4F.4 was not started.** Distributed fencing remains deferred absent evidence of concurrent active Stream Managers.
+**Historical F.3 checkpoint:** Phase 3.4F.3 passed; F.4 was subsequently completed below. Distributed fencing remains deferred while single-owner deployment is enforced.
+
+
+### Phase 3.4F.4 ownership acceptance record (2026-12-03)
+
+The F.3 isolated PostgreSQL service was used only for the real PostgreSQL advisory-lock two-holder acceptance; no application service or production profile was started. Exact state directory: `/tmp/phase34f3-20261202`; exact Compose project: `phase34f2-20261202144703`. The independent lock-holder test proved a second owner is denied while the first owns the session lock and succeeds after release. The test did not mutate schema or business rows. The PostgreSQL container was stopped via the matching project configuration; the dedicated volume was retained and project container listing was empty afterward.
+
+Current Stream Service image provenance: tag `surveillance/phase34f2-stream-service:db39e958e00fb44b`, image ID `sha256:1334ebefbf48e08a31e0d45e7d07df491a672a588c7092e87b6c46ccac619f50`, context SHA-256 `db39e958e00fb44b89c63a0444df2e01517ec64f2f104ad7e8448d99d6fcfaf1`. Agent source was unchanged and its verified fingerprinted image was reused. Image build and fingerprint verification did not start containers. Focused JUnit results and sanitized evidence are in `docs/TEST_INVENTORY.md` and `acceptance-evidence/phase34f4-20261203/evidence.jsonl`.

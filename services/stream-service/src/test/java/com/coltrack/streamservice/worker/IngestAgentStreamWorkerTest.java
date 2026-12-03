@@ -14,6 +14,7 @@ import com.coltrack.streamservice.media.IssuedMediaCredential;
 import com.coltrack.streamservice.media.MediaCredentialAction;
 import com.coltrack.streamservice.media.MediaPath;
 import com.coltrack.streamservice.media.ScopedMediaCredentials;
+import com.coltrack.streamservice.service.StreamManagerOwnershipLock;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.web.client.ResourceAccessException;
@@ -25,6 +26,8 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -193,6 +196,26 @@ class IngestAgentStreamWorkerTest {
         verify(mediaHlsClient, times(2)).isReady(null, cameraId);
         verify(listener, times(1)).started(session);
         verify(listener).stopped(session);
+    }
+
+    @Test
+    void lostManagerOwnershipStopsBeforeAnyAgentCommand() {
+        UUID cameraId = UUID.randomUUID();
+        StreamSession session = session(cameraId);
+        IngestAgentClient client = mock(IngestAgentClient.class);
+        IngestAgentProperties properties = properties();
+        properties.setEnabled(true);
+        StreamManagerOwnershipLock ownershipLock = mock(StreamManagerOwnershipLock.class);
+        doThrow(new StreamManagerOwnershipLock.OwnershipLostException("ownership lost"))
+                .when(ownershipLock).assertOwned();
+
+        StreamListener listener = mock(StreamListener.class);
+        assertDoesNotThrow(() -> new IngestAgentStreamWorker(
+                session, client, mock(MediaHlsClient.class), properties, listener, null, ownershipLock).run());
+
+        verify(client, never()).start(any());
+        verify(client, never()).find(any());
+        verify(listener, never()).failed(session);
     }
 
     private StreamSession session(UUID cameraId) {

@@ -79,6 +79,7 @@ public class StreamManager implements StreamListener {
     private final StreamConsumerLeaseRepository leaseRepository;
     private final MediaCredentialProperties mediaCredentialProperties;
     private final MediaCredentialService mediaCredentialService;
+    private final StreamManagerOwnershipLock ownershipLock;
     @Value("${app.security.mode:legacy}")
     private String securityMode;
 
@@ -92,6 +93,7 @@ public class StreamManager implements StreamListener {
     /** Discard only unowned legacy leases after a process restart; OIDC leases retain persisted tenant ownership. */
     @PostConstruct
     public void clearOrphanedLegacyLeases() {
+        if (ingestAgentProperties.isEnabled()) ownershipLock.acquire();
         leaseRepository.releaseLegacyLeases();
     }
 
@@ -118,6 +120,7 @@ public class StreamManager implements StreamListener {
 
     public synchronized StreamSession acquire(UUID cameraId, UUID tenantId, String consumerId, String consumerType,
             String correlationId, UUID causationId) {
+        requireManagerOwnership();
         if (correlationId == null || correlationId.isBlank()) correlationId = MDC.get(KafkaHeaders.CORRELATION_ID);
         if (mediaCredentialProperties.isScoped() && !"oidc".equalsIgnoreCase(securityMode)) {
             throw new IllegalStateException("Scoped media credentials require OIDC tenant authorization");
@@ -225,7 +228,8 @@ public class StreamManager implements StreamListener {
             try {
                 if (session.isAgentManaged()) {
                     IngestAgentStreamWorker worker = new IngestAgentStreamWorker(
-                            session, ingestAgentClient, mediaHlsClient, ingestAgentProperties, this, scopedCredentials);
+                            session, ingestAgentClient, mediaHlsClient, ingestAgentProperties, this,
+                            scopedCredentials, ownershipLock);
                     log.info("Starting IngestAgentStreamWorker camera={}", cameraId);
                     worker.run();
                 } else {
@@ -255,11 +259,13 @@ public class StreamManager implements StreamListener {
     }
 
     public synchronized void release(UUID cameraId, String consumerId) {
+        requireManagerOwnership();
         leaseRepository.release(cameraId, consumerId);
         if (!leaseRepository.hasConsumers(cameraId)) stopWorker(cameraId);
     }
 
     public synchronized void release(UUID cameraId, UUID tenantId, String consumerId) {
+        requireManagerOwnership();
         leaseRepository.release(cameraId, tenantId, consumerId);
         if (!leaseRepository.hasConsumers(cameraId, tenantId) && !leaseRepository.hasConsumers(cameraId)) {
             stopWorker(cameraId);
@@ -267,11 +273,13 @@ public class StreamManager implements StreamListener {
     }
 
     public synchronized void releaseAll(UUID cameraId) {
+        requireManagerOwnership();
         leaseRepository.releaseAll(cameraId);
         stopWorker(cameraId);
     }
 
     public synchronized void releaseAll(UUID cameraId, UUID tenantId) {
+        requireManagerOwnership();
         leaseRepository.releaseAll(cameraId, tenantId);
         if (!leaseRepository.hasConsumers(cameraId)) stopWorker(cameraId);
     }
@@ -279,6 +287,7 @@ public class StreamManager implements StreamListener {
     /** Internal operation hook: rotate one persisted Camera/action without changing leases or pipeline identity. */
     public synchronized UUID rotateMediaCredential(UUID cameraId, UUID tenantId,
             MediaCredentialAction action, Duration overlap, String actorId) {
+        requireManagerOwnership();
         Duration effectiveOverlap = overlap == null ? MediaCredentialService.DEFAULT_ROTATION_OVERLAP : overlap;
         if (!mediaCredentialProperties.isScoped() || cameraId == null || tenantId == null || action == null
                 || effectiveOverlap.isNegative() || effectiveOverlap.isZero()
@@ -304,6 +313,7 @@ public class StreamManager implements StreamListener {
     /** Internal recovery/rollback hook; a publisher is restarted only for its own Camera. */
     public synchronized void rollbackMediaCredential(UUID cameraId, UUID tenantId,
             MediaCredentialAction action, UUID activeCredentialId, UUID previousCredentialId, String actorId) {
+        requireManagerOwnership();
         if (!mediaCredentialProperties.isScoped() || cameraId == null || tenantId == null) {
             throw new IllegalStateException("Media credential rollback request rejected");
         }
@@ -322,6 +332,7 @@ public class StreamManager implements StreamListener {
     /** Reapplies the persisted active PUBLISH generation without changing Camera leases. */
     public synchronized void reconcileMediaCredentialConsumers(UUID cameraId, UUID tenantId,
             MediaCredentialAction action) {
+        requireManagerOwnership();
         if (!mediaCredentialProperties.isScoped() || cameraId == null || tenantId == null
                 || action != MediaCredentialAction.PUBLISH) {
             throw new IllegalStateException("Media credential reconciliation request rejected");
@@ -404,6 +415,7 @@ public class StreamManager implements StreamListener {
     /** Restores desired consumers and stops sessions left without any owner. */
     @Scheduled(fixedDelayString = "${STREAM_LEASE_RECONCILE_INTERVAL:5000}")
     public synchronized void reconcileLeases() {
+        requireManagerOwnership();
         try {
             leaseRepository.reconcileBroadcastLeases();
             Set<UUID> desiredCameras = new HashSet<>();
@@ -455,6 +467,10 @@ public class StreamManager implements StreamListener {
         } catch (RuntimeException databaseError) {
             log.warn("Stream lease reconciliation failed; retrying later", databaseError);
         }
+    }
+
+    private void requireManagerOwnership() {
+        if (ingestAgentProperties.isEnabled()) ownershipLock.assertOwned();
     }
 
     /**

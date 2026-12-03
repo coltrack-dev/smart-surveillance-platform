@@ -112,7 +112,7 @@ If HTTP callback performance/availability cannot meet the measured target, revis
 
 ## Completion rule
 
-E remains open until every mandatory row in the credential acceptance matrix passes on current source and a pinned MediaMTX 1.13.1 isolated environment, evidence is scanned for secrets, rollback and Surveillance compatibility are verified, and documentation records the observed continuity/interruption. Passing compilation or successful publishing alone is insufficient. Do not mark E complete based on design or static checks.
+E closure rule (satisfied 2026-12-01): every mandatory credential matrix row passed on current source and pinned MediaMTX 1.13.1, evidence was scanned for secrets, rollback and required compatibility checks were verified, and observed continuity/interruption was documented. Passing compilation or successful publishing alone was not treated as sufficient. The maintained deployment remains on internal auth pending the Phase 3.7 rollout gate.
 
 ### E.5 runtime acceptance continuation (2026-11-30)
 
@@ -131,4 +131,4 @@ A value-free scan of all 12 isolated E5 container logs and retained evidence fou
 
 Residual limitations: established RTSP sessions survive retirement/revocation until the client reconnects or an operator targets the exact session; automatic revoke-to-kick is not implemented because it is not mandatory in the current criteria. Docker/OS administrators and the MediaMTX workload remain trusted; callback peer identity is IP/topology based. Agent process arguments can expose media URLs to privileged host/container inspectors. The maintained deployment remains on internal auth and needs a coordinated maintenance/reconnect rollout. Full Surveillance runtime remains optional and NOT RUN.
 
-**Current disposition: Phase 3.4E.5 and Phase 3.4E PASS / CLOSED for documented mandatory scope. Phase 3.4 overall remains open; Phase 3.4F was not started.** Evidence: `acceptance-evidence/phase34e5-20261130/evidence.jsonl`.
+**Historical E.5 disposition (2026-12-01):** E.5 and E closed after the remaining mandatory gates passed. F.1–F.4 later closed; current Phase 3.4 status and F.4 evidence are recorded in `ACCEPTANCE_CRITERIA.md` and `acceptance-evidence/phase34f4-20261203/evidence.jsonl`.

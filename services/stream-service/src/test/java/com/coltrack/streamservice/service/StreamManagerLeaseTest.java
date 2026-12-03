@@ -43,6 +43,7 @@ class StreamManagerLeaseTest {
     private MediaCredentialProperties mediaCredentialProperties;
     private MediaCredentialService mediaCredentialService;
     private IngestAgentClient ingestAgentClient;
+    private StreamManagerOwnershipLock ownershipLock;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -52,6 +53,7 @@ class StreamManagerLeaseTest {
         mediaCredentialProperties = new MediaCredentialProperties();
         mediaCredentialService = mock(MediaCredentialService.class);
         ingestAgentClient = mock(IngestAgentClient.class);
+        ownershipLock = mock(StreamManagerOwnershipLock.class);
         var ingestProperties = new IngestAgentProperties();
         ingestProperties.setEnabled(true);
         manager = new StreamManager(
@@ -59,7 +61,7 @@ class StreamManagerLeaseTest {
                 mock(StreamMetricsService.class), mock(RtspStreamProperties.class),
                 ingestProperties, ingestAgentClient,
                 mock(MediaHlsClient.class), mock(StreamWebSocketPublisher.class), leases,
-                mediaCredentialProperties, mediaCredentialService);
+                mediaCredentialProperties, mediaCredentialService, ownershipLock);
         Field field = StreamManager.class.getDeclaredField("sessions");
         field.setAccessible(true);
         sessions = (Map<UUID, StreamSession>) field.get(manager);
@@ -220,6 +222,25 @@ class StreamManagerLeaseTest {
         assertDoesNotThrow(manager::reconcileLeases);
 
         verify(ingestAgentClient, never()).stop(any());
+    }
+
+    @Test
+    void managerAcquiresSingletonOwnershipBeforeStartupLeaseCleanup() {
+        manager.clearOrphanedLegacyLeases();
+
+        var order = inOrder(ownershipLock, leases);
+        order.verify(ownershipLock).acquire();
+        order.verify(leases).releaseLegacyLeases();
+    }
+
+    @Test
+    void pipelineAcquisitionFailsBeforeLeaseMutationWhenManagerOwnershipIsLost() {
+        doThrow(new IllegalStateException("ownership lost")).when(ownershipLock).assertOwned();
+
+        assertThrows(IllegalStateException.class,
+                () -> manager.acquire(cameraId, "consumer", "TEST"));
+
+        verifyNoInteractions(leases);
     }
 
     private AgentPipelineStatus agentPipeline(UUID id) {
