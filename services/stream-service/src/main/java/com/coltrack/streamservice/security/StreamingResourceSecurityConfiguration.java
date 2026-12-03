@@ -2,6 +2,7 @@ package com.coltrack.streamservice.security;
 
 import com.coltrack.security.OidcJwtValidators;
 import jakarta.servlet.DispatcherType;
+import org.springframework.http.HttpMethod;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -32,9 +33,13 @@ public class StreamingResourceSecurityConfiguration {
                 .csrf(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(authorize -> authorize
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers("/internal/media-auth/authorize").permitAll()
-                        .requestMatchers("/api/playback/**", "/broadcast-play/**").permitAll()
-                        .requestMatchers("/hls/**", "/ws", "/ws/**").denyAll()
+                        .requestMatchers(HttpMethod.POST, "/internal/media-auth/authorize").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/playback/{publicId}/token").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/playback/{publicId}/session").permitAll()
+                        .requestMatchers(HttpMethod.DELETE, "/api/playback/{publicId}/session").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/broadcast-play/{publicId}/{fileName}").permitAll()
+                        .requestMatchers("/internal/acceptance/**").denyAll()
+                        .requestMatchers("/media-hls/**", "/hls/**", "/ws", "/ws/**").denyAll()
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth -> oauth.jwt(Customizer.withDefaults()))

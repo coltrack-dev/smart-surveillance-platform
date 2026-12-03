@@ -17,23 +17,20 @@ spring:
               predicates:
                 - Path=/ws/**
 
-            # HLS video stream
-            #
+            # Legacy Surveillance media route. Streaming OIDC security denies
+            # this path before routing; docker-compose.demo.yml keeps its
+            # existing trusted-network playback behavior.
             - id: hls-stream
               uri: ${STREAM_SERVICE_URL:http://localhost:8094}
               predicates:
                 - Path=/hls/**
 
-            # HLS produced by MediaMTX from streams published by video-ingest-agent.
             - id: media-hls-stream
               uri: ${MEDIAMTX_HLS_URL:http://localhost:8888}
               predicates:
                 - Path=/media-hls/**
               filters:
-                # MediaMTX expects /{cameraId}/index.m3u8.
                 - StripPrefix=1
-                # Both CorsWebFilter and MediaMTX add CORS response headers.
-                # Browsers reject duplicate Access-Control-Allow-Origin values.
                 - DedupeResponseHeader=Access-Control-Allow-Credentials Access-Control-Allow-Origin, RETAIN_FIRST
 
             #
@@ -66,12 +63,12 @@ spring:
             - id: broadcast-playback
               uri: ${STREAM_SERVICE_URL:http://localhost:8094}
               predicates:
-                - Path=/broadcast-play/**
+                - Path=/broadcast-play/{publicId}/{fileName}
 
             - id: playback-token
               uri: ${STREAM_SERVICE_URL:http://localhost:8094}
               predicates:
-                - Path=/api/playback/**
+                - Path=/api/playback/{publicId}/token,/api/playback/{publicId}/session
 
             - id: identity-service
               uri: ${IDENTITY_SERVICE_URL:http://localhost:8099}

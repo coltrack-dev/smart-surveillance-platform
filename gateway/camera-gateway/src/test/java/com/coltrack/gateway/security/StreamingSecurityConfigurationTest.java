@@ -6,6 +6,8 @@ import org.springframework.boot.test.autoconfigure.web.reactive.WebFluxTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockJwt;
@@ -48,6 +50,9 @@ class StreamingSecurityConfigurationTest {
                 .get().uri("/ws")
                 .exchange()
                 .expectStatus().isOk();
+
+        client.mutateWith(mockJwt()).get().uri("/hls/camera/index.m3u8")
+                .exchange().expectStatus().isForbidden();
     }
 
     @Test
@@ -55,6 +60,20 @@ class StreamingSecurityConfigurationTest {
         client.get().uri("/api/playback/public-id/token")
                 .exchange()
                 .expectStatus().isOk();
+
+        client.get().uri("/broadcast-play/public-id/index.m3u8")
+                .exchange().expectStatus().isOk();
+        client.post().uri("/api/playback/public-id/session").exchange().expectStatus().isOk();
+        client.delete().uri("/api/playback/public-id/session").exchange().expectStatus().isOk();
+    }
+
+    @Test
+    void doesNotExposeInternalAcceptanceOrUnreviewedPlaybackPaths() {
+        client.post().uri("/internal/media-auth/authorize").exchange().expectStatus().isUnauthorized();
+        client.post().uri("/internal/acceptance/rotation/prepare").exchange().expectStatus().isUnauthorized();
+        client.get().uri("/api/playback/public-id/admin").exchange().expectStatus().isUnauthorized();
+        client.get().uri("/broadcast-play/public-id/nested/index.m3u8")
+                .exchange().expectStatus().isUnauthorized();
     }
 
     @RestController
@@ -77,6 +96,21 @@ class StreamingSecurityConfigurationTest {
         @GetMapping("/api/playback/public-id/token")
         String publicPlaybackPolicyEndpoint() {
             return "public policy decides";
+        }
+
+        @GetMapping("/broadcast-play/public-id/index.m3u8")
+        String publicBroadcastFile() {
+            return "Broadcast grant decides";
+        }
+
+        @PostMapping("/api/playback/public-id/session")
+        String admitPlaybackSession() {
+            return "Broadcast policy decides";
+        }
+
+        @DeleteMapping("/api/playback/public-id/session")
+        String releasePlaybackSession() {
+            return "Broadcast policy decides";
         }
     }
 }

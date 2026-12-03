@@ -8,12 +8,19 @@ import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequ
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.RestController;
 import jakarta.servlet.DispatcherType;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.mockito.Mockito.when;
+import java.util.Map;
 
 @WebMvcTest(controllers = StreamingResourceSecurityConfigurationTest.ProbeController.class,
         properties = {
@@ -30,6 +37,14 @@ class StreamingResourceSecurityConfigurationTest {
 
     @MockitoBean
     JdbcTemplate jdbcTemplate;
+
+    @MockitoBean
+    KafkaProperties kafkaProperties;
+
+    @BeforeEach
+    void configureKafkaFixture() {
+        when(kafkaProperties.buildProducerProperties()).thenReturn(Map.of());
+    }
 
     @Test
     void requiresAuthenticationForManagementRoutes() throws Exception {
@@ -48,6 +63,24 @@ class StreamingResourceSecurityConfigurationTest {
         })).andExpect(status().isOk());
     }
 
+    @Test
+    void keepsHlsAndAcceptanceRoutesPrivate() throws Exception {
+        var viewer = SecurityMockMvcRequestPostProcessors.jwt();
+        mvc.perform(get("/hls/camera/index.m3u8").with(viewer)).andExpect(status().isForbidden());
+        mvc.perform(get("/media-hls/camera/index.m3u8").with(viewer)).andExpect(status().isForbidden());
+        mvc.perform(post("/internal/acceptance/rotation/prepare").with(viewer))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void permitsOnlyBroadcastSessionLifecycleMethods() throws Exception {
+        mvc.perform(post("/api/playback/public-id/session")).andExpect(status().isOk());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .delete("/api/playback/public-id/session")).andExpect(status().isOk());
+        mvc.perform(get("/api/playback/public-id/session")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/playback/public-id/admin")).andExpect(status().isUnauthorized());
+    }
+
     @RestController
     static class ProbeController {
         @GetMapping("/secured")
@@ -63,6 +96,16 @@ class StreamingResourceSecurityConfigurationTest {
         @GetMapping("/broadcast-play/public-id/index.m3u8")
         String broadcastPlaybackPolicy() {
             return "Broadcast grant decides";
+        }
+
+        @PostMapping("/api/playback/public-id/session")
+        String admitPlaybackSession() {
+            return "Broadcast policy decides";
+        }
+
+        @DeleteMapping("/api/playback/public-id/session")
+        String releasePlaybackSession() {
+            return "Broadcast policy decides";
         }
     }
 }

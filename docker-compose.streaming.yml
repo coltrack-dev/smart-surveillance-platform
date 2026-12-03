@@ -317,6 +317,7 @@ services:
     environment:
       JAVA_OPTS: ${GATEWAY_JAVA_OPTS:--Xms96m -Xmx256m}
       APP_SECURITY_MODE: oidc
+      SERVER_FORWARD_HEADERS_STRATEGY: none
       APP_SECURITY_OIDC_ISSUER_URI: ${STREAMING_OIDC_ISSUER_URI:?Set the Keycloak realm issuer URL}
       APP_SECURITY_OIDC_JWK_SET_URI: http://keycloak:8080/realms/streaming/protocol/openid-connect/certs
       APP_SECURITY_OIDC_AUDIENCE: streaming-api

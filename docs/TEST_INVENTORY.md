@@ -11,6 +11,19 @@
 
 **Disposition:** F.4 and Phase 3.4 PASS / CLOSED for documented mandatory criteria. Broader historical C1 runtime rows remain NOT RUN/BLOCKED outside the accepted C3–C5 gates; full Surveillance, Search/Recording/OpenSearch, full regression, public ingress and load/stress checks also remain NOT RUN/out of scope.
 
+## Phase 3.5A — Playback edge security (2026-12-03)
+
+Focused acceptance for the supported Gateway edge and Stream Service OIDC route boundary. No Docker services or public ingress were started. `docker compose --env-file /tmp/phase35a-streaming-compose.env -f docker-compose.streaming.yml config -q` passed with dummy interpolation values. The Gateway route inventory is parsed from its checked-in YAML configuration; the SPA Nginx configuration is source-reviewed because no Nginx binary is installed.
+
+- **PASS — Gateway route inventory:** `StreamingRouteInventoryTest.gatewayKeepsLegacyMediaRoutesButOnlyBroadcastPathsArePublicInStreaming`; exact token/session and single-file Broadcast route patterns exist, legacy `/hls/**` and `/media-hls/**` routes remain for Surveillance compatibility, and no internal route is configured.
+- **PASS — Gateway access log and forwarded-header boundary:** `StreamingEdgeAccessLogFilterTest.accessRecordOmitsPlaybackQueryAndStripsUntrustedForwardedHeaders`; synthetic playback query grant and spoofed `Forwarded` / `X-Forwarded-*` values are absent from emitted access records and downstream request headers.
+- **PASS — Gateway public/private route policy:** `StreamingSecurityConfigurationTest`, 5 executions, 0 failures/errors/skips; PUBLIC playback policy paths reach the controller, while direct HLS, internal callback, acceptance and unmatched playback paths are denied. Session admission/release paths are method-specific.
+- **PASS — Stream Service route policy:** `StreamingResourceSecurityConfigurationTest`, 4 executions, 0 failures/errors/skips; exact playback lifecycle methods reach policy controllers, while direct `/hls/**`, `/media-hls/**` and acceptance routes are denied.
+- **PASS — encrypted-key rejection:** reused `BroadcastPlaybackHttpIsolationTest.validHmacGrantReachesValidatorAndRejectsAbsoluteEncryptionKeyUri`; one exact source method, 1 case per invocation, executed twice to retain a separate JUnit XML report; both invocations passed with 0 failures/errors/skips. A valid HMAC grant reaches the playlist validator, which rejects the absolute external key URI before any request to that target.
+- **REUSED — prior behavior:** Phase 3.2D live PUBLIC/PRIVATE and Gateway HLS/key retrieval plus Phase 3.3C.3 viewer-session renewal, expiry, revocation and multi-instance quota evidence were not repeated.
+
+**NOT RUN / limitations:** live Gateway-to-Stream edge traversal for the hostile-key response, external TLS ingress/source-boundary acceptance, Docker route exposure acceptance and Nginx parser/runtime check. No local Nginx binary is installed; no service stack was started. The Surveillance demo retains its existing trusted-network-only host bindings and direct media behavior; it was not changed or exposed. Existing C.3.3 per-process rate limits remain; distributed rate limiting and Phase 3.5B audit/renewal-revocation telemetry were explicitly out of scope. Initial Stream Service test attempts failed before a final pass: Gradle could not clear protected historical report files, the WebMvc fixture lacked `KafkaProperties`, and one anonymous-request assertion expected 403 instead of 401. Reports were redirected to fresh temporary directories; the fixture and assertion were corrected; the final filtered class passed. No full regression ran.
+
 # Smart Surveillance Platform — реестр тестов
 
 ## Phase 3.4F.3 — Stream recovery and reconciliation (2026-12-03)
