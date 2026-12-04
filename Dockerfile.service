@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.7
 FROM gradle:8.14.2-jdk21 AS builder
 
 WORKDIR /workspace
@@ -14,7 +15,8 @@ RUN chmod +x gradlew
 ARG GRADLE_MODULE
 ARG MODULE_DIR
 
-RUN ./gradlew ":${GRADLE_MODULE}:bootJar" \
+RUN --mount=type=cache,id=streaming-gradle-home,target=/home/gradle/.gradle,sharing=locked,uid=1000,gid=1000,mode=0775 \
+    ./gradlew ":${GRADLE_MODULE}:bootJar" \
     --no-daemon \
     --no-parallel \
     --max-workers=1 \
@@ -31,6 +33,13 @@ RUN JAR_FILE="$(find "/workspace/${MODULE_DIR}/build/libs" \
 
 
 FROM eclipse-temurin:21-jre-jammy
+
+ARG SOURCE_REVISION=unknown
+ARG RELEASE_VERSION=unknown
+
+LABEL org.opencontainers.image.revision=$SOURCE_REVISION \
+      org.opencontainers.image.version=$RELEASE_VERSION \
+      org.opencontainers.image.title="Streaming JVM service"
 
 WORKDIR /app
 

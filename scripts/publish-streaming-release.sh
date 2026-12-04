@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+: "${RELEASE_VERSION:?Release version is required}"
+: "${STREAMING_PUBLIC_API_URL:?Set the public API URL for the player build}"
+: "${STREAMING_OIDC_ISSUER_URI:?Set the public OIDC issuer URI for the player build}"
+: "${STREAMING_OIDC_REDIRECT_URI:?Set the player redirect URI for the player build}"
+: "${RELEASE_MODE:=ghcr}"
+
+[[ "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { echo "release version has an invalid format" >&2; exit 2; }
+if [[ "$RELEASE_MODE" == ghcr ]]; then
+  [[ "$STREAMING_PUBLIC_API_URL" == https://* ]] || { echo "public API URL must use HTTPS" >&2; exit 2; }
+  [[ "$STREAMING_OIDC_ISSUER_URI" == https://*/realms/streaming ]] || { echo "OIDC issuer must use HTTPS and the streaming realm" >&2; exit 2; }
+  [[ "$STREAMING_OIDC_REDIRECT_URI" == https://* ]] || { echo "player redirect URI must use HTTPS" >&2; exit 2; }
+else
+  [[ "$STREAMING_OIDC_ISSUER_URI" == */realms/streaming ]] || { echo "OIDC issuer must use the streaming realm" >&2; exit 2; }
+  for url in "$STREAMING_PUBLIC_API_URL" "$STREAMING_OIDC_ISSUER_URI" "$STREAMING_OIDC_REDIRECT_URI"; do
+    [[ "$url" == https://* || "$url" == http://localhost* || "$url" == http://127.0.0.1* ]] || {
+      echo "local builds allow HTTPS or loopback-only HTTP player origins" >&2; exit 2;
+    }
+  done
+fi
+
+if [[ "$RELEASE_MODE" == ghcr ]]; then
+  : "${GITHUB_REPOSITORY:?GitHub repository context is required}"
+  : "${GITHUB_SHA:?Git source revision is required}"
+  owner="${GITHUB_REPOSITORY%%/*}"
+  owner="${owner,,}"
+  registry="ghcr.io/${owner}"
+  output="${GITHUB_WORKSPACE:-$(pwd)}/release-output"
+elif [[ "$RELEASE_MODE" == local ]]; then
+  GITHUB_SHA="$(git rev-parse HEAD)"
+  [[ -z "$(git status --porcelain)" ]] || { echo "local release requires a clean Git worktree" >&2; exit 2; }
+  command -v flock >/dev/null 2>&1 || { echo "flock is required to serialize local release builds" >&2; exit 2; }
+  exec 9>/tmp/smart-surveillance-streaming-local-release.lock
+  flock -n 9 || { echo "another local Streaming release build is in progress" >&2; exit 2; }
+  registry="surveillance"
+  output="${STREAMING_RELEASE_OUTPUT_DIR:-$(pwd)/local-releases/${RELEASE_VERSION}}"
+  [[ ! -e "$output" && ! -L "$output" ]] || { echo "local release output already exists; refusing to overwrite it" >&2; exit 2; }
+  min_free_gib="${STREAMING_LOCAL_BUILD_MIN_FREE_GIB:-28}"
+  [[ "$min_free_gib" =~ ^[0-9]+$ ]] || { echo "STREAMING_LOCAL_BUILD_MIN_FREE_GIB must be an integer" >&2; exit 2; }
+  docker_root="$(docker info --format '{{.DockerRootDir}}')"
+  free_kib="$(df -Pk "$docker_root" | awk 'NR == 2 {print $4}')"
+  min_free_kib="$(( min_free_gib * 1024 * 1024 ))"
+  [[ "$free_kib" =~ ^[0-9]+$ && "$free_kib" -ge "$min_free_kib" ]] || {
+    echo "insufficient free space in Docker storage; require ${min_free_gib} GiB before building" >&2; exit 2;
+  }
+else
+  echo "RELEASE_MODE must be ghcr or local" >&2
+  exit 2
+fi
+
+check_local_build_space() {
+  local minimum_gib="$1" docker_root free_kib
+  docker_root="$(docker info --format '{{.DockerRootDir}}')"
+  free_kib="$(df -Pk "$docker_root" | awk 'NR == 2 {print $4}')"
+  [[ "$free_kib" =~ ^[0-9]+$ && "$free_kib" -ge $((minimum_gib * 1024 * 1024)) ]] || {
+    echo "stopping local build to preserve free space; at least ${minimum_gib} GiB is required" >&2
+    return 1
+  }
+}
+
+tree="$(git rev-parse "${GITHUB_SHA}^{tree}")"
+if [[ "$RELEASE_MODE" == local ]]; then
+  mkdir -p "$(dirname "$output")"
+  mkdir -m 700 "$output"
+else
+  mkdir -m 700 -p "$output"
+fi
+release_env_file="$output/streaming-production-images.env"
+if [[ "$RELEASE_MODE" == local ]]; then release_env_file="$output/streaming-local-images.env"; fi
+records="$(mktemp "${RUNNER_TEMP:-/tmp}/streaming-release-images.XXXXXX")"
+metadata="$(mktemp "${RUNNER_TEMP:-/tmp}/streaming-build-meta.XXXXXX")"
+completed=false
+trap 'if [[ "$RELEASE_MODE" == local && "$completed" != true ]]; then printf "incomplete\\n" > "$output/BUILD_INCOMPLETE"; chmod 600 "$output/BUILD_INCOMPLETE"; fi; rm -f "$records" "$metadata"' EXIT
+
+for service in camera-service stream-service identity-service websocket-service camera-gateway video-ingest-agent broadcast-player; do
+  image="${registry}/streaming-${service}"
+  for tag in "$RELEASE_VERSION" "sha-${GITHUB_SHA}-${RELEASE_VERSION}"; do
+    if [[ "$RELEASE_MODE" == ghcr ]] && docker buildx imagetools inspect "${image}:${tag}" >/dev/null 2>&1; then
+      echo "refusing to overwrite an existing release image tag" >&2
+      exit 1
+    fi
+  done
+done
+
+if [[ "$RELEASE_MODE" == local ]]; then
+  for service in camera-service stream-service identity-service websocket-service camera-gateway video-ingest-agent broadcast-player; do
+    if docker image inspect "${registry}/streaming-${service}:${RELEASE_VERSION}" >/dev/null 2>&1; then
+      echo "refusing to overwrite an existing local release image tag" >&2
+      exit 1
+    fi
+  done
+fi
+
+build_image() {
+  if [[ "$RELEASE_MODE" == local ]]; then check_local_build_space 10; fi
+  local service="$1" context="$2" dockerfile="$3" compose_var="$4"
+  shift 4
+  local image="${registry}/streaming-${service}"
+  local args=("$@")
+  local source_label="https://github.com/${GITHUB_REPOSITORY:-local-worktree}"
+  if [[ "$RELEASE_MODE" == local ]]; then
+    source_label="local-worktree"
+    DOCKER_BUILDKIT=1 docker build --platform linux/amd64 \
+      --file "$dockerfile" --tag "${image}:${RELEASE_VERSION}" \
+      --label "org.opencontainers.image.source=${source_label}" \
+      --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+      --label "org.opencontainers.image.version=${RELEASE_VERSION}" \
+      --build-arg "SOURCE_REVISION=${GITHUB_SHA}" \
+      --build-arg "RELEASE_VERSION=${RELEASE_VERSION}" \
+      "${args[@]}" "$context"
+  else
+    docker buildx build \
+      --platform linux/amd64 \
+      --file "$dockerfile" \
+      --tag "${image}:${RELEASE_VERSION}" \
+      --tag "${image}:sha-${GITHUB_SHA}-${RELEASE_VERSION}" \
+      --label "org.opencontainers.image.source=${source_label}" \
+      --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+      --label "org.opencontainers.image.version=${RELEASE_VERSION}" \
+      --build-arg "SOURCE_REVISION=${GITHUB_SHA}" \
+      --build-arg "RELEASE_VERSION=${RELEASE_VERSION}" \
+      --cache-from "type=gha,scope=${service}" \
+      --cache-to "type=gha,mode=max,scope=${service}" \
+      --provenance=true --sbom=true --push --metadata-file "$metadata" \
+      "${args[@]}" "$context"
+  fi
+  local digest image_id reference
+  if [[ "$RELEASE_MODE" == local ]]; then
+    image_id="$(docker image inspect --format '{{.Id}}' "${image}:${RELEASE_VERSION}")"
+    [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "could not verify local image ID" >&2; return 1; }
+    digest="$image_id"
+    reference="${image}:${RELEASE_VERSION}"
+  else
+    digest="$(jq -er '.["containerimage.digest"] | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")"
+    image_id="$digest"
+    reference="${image}@${digest}"
+  fi
+  jq -cn --arg name "$service" --arg image "$image" --arg digest "$digest" \
+    --arg id "$image_id" --arg reference "$reference" \
+    --arg version "$RELEASE_VERSION" --arg revision "$GITHUB_SHA" \
+    '{name:$name,tag:"\($image):\($version)",reference:$reference,digest:$digest,imageId:$id,sourceRevision:$revision}' \
+    >> "$records"
+  printf '%s=%s\n' "$compose_var" "$reference" >> "$release_env_file"
+}
+
+: > "$release_env_file"
+build_image camera-service . Dockerfile.service STREAMING_PRODUCTION_CAMERA_IMAGE \
+  --build-arg GRADLE_MODULE=services:camera-service --build-arg MODULE_DIR=services/camera-service
+build_image stream-service . Dockerfile.service STREAMING_PRODUCTION_STREAM_IMAGE \
+  --build-arg GRADLE_MODULE=services:stream-service --build-arg MODULE_DIR=services/stream-service
+build_image identity-service . Dockerfile.service STREAMING_PRODUCTION_IDENTITY_IMAGE \
+  --build-arg GRADLE_MODULE=services:identity-service --build-arg MODULE_DIR=services/identity-service
+build_image websocket-service . Dockerfile.service STREAMING_PRODUCTION_WEBSOCKET_IMAGE \
+  --build-arg GRADLE_MODULE=services:websocket-service --build-arg MODULE_DIR=services/websocket-service
+build_image camera-gateway . Dockerfile.service STREAMING_PRODUCTION_GATEWAY_IMAGE \
+  --build-arg GRADLE_MODULE=gateway:camera-gateway --build-arg MODULE_DIR=gateway/camera-gateway
+build_image video-ingest-agent agents/video-ingest-agent Dockerfile STREAMING_PRODUCTION_AGENT_IMAGE
+build_image broadcast-player frontend Dockerfile STREAMING_PRODUCTION_PLAYER_IMAGE \
+  --build-arg "VITE_API_URL=${STREAMING_PUBLIC_API_URL}" \
+  --build-arg VITE_AUTH_MODE=oidc \
+  --build-arg "VITE_OIDC_ISSUER_URI=${STREAMING_OIDC_ISSUER_URI}" \
+  --build-arg VITE_OIDC_CLIENT_ID=streaming-vue \
+  --build-arg VITE_OIDC_REALM=streaming \
+  --build-arg "VITE_OIDC_REDIRECT_URI=${STREAMING_OIDC_REDIRECT_URI}"
+
+created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+player_config_fingerprint="$(printf '%s\n%s\n%s\n' \
+  "$STREAMING_PUBLIC_API_URL" "$STREAMING_OIDC_ISSUER_URI" "$STREAMING_OIDC_REDIRECT_URI" \
+  | sha256sum | awk '{print $1}')"
+jq -s --arg version "$RELEASE_VERSION" --arg revision "$GITHUB_SHA" \
+  --arg tree "$tree" --arg created "$created" --arg registry "$registry" \
+  --arg player_config "$player_config_fingerprint" \
+  --arg mode "$RELEASE_MODE" \
+  '{schemaVersion:(if $mode == "ghcr" then 1 else 2 end),mode:$mode,releaseVersion:$version,sourceRevision:$revision,sourceTree:$tree,createdAt:$created,registry:$registry,platform:"linux/amd64",playerBuildConfigSha256:$player_config,images:.}' \
+  "$records" > "$output/release-manifest.json"
+chmod 600 "$output/release-manifest.json" "$release_env_file"
+if [[ "$RELEASE_MODE" == local ]]; then
+  completed=true
+  rm -f "$output/BUILD_INCOMPLETE"
+  echo "Built seven local Streaming application images and verified their image IDs; no registry was contacted."
+else
+  echo "Published seven digest-pinned Streaming application images; coordinated manifest is ready for reviewed deployment."
+fi

@@ -4,7 +4,7 @@
 
 Local integrated release acceptance passed on 2026-12-04 in isolated project `phase37f-release-20261204`, using synthetic secrets, synthetic TLS certificates, real Kafka/Redis/MediaMTX and one synthetic tenant/Camera. All published Compose ports were loopback-only; MediaMTX had no host port. This is not production acceptance or a capacity guarantee. The production-like run used a temporary Agent resource override because the local Docker host exposes six CPUs; the checked-in pilot resource profile was not qualified by that run.
 
-The 10-Camera/25-viewer pilot remains an unqualified release target. Do not interpret the 8-second helper smoke as capacity testing. Phase 3.5 remains formally open for real production TLS ingress and deployment-specific bitrate/segment sizing.
+Phase 3.8A later measured a short synthetic 10-Camera/25-viewer pilot with no playback request failures on the same six-vCPU/25-GiB local VM. That evidence supports preparation for the investor demonstration target of up to 10 active Cameras and 10–20 viewers; it is not a production capacity guarantee. Extended capacity qualification and the 24-hour soak are deferred, not waived. Phase 3.5 remains formally open for real production TLS ingress and deployment-specific bitrate/segment sizing.
 
 ## Before promoting a release
 
@@ -44,6 +44,6 @@ Scoped MediaMTX authentication is process-wide. Follow [`SCOPED_MEDIA_AUTH_ROLLO
 | Kafka and Redis | Authenticated apps, least-privilege ACLs, DLT retention, Redis ACL, limiter refill/outage and alerts | Services started with authenticated synthetic config; ACL provisioning and limiter playback passed. Prior focused ACL/limiter/alert evidence reused. |
 | Monitoring and probes | Authenticated Prometheus, all targets healthy, alert delivery, readiness/liveness and private health | 10/10 targets `up`, anonymous Prometheus 401, authenticated query 200; Compose health passed. Prior synthetic notification delivery evidence reused. |
 | Backups and recovery | Off-host encrypted delivery, timer, target-host restore of both databases/keys/Kafka state and measured RPO/RTO | Local backup/restore/Kafka evidence reused. Production off-host delivery, timer, production-sized recovery and measured RTO pending. |
-| Capacity and media sizing | Approved pilot workload and soak with CPU, memory, network, latency, playback failure and recovery measurements | Not run. The 2-viewer/8-second helper smoke is functional only, not capacity evidence. |
+| Capacity and media sizing | Deployment-specific workload and soak with CPU, memory, network, latency, playback failure and recovery measurements | Phase 3.8A synthetic 10-Camera/25-viewer short pilot passed with 0 request failures. It supports the investor demo scope only; extended qualification, representative transcoding load, production sizing and soak remain open. |
 
 Production launch remains blocked until the production-only gates above are accepted. No public deployment, real DNS/certificate, real production secret, infrastructure purchase or 24-hour soak was performed for local 3.7F acceptance.

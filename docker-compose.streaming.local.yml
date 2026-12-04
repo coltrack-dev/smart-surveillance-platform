@@ -1,0 +1,16 @@
+# Resource-capped overlay for isolated local VMware rehearsal only.
+# Use with the existing base and production Compose files and a unique project.
+services:
+  streaming-postgres: { cpus: 1.0, mem_limit: 768m }
+  keycloak-postgres: { cpus: 0.5, mem_limit: 512m }
+  keycloak: { cpus: 1.0, mem_limit: 1g }
+  kafka: { cpus: 1.0, mem_limit: 1g }
+  playback-rate-limiter: { cpus: 0.5, mem_limit: 192m }
+  mediamtx: { cpus: 1.0, mem_limit: 384m }
+  video-ingest-agent: { cpus: 2.0, mem_limit: 2g }
+  camera-service: { cpus: 1.0, mem_limit: 768m }
+  stream-service: { cpus: 1.0, mem_limit: 1g }
+  identity-service: { cpus: 0.5, mem_limit: 768m }
+  websocket-service: { cpus: 0.5, mem_limit: 512m }
+  camera-gateway: { cpus: 1.0, mem_limit: 768m }
+  broadcast-player: { cpus: 0.25, mem_limit: 128m }

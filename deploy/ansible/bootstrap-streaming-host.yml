@@ -1,0 +1,51 @@
+---
+- name: Bootstrap a dedicated Ubuntu Streaming demonstration host
+  hosts: streaming_demo
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Require a dedicated host before installing or restarting Docker
+      ansible.builtin.assert:
+        that:
+          - streaming_demo_dedicated_host | default(false) | bool
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.distribution_version is version('22.04', '>=')
+          - ansible_facts.architecture in ['x86_64', 'amd64']
+        fail_msg: "Host bootstrap may restart Docker and is restricted to a dedicated demonstration host."
+
+    - name: Install Docker, Compose, Nginx and deployment utilities
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+        name: [ca-certificates, curl, git, docker.io, docker-compose-v2, nginx, python3]
+        state: present
+
+    - name: Configure bounded Docker logs and daemon live-restore
+      ansible.builtin.copy:
+        dest: /etc/docker/daemon.json
+        owner: root
+        group: root
+        mode: "0644"
+        content: '{"live-restore":true,"log-driver":"json-file","log-opts":{"max-size":"20m","max-file":"5"}}'
+      notify: Restart Docker on this dedicated host
+
+    - name: Enable Docker
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Apply daemon configuration before first deployment
+      ansible.builtin.meta: flush_handlers
+
+    - name: Verify supported Docker Compose version
+      ansible.builtin.command: docker compose version --short
+      register: streaming_compose_version
+      changed_when: false
+      failed_when: streaming_compose_version.rc != 0 or streaming_compose_version.stdout is version('2.24.0', '<')
+
+  handlers:
+    - name: Restart Docker on this dedicated host
+      ansible.builtin.service:
+        name: docker
+        state: restarted

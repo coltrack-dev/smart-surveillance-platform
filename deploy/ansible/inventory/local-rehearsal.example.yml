@@ -1,0 +1,7 @@
+all:
+  children:
+    streaming_demo:
+      hosts:
+        localhost:
+          ansible_connection: local
+          streaming_demo_dedicated_host: false

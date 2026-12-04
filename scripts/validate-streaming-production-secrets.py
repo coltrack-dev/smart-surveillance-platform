@@ -73,6 +73,12 @@ IMMUTABLE_IMAGE_REFERENCES = {
     "STREAMING_PRODUCTION_STREAM_IMAGE",
     "STREAMING_PRODUCTION_WEBSOCKET_IMAGE",
 }
+LOCAL_APPLICATION_IMAGE_REFERENCES = {
+    "STREAMING_PRODUCTION_AGENT_IMAGE", "STREAMING_PRODUCTION_CAMERA_IMAGE",
+    "STREAMING_PRODUCTION_GATEWAY_IMAGE", "STREAMING_PRODUCTION_IDENTITY_IMAGE",
+    "STREAMING_PRODUCTION_PLAYER_IMAGE", "STREAMING_PRODUCTION_STREAM_IMAGE",
+    "STREAMING_PRODUCTION_WEBSOCKET_IMAGE",
+}
 
 
 def fail(message: str) -> None:
@@ -96,8 +102,9 @@ def check_private_mount_file(key: str, path: Path, info: os.stat_result) -> None
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
-        fail("usage: validate-streaming-production-secrets.py ENV_FILE")
+    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "--local-images"):
+        fail("usage: validate-streaming-production-secrets.py ENV_FILE [--local-images]")
+    local_images = len(sys.argv) == 3
     path = Path(sys.argv[1])
     try:
         info = path.lstat()
@@ -133,8 +140,11 @@ def main() -> None:
         fail("missing required variables: " + ", ".join(missing))
 
     for name in IMMUTABLE_IMAGE_REFERENCES:
-        if not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", values.get(name, "")):
-            fail(f"{name} must be an immutable name@sha256 image reference")
+        value = values.get(name, "")
+        local_reference = (name in LOCAL_APPLICATION_IMAGE_REFERENCES and local_images
+                           and re.fullmatch(r"surveillance/streaming-[a-z-]+:v[0-9]+\.[0-9]+\.[0-9]+(?:[.-][A-Za-z0-9_.-]+)?", value))
+        if not local_reference and not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", value):
+            fail(f"{name} must be digest-pinned or a permitted local application tag")
 
     for key in REQUIRED:
         value = values[key]

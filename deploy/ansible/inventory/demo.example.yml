@@ -1,0 +1,9 @@
+all:
+  children:
+    streaming_demo:
+      hosts:
+        streaming-demo.example.invalid:
+          ansible_host: 192.0.2.10 # Replace through external inventory; never commit a real host address.
+          ansible_user: deploy
+          streaming_demo_dedicated_host: true
+          streaming_nginx_listen_address: 127.0.0.1 # Set to the approved private ingress address only at deployment time.

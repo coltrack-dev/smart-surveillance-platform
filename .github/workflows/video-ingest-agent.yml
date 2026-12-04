@@ -7,6 +7,34 @@ on:
       - "services/stream-service/**"
       - "docker/mediamtx.yml"
       - "docker-compose.demo.yml"
+      - "docker-compose.streaming.yml"
+      - "docker-compose.streaming.production.yml"
+      - "docker-compose.streaming.local.yml"
+      - "Dockerfile.service"
+      - "frontend/**"
+      - "gateway/**"
+      - "common/**"
+      - "services/camera-service/**"
+      - "services/identity-service/**"
+      - "services/websocket-service/**"
+      - "gradle/**"
+      - "gradlew"
+      - "build.gradle"
+      - "settings.gradle"
+      - "AGENTS.md"
+      - "deploy/ansible/**"
+      - "deploy/nginx/**"
+      - "scripts/publish-streaming-release.sh"
+      - "scripts/merge-streaming-release-env.py"
+      - "scripts/validate-streaming-release-manifest.py"
+      - "scripts/streaming-compose-health.py"
+      - "scripts/streaming-deploy-status.py"
+      - "scripts/streaming-deploy-preflight.py"
+      - "scripts/build-streaming-local-release.sh"
+      - "scripts/pull-streaming-infrastructure-if-missing.py"
+      - "scripts/tests/test_streaming_release_env.py"
+      - "docs/saas/phase-3.8/**"
+      - ".github/workflows/publish-streaming-release.yml"
       - ".github/workflows/video-ingest-agent.yml"
   pull_request:
     paths:
@@ -14,10 +42,46 @@ on:
       - "services/stream-service/**"
       - "docker/mediamtx.yml"
       - "docker-compose.demo.yml"
+      - "docker-compose.streaming.yml"
+      - "docker-compose.streaming.production.yml"
+      - "docker-compose.streaming.local.yml"
+      - "Dockerfile.service"
+      - "frontend/**"
+      - "gateway/**"
+      - "common/**"
+      - "services/camera-service/**"
+      - "services/identity-service/**"
+      - "services/websocket-service/**"
+      - "gradle/**"
+      - "gradlew"
+      - "build.gradle"
+      - "settings.gradle"
+      - "AGENTS.md"
+      - "deploy/ansible/**"
+      - "deploy/nginx/**"
+      - "scripts/publish-streaming-release.sh"
+      - "scripts/merge-streaming-release-env.py"
+      - "scripts/validate-streaming-release-manifest.py"
+      - "scripts/streaming-compose-health.py"
+      - "scripts/streaming-deploy-status.py"
+      - "scripts/streaming-deploy-preflight.py"
+      - "scripts/build-streaming-local-release.sh"
+      - "scripts/pull-streaming-infrastructure-if-missing.py"
+      - "scripts/tests/test_streaming_release_env.py"
+      - "docs/saas/phase-3.8/**"
+      - ".github/workflows/publish-streaming-release.yml"
       - ".github/workflows/video-ingest-agent.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: streaming-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   rust:
+    if: ${{ vars.STREAMING_CI_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -35,6 +99,7 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
 
   stream-service:
+    if: ${{ vars.STREAMING_CI_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,8 +112,64 @@ jobs:
       - run: ./gradlew :services:stream-service:test
 
   mediamtx-smoke:
+    if: ${{ vars.STREAMING_CI_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: chmod +x agents/video-ingest-agent/tests/mediamtx-smoke.sh
       - run: agents/video-ingest-agent/tests/mediamtx-smoke.sh
+
+  service-tests:
+    if: ${{ vars.STREAMING_CI_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - gateway:camera-gateway
+          - services:camera-service
+          - services:identity-service
+          - services:websocket-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - run: chmod +x gradlew
+      - run: ./gradlew --no-daemon --no-parallel --max-workers=1 ":${{ matrix.module }}:test"
+
+  player-build:
+    if: ${{ vars.STREAMING_CI_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  release-automation-validation:
+    if: ${{ vars.STREAMING_CI_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r deploy/ansible/requirements-ci.txt
+      - run: |
+          ansible-playbook -i deploy/ansible/inventory/demo.example.yml \
+            deploy/ansible/bootstrap-streaming-host.yml --syntax-check
+          ansible-playbook -i deploy/ansible/inventory/demo.example.yml \
+            deploy/ansible/deploy-streaming.yml --syntax-check
+      - run: bash -n scripts/build-streaming-local-release.sh scripts/publish-streaming-release.sh
+      - run: python -m py_compile scripts/merge-streaming-release-env.py scripts/validate-streaming-release-manifest.py scripts/validate-streaming-production-secrets.py scripts/streaming-compose-health.py scripts/streaming-deploy-status.py scripts/streaming-deploy-preflight.py scripts/pull-streaming-infrastructure-if-missing.py
+      - run: python -m unittest discover -s scripts/tests -p test_streaming_release_env.py

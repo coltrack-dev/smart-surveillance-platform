@@ -1,11 +1,20 @@
+# syntax=docker/dockerfile:1.7
 FROM rust:1.89-bookworm AS builder
 WORKDIR /build
 ENV CARGO_BUILD_JOBS=1
 COPY Cargo.toml Cargo.lock* ./
 COPY src ./src
-RUN cargo build --release --locked
+RUN --mount=type=cache,id=streaming-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=streaming-cargo-git,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,id=streaming-cargo-target,target=/build/target,sharing=locked \
+    cargo build --release --locked
 
 FROM debian:bookworm-slim
+ARG SOURCE_REVISION=unknown
+ARG RELEASE_VERSION=unknown
+LABEL org.opencontainers.image.revision=$SOURCE_REVISION \
+      org.opencontainers.image.version=$RELEASE_VERSION \
+      org.opencontainers.image.title="Streaming Ingest Agent"
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg \
     && rm -rf /var/lib/apt/lists/*

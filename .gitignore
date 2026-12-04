@@ -144,3 +144,6 @@ build
 
 agents/*/target/
 agents/*/data/
+
+# Locally built release images are recorded in Docker; keep only manifests here.
+/local-releases/
