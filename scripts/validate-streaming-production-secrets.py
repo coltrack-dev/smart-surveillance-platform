@@ -3,6 +3,8 @@
 
 import base64
 import binascii
+import hashlib
+import json
 import os
 import re
 import stat
@@ -28,6 +30,10 @@ REQUIRED = {
     "STREAMING_KAFKA_STREAM_SERVICE_PASSWORD",
     "STREAMING_KAFKA_WEBSOCKET_SERVICE_PASSWORD",
     "STREAMING_KAFKA_DLT_OPERATOR_PASSWORD",
+    "STREAMING_KAFKA_MONITOR_PASSWORD",
+    "STREAMING_POSTGRES_MONITOR_PASSWORD",
+    "STREAMING_KEYCLOAK_POSTGRES_MONITOR_PASSWORD",
+    "STREAMING_REDIS_MONITOR_PASSWORD",
     "STREAMING_MEDIA_PUBLISH_PASSWORD",
     "STREAMING_MEDIA_READ_PASSWORD",
     "BROADCAST_MANAGEMENT_TOKEN",
@@ -38,11 +44,41 @@ BASE64_KEYS = {
     "STREAMING_INTERNAL_JWT_SECRET",
     "STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY",
 }
+PROTECTED_FILES = {
+    "STREAMING_AGENT_METRICS_TOKEN_FILE",
+    "STREAMING_MONITORING_OIDC_CLIENT_SECRET_FILE",
+    "STREAMING_PROMETHEUS_HEALTH_PASSWORD_FILE",
+    "STREAMING_POSTGRES_MONITOR_PASSWORD_FILE",
+    "STREAMING_KEYCLOAK_POSTGRES_MONITOR_PASSWORD_FILE",
+    "STREAMING_REDIS_MONITOR_PASSWORD_FILE",
+    "STREAMING_KAFKA_MONITOR_PASSWORD_FILE",
+}
+PROTECTED_CONFIG_FILES = {
+    "STREAMING_PROMETHEUS_WEB_CONFIG_FILE",
+    "STREAMING_ALERTMANAGER_CONFIG_FILE",
+    "STREAMING_REDIS_ACL_FILE",
+    "STREAMING_REDIS_EXPORTER_PASSWORDS_FILE",
+}
 
 
 def fail(message: str) -> None:
     print(f"production secret validation failed: {message}", file=sys.stderr)
     raise SystemExit(1)
+
+
+def check_private_mount_file(key: str, path: Path, info: os.stat_result) -> None:
+    mode = stat.S_IMODE(info.st_mode)
+    if mode == 0o600:
+        return
+    if mode != 0o444:
+        fail(f"{key} must have mode 0600, or mode 0444 inside a private mode-0700 directory for non-root container readers")
+    try:
+        parent = path.parent.lstat()
+    except OSError:
+        fail(f"{key} parent directory is unavailable")
+    if (not stat.S_ISDIR(parent.st_mode) or parent.st_uid not in {0, os.getuid()}
+            or stat.S_IMODE(parent.st_mode) & 0o077):
+        fail(f"{key} mode 0444 requires a root/deployment-owned parent directory with no group/other access")
 
 
 def main() -> None:
@@ -78,7 +114,7 @@ def main() -> None:
             fail(f"empty or whitespace-padded value for {key}")
         values[key] = value
 
-    missing = sorted((REQUIRED | BASE64_KEYS) - values.keys())
+    missing = sorted((REQUIRED | BASE64_KEYS | PROTECTED_FILES | PROTECTED_CONFIG_FILES) - values.keys())
     if missing:
         fail("missing required variables: " + ", ".join(missing))
 
@@ -90,7 +126,76 @@ def main() -> None:
                                        ("password", "default", "synthetic", "example", "local", "secret", "changeme")):
             fail(f"{key} does not meet the production random-value policy")
 
-    required_values = [values[key] for key in REQUIRED]
+    protected_file_values: dict[str, str] = {}
+    for key in PROTECTED_FILES:
+        secret_path = Path(values[key])
+        try:
+            secret_info = secret_path.lstat()
+        except OSError:
+            fail(f"{key} target file is unavailable")
+        if not stat.S_ISREG(secret_info.st_mode) or secret_path.is_symlink():
+            fail(f"{key} must refer to a regular, non-symlink file")
+        if secret_info.st_uid not in {0, os.getuid()}:
+            fail(f"{key} target must be owned by root or the deployment user")
+        check_private_mount_file(key, secret_path, secret_info)
+        try:
+            file_value = secret_path.read_text(encoding="utf-8").removesuffix("\n")
+        except (OSError, UnicodeError):
+            fail(f"{key} target cannot be read as UTF-8")
+        if not file_value or "\n" in file_value or "\r" in file_value or file_value != file_value.strip():
+            fail(f"{key} target must contain one non-empty unpadded value")
+        protected_file_values[key] = file_value
+
+    if protected_file_values["STREAMING_AGENT_METRICS_TOKEN_FILE"] != values["VIDEO_INGEST_AGENT_TOKEN"]:
+        fail("Agent metrics token file must match the configured Agent API token")
+    prometheus_health_password = protected_file_values["STREAMING_PROMETHEUS_HEALTH_PASSWORD_FILE"]
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", prometheus_health_password):
+        fail("Prometheus health password must be a protected URL-safe secret matching the operator basic-auth password")
+    oidc_client_secret = protected_file_values["STREAMING_MONITORING_OIDC_CLIENT_SECRET_FILE"]
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", oidc_client_secret):
+        fail("monitoring OIDC client secret must be 32–128 URL-safe random characters")
+
+    for key, env_name in {
+        "STREAMING_POSTGRES_MONITOR_PASSWORD_FILE": "STREAMING_POSTGRES_MONITOR_PASSWORD",
+        "STREAMING_KEYCLOAK_POSTGRES_MONITOR_PASSWORD_FILE": "STREAMING_KEYCLOAK_POSTGRES_MONITOR_PASSWORD",
+        "STREAMING_REDIS_MONITOR_PASSWORD_FILE": "STREAMING_REDIS_MONITOR_PASSWORD",
+        "STREAMING_KAFKA_MONITOR_PASSWORD_FILE": "STREAMING_KAFKA_MONITOR_PASSWORD",
+    }.items():
+        if protected_file_values[key] != values[env_name]:
+            fail(f"{key} must match its configured monitor credential")
+
+    for key in PROTECTED_CONFIG_FILES:
+        config_path = Path(values[key])
+        try:
+            config_info = config_path.lstat()
+        except OSError:
+            fail(f"{key} target file is unavailable")
+        if not stat.S_ISREG(config_info.st_mode) or config_path.is_symlink():
+            fail(f"{key} must refer to a regular, non-symlink file")
+        if config_info.st_uid not in {0, os.getuid()}:
+            fail(f"{key} must be owned by root or the deployment user")
+        check_private_mount_file(key, config_path, config_info)
+
+    try:
+        redis_acl = Path(values["STREAMING_REDIS_ACL_FILE"]).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        fail("Redis ACL file cannot be read")
+    for username, secret_name in (
+        ("default", "PLAYBACK_RATE_LIMIT_REDIS_PASSWORD"),
+        ("streaming_metrics", "STREAMING_REDIS_MONITOR_PASSWORD"),
+    ):
+        expected_hash = "#" + hashlib.sha256(values[secret_name].encode("utf-8")).hexdigest()
+        if not any(line.startswith(f"user {username} on {expected_hash} ") for line in redis_acl.splitlines()):
+            fail(f"Redis ACL does not contain the expected hashed {username} account")
+
+    try:
+        exporter_passwords = json.loads(Path(values["STREAMING_REDIS_EXPORTER_PASSWORDS_FILE"]).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        fail("Redis exporter password file must be valid protected JSON")
+    if exporter_passwords != {"redis://streaming_metrics@playback-rate-limiter:6379": values["STREAMING_REDIS_MONITOR_PASSWORD"]}:
+        fail("Redis exporter password file must contain only the configured monitoring endpoint credential")
+
+    required_values = [values[key] for key in REQUIRED] + [oidc_client_secret]
     if len(required_values) != len(set(required_values)):
         fail("required credential values must be unique")
 
@@ -107,7 +212,7 @@ def main() -> None:
     if len(decoded_keys) != len(set(decoded_keys)):
         fail("encryption key values must be unique")
 
-    print(f"production secret validation passed ({len(REQUIRED | BASE64_KEYS)} required secrets; values hidden)")
+    print(f"production secret validation passed ({len(REQUIRED | BASE64_KEYS) + len(PROTECTED_FILES)} secret inputs and {len(PROTECTED_CONFIG_FILES)} private config files; values hidden)")
 
 
 if __name__ == "__main__":

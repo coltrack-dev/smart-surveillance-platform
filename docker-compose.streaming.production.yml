@@ -17,6 +17,10 @@ services:
     pull_policy: always
     cpus: 4.0
     mem_limit: 4g
+    environment:
+      STREAMING_POSTGRES_MONITOR_PASSWORD: ${STREAMING_POSTGRES_MONITOR_PASSWORD:?Set the Streaming PostgreSQL monitor password}
+    volumes:
+      - ./docker/streaming-db-monitor-role.sql:/docker-entrypoint-initdb.d/010-monitor-role.sql:ro
     logging: *rotating-logs
 
   keycloak-postgres:
@@ -24,6 +28,10 @@ services:
     pull_policy: always
     cpus: 2.0
     mem_limit: 2g
+    environment:
+      STREAMING_KEYCLOAK_POSTGRES_MONITOR_PASSWORD: ${STREAMING_KEYCLOAK_POSTGRES_MONITOR_PASSWORD:?Set the Keycloak PostgreSQL monitor password}
+    volumes:
+      - ./docker/keycloak-db-monitor-role.sql:/docker-entrypoint-initdb.d/010-monitor-role.sql:ro
     logging: *rotating-logs
 
   keycloak:
@@ -37,6 +45,7 @@ services:
       KC_HOSTNAME_STRICT: "true"
       KC_PROXY_HEADERS: xforwarded
       KC_PROXY_TRUSTED_ADDRESSES: ${STREAMING_KEYCLOAK_TRUSTED_PROXY_ADDRESSES:?Set the exact trusted Nginx peer CIDR}
+      KC_HEALTH_ENABLED: "true"
     volumes:
       - ${KEYCLOAK_REALM_IMPORT_FILE:?Set a production Keycloak realm export}:/opt/keycloak/data/import/realm-streaming.json:ro
     ports: !override
@@ -51,6 +60,9 @@ services:
     environment:
       # The broker listener is private to the Compose network. Require unique
       # service principals, default-deny ACLs, and explicit topic provisioning.
+      # The Kafka image defaults log.dirs to /tmp/kafka-logs; place KRaft
+      # metadata, records, and committed offsets on the declared persistent volume.
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
       KAFKA_LISTENERS: INTERNAL://:29092,CONTROLLER://127.0.0.1:29093
       KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@127.0.0.1:29093
@@ -64,7 +76,8 @@ services:
         user_camera_service="${STREAMING_KAFKA_CAMERA_SERVICE_PASSWORD:?Set the Camera Kafka password}"
         user_stream_service="${STREAMING_KAFKA_STREAM_SERVICE_PASSWORD:?Set the Stream Kafka password}"
         user_websocket_service="${STREAMING_KAFKA_WEBSOCKET_SERVICE_PASSWORD:?Set the WebSocket Kafka password}"
-        user_dlt_operator="${STREAMING_KAFKA_DLT_OPERATOR_PASSWORD:?Set the DLT operator Kafka password}";
+        user_dlt_operator="${STREAMING_KAFKA_DLT_OPERATOR_PASSWORD:?Set the DLT operator Kafka password}"
+        user_streaming_monitor="${STREAMING_KAFKA_MONITOR_PASSWORD:?Set the read-only Kafka monitoring password}";
       KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
       KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: "false"
       # KRaft's loopback-only PLAINTEXT controller listener authenticates as
@@ -76,6 +89,19 @@ services:
       STREAMING_KAFKA_STREAM_SERVICE_PASSWORD: ${STREAMING_KAFKA_STREAM_SERVICE_PASSWORD:?Set the Stream Kafka password}
       STREAMING_KAFKA_WEBSOCKET_SERVICE_PASSWORD: ${STREAMING_KAFKA_WEBSOCKET_SERVICE_PASSWORD:?Set the WebSocket Kafka password}
       STREAMING_KAFKA_DLT_OPERATOR_PASSWORD: ${STREAMING_KAFKA_DLT_OPERATOR_PASSWORD:?Set the DLT operator Kafka password}
+      STREAMING_KAFKA_MONITOR_PASSWORD: ${STREAMING_KAFKA_MONITOR_PASSWORD:?Set the read-only Kafka monitoring password}
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          set -eu; umask 077; client=$$(mktemp /tmp/kafka-health.XXXXXX);
+          trap 'rm -f "$$client"' EXIT;
+          printf 'security.protocol=SASL_PLAINTEXT\nsasl.mechanism=PLAIN\nsasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="streaming_admin" password="%s";\n' "$$STREAMING_KAFKA_ADMIN_PASSWORD" > "$$client";
+          /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 --command-config "$$client" >/dev/null
+      interval: 15s
+      timeout: 10s
+      retries: 4
+      start_period: 45s
     logging: *rotating-logs
 
   playback-rate-limiter:
@@ -83,6 +109,20 @@ services:
     pull_policy: always
     cpus: 1.0
     mem_limit: 256m
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - noeviction
+      - --aclfile
+      - /run/secrets/streaming-redis-acl-file
+    secrets:
+      - streaming-redis-acl-file
     logging: *rotating-logs
 
   mediamtx:
@@ -96,6 +136,7 @@ services:
       MTX_AUTHMETHOD: http
       MTX_AUTHHTTPADDRESS: http://${STREAMING_PRODUCTION_STREAM_AUTH_IP:?Set the Stream Service auth-network address}:8094/internal/media-auth/authorize
       MTX_AUTHHTTPTIMEOUT: ${STREAMING_MEDIA_AUTH_HTTP_TIMEOUT:-5s}
+      MTX_METRICS: "yes"
     networks: !override
       default: {}
       media-auth:
@@ -123,6 +164,18 @@ services:
       SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG: >-
         org.apache.kafka.common.security.plain.PlainLoginModule required
         username="camera_service" password="${STREAMING_KAFKA_CAMERA_SERVICE_PASSWORD:?Set the Camera Kafka password}";
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: never
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: readinessState,db
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8091/actuator/health/readiness"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 60s
+    depends_on:
+      kafka:
+        condition: service_healthy
     logging: *rotating-logs
 
   stream-service:
@@ -147,6 +200,17 @@ services:
       SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG: >-
         org.apache.kafka.common.security.plain.PlainLoginModule required
         username="stream_service" password="${STREAMING_KAFKA_STREAM_SERVICE_PASSWORD:?Set the Stream Kafka password}";
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: never
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8094/actuator/health/readiness"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 60s
+    depends_on:
+      kafka:
+        condition: service_healthy
     networks: !override
       default: {}
       media-auth:
@@ -161,6 +225,14 @@ services:
     environment:
       IDENTITY_QUOTAS_DEFAULT_PLAN: ${STREAMING_PRODUCTION_DEFAULT_PLAN:-PRO}
       IDENTITY_INVITATIONS_PUBLIC_BASE_URL: ${STREAMING_PUBLIC_PLAYER_ORIGIN:?Set the public HTTPS player origin}
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: never
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8099/actuator/health/readiness"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 60s
     logging: *rotating-logs
 
   websocket-service:
@@ -175,6 +247,17 @@ services:
       SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG: >-
         org.apache.kafka.common.security.plain.PlainLoginModule required
         username="websocket_service" password="${STREAMING_KAFKA_WEBSOCKET_SERVICE_PASSWORD:?Set the WebSocket Kafka password}";
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: never
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8096/actuator/health/readiness"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 60s
+    depends_on:
+      kafka:
+        condition: service_healthy
     logging: *rotating-logs
 
   camera-gateway:
@@ -195,8 +278,17 @@ services:
       STREAMING_RATE_LIMIT_SESSION_RELEASE_BURST_CAPACITY: ${STREAMING_PRODUCTION_RELEASE_BURST:-30}
       STREAMING_RATE_LIMIT_HLS_REPLENISH_PER_SECOND: ${STREAMING_PRODUCTION_HLS_RPS:-50.0}
       STREAMING_RATE_LIMIT_HLS_BURST_CAPACITY: ${STREAMING_PRODUCTION_HLS_BURST:-75}
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: never
+      MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILESHISTOGRAM_SPRING_CLOUD_GATEWAY_REQUESTS: "true"
     ports: !override
       - "127.0.0.1:${STREAMING_GATEWAY_PORT:-8081}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/actuator/health/readiness"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 60s
     logging: *rotating-logs
 
   broadcast-player:
@@ -213,7 +305,244 @@ services:
       - "127.0.0.1:${BROADCAST_PLAYER_PORT:-5173}:80"
     logging: *rotating-logs
 
+  prometheus:
+    image: prom/prometheus:v3.9.1
+    profiles: ["monitoring"]
+    command:
+      - --config.file=/etc/prometheus/streaming-production.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=4GB
+      - --web.listen-address=0.0.0.0:9090
+      - --web.config.file=/etc/prometheus/web.yml
+    cpus: 1.0
+    mem_limit: 1g
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    volumes:
+      - ./deploy/monitoring/streaming-production.yml:/etc/prometheus/streaming-production.yml:ro
+      - ./deploy/monitoring/streaming-alerts.yml:/etc/prometheus/streaming-alerts.yml:ro
+      - ${STREAMING_PROMETHEUS_WEB_CONFIG_FILE:?Set the private Prometheus web-auth configuration}:/etc/prometheus/web.yml:ro
+      - streaming-prometheus-data:/prometheus
+    secrets:
+      - streaming-agent-metrics-token
+      - streaming-monitoring-oidc-client-secret
+      - streaming-prometheus-health-password
+    ports:
+      - "127.0.0.1:${STREAMING_PROMETHEUS_PORT:-9090}:9090"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          password=$$(cat /run/secrets/streaming-prometheus-health-password);
+          auth=$$(printf 'operator:%s' "$$password" | base64 | tr -d '\n');
+          wget --quiet --spider --header="Authorization: Basic $$auth" http://localhost:9090/-/healthy
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+    logging: *rotating-logs
+
+  alertmanager:
+    image: prom/alertmanager:v0.34.1
+    profiles: ["monitoring"]
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager", "--web.listen-address=0.0.0.0:9093"]
+    cpus: 0.25
+    mem_limit: 128m
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=8m"]
+    volumes:
+      - ${STREAMING_ALERTMANAGER_CONFIG_FILE:?Set a private Alertmanager receiver configuration}:/etc/alertmanager/alertmanager.yml:ro
+      - streaming-alertmanager-data:/alertmanager
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    expose: ["9093"]
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://localhost:9093/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    logging: *rotating-logs
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.10.0
+    profiles: ["monitoring"]
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - >-
+        exec /bin/kafka_exporter
+        --kafka.server=kafka:29092
+        --kafka.version=3.9.1
+        --sasl.enabled
+        --sasl.username=streaming_monitor
+        --sasl.password="$$(cat /run/secrets/streaming-kafka-monitor-password)"
+        --sasl.mechanism=plain
+        --refresh.metadata=30s
+        --topic.filter='^(camera\..*|stream\..*)$'
+        --group.filter='^(camera-service|stream-service|websocket-service-camera|websocket-service-stream)$'
+        --web.listen-address=:9308
+    cpus: 0.25
+    mem_limit: 128m
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    secrets: [streaming-kafka-monitor-password]
+    expose: ["9308"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *rotating-logs
+
+  streaming-postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    profiles: ["monitoring"]
+    command:
+      - --datasource.uri=streaming-postgres:5432/streaming?sslmode=disable
+      - --datasource.pass-file=/run/secrets/streaming-postgres-monitor-password
+      - --collection-timeout=5s
+      - --no-collector.wal
+      - --web.listen-address=:9187
+    cpus: 0.25
+    mem_limit: 128m
+    environment:
+      DATA_SOURCE_USER: streaming_metrics
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=8m"]
+    secrets: [streaming-postgres-monitor-password]
+    expose: ["9187"]
+    depends_on:
+      streaming-postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *rotating-logs
+
+  keycloak-postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    profiles: ["monitoring"]
+    command:
+      - --datasource.uri=keycloak-postgres:5432/keycloak?sslmode=disable
+      - --datasource.pass-file=/run/secrets/keycloak-postgres-monitor-password
+      - --collection-timeout=5s
+      - --no-collector.wal
+      - --web.listen-address=:9187
+    cpus: 0.25
+    mem_limit: 128m
+    environment:
+      DATA_SOURCE_USER: keycloak_metrics
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=8m"]
+    secrets: [keycloak-postgres-monitor-password]
+    expose: ["9187"]
+    depends_on:
+      keycloak-postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *rotating-logs
+
+  redis-exporter:
+    image: ghcr.io/oliver006/redis_exporter:v1.93.0-alpine
+    profiles: ["monitoring"]
+    environment:
+      REDIS_ADDR: redis://playback-rate-limiter:6379
+      REDIS_USER: streaming_metrics
+      REDIS_PASSWORD_FILE: /run/secrets/streaming-redis-exporter-passwords
+      REDIS_EXPORTER_REDIS_ONLY_METRICS: "true"
+    cpus: 0.25
+    mem_limit: 128m
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=8m"]
+    secrets: [streaming-redis-exporter-passwords]
+    expose: ["9121"]
+    depends_on:
+      playback-rate-limiter:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *rotating-logs
+
+  blackbox-exporter:
+    image: quay.io/prometheus/blackbox-exporter:v0.29.1
+    profiles: ["monitoring"]
+    command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    cpus: 0.25
+    mem_limit: 96m
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=8m"]
+    volumes:
+      - ./deploy/monitoring/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    expose: ["9115"]
+    restart: unless-stopped
+    logging: *rotating-logs
+
+  node-exporter:
+    image: quay.io/prometheus/node-exporter:v1.10.2
+    profiles: ["monitoring"]
+    command:
+      - --path.rootfs=/host
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($|/)
+      - --collector.textfile.directory=/textfile
+    cpus: 0.25
+    mem_limit: 96m
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    volumes:
+      - /:/host:ro,rslave
+      - ${STREAMING_NODE_EXPORTER_TEXTFILE_DIRECTORY:?Set an existing host-owned Node Exporter textfile directory}:/textfile:ro
+    expose: ["9100"]
+    restart: unless-stopped
+    logging: *rotating-logs
+
+volumes:
+  # Compose scopes this named volume to the selected project.
+  streaming-prometheus-data: {}
+  streaming-alertmanager-data: {}
+
+secrets:
+  streaming-agent-metrics-token:
+    file: ${STREAMING_AGENT_METRICS_TOKEN_FILE:?Set a mode-0600 file containing the Agent bearer token}
+  streaming-monitoring-oidc-client-secret:
+    file: ${STREAMING_MONITORING_OIDC_CLIENT_SECRET_FILE:?Set a mode-0600 Keycloak monitoring client secret file}
+  streaming-prometheus-health-password:
+    file: ${STREAMING_PROMETHEUS_HEALTH_PASSWORD_FILE:?Set the Prometheus operator password in a protected file}
+  streaming-postgres-monitor-password:
+    file: ${STREAMING_POSTGRES_MONITOR_PASSWORD_FILE:?Set a mode-0600 Streaming PostgreSQL monitor password file}
+  keycloak-postgres-monitor-password:
+    file: ${STREAMING_KEYCLOAK_POSTGRES_MONITOR_PASSWORD_FILE:?Set a mode-0600 Keycloak PostgreSQL monitor password file}
+  streaming-redis-monitor-password:
+    file: ${STREAMING_REDIS_MONITOR_PASSWORD_FILE:?Set a mode-0600 Redis monitor password file}
+  streaming-redis-exporter-passwords:
+    file: ${STREAMING_REDIS_EXPORTER_PASSWORDS_FILE:?Set a protected Redis exporter JSON password file}
+  streaming-redis-acl-file:
+    file: ${STREAMING_REDIS_ACL_FILE:?Set a mode-0600 Redis ACL file}
+  streaming-kafka-monitor-password:
+    file: ${STREAMING_KAFKA_MONITOR_PASSWORD_FILE:?Set a mode-0600 Kafka monitor password file}
+
 networks:
+  # A production host may have exhausted Docker's default pools. Require an
+  # operator-selected, unused subnet instead of mutating daemon-wide pools.
+  default:
+    ipam:
+      config:
+        - subnet: ${STREAMING_PRODUCTION_APP_SUBNET:?Set a non-overlapping private production application subnet}
   # Override the preview subnet defaults in the production profile. Keep this
   # network internal and attach only MediaMTX and Stream Service to it.
   media-auth: !override

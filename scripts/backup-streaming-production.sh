@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+: "${BACKUP_ENV_FILE:?Set the protected production env file path}"
+: "${BACKUP_DESTINATION:?Set an encrypted off-host backup directory}"
+: "${BACKUP_GPG_RECIPIENT:?Set the production backup encryption recipient fingerprint}"
+: "${STREAMING_AGENT_METRICS_TOKEN_FILE:?Set the protected Agent metrics token file path}"
+: "${STREAMING_MONITORING_OIDC_CLIENT_SECRET_FILE:?Set the protected Prometheus OIDC client secret file path}"
+: "${KEYCLOAK_REALM_IMPORT_FILE:?Set the production Keycloak realm import file path}"
+: "${NGINX_TLS_DIRECTORY:?Set the production TLS certificate directory}"
+: "${STREAMING_NGINX_CONFIG_FILE:?Set the active production Nginx configuration file path}"
+: "${STREAMING_DLT_AUDIT_FILE:?Set the protected DLT replay audit journal path}"
+: "${STREAMING_DLT_OPERATORS_FILE:?Set the protected DLT replay operator allowlist path}"
+
+if (($# == 0)); then
+  echo "usage: BACKUP_ENV_FILE=... BACKUP_DESTINATION=... BACKUP_GPG_RECIPIENT=... $0 [docker compose options]" >&2
+  exit 2
+fi
+
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+"$repo_root/scripts/validate-streaming-production-secrets.py" "$BACKUP_ENV_FILE"
+
+require_private_file() {
+  local path="$1" label="$2" info mode parent_mode
+  test -f "$path" && test ! -L "$path" || { echo "$label must be a regular, non-symlink file" >&2; exit 1; }
+  info="$(stat -c '%u:%a' "$path")"
+  mode="${info#*:}"
+  [[ "${info%%:*}" == "0" || "${info%%:*}" == "$(id -u)" ]] || { echo "$label has an unexpected owner" >&2; exit 1; }
+  if (( (8#$mode & 077) != 0 )); then
+    parent_mode="$(stat -c '%a' "$(dirname "$path")")"
+    if [[ "$mode" != "444" ]] || (( (8#$parent_mode & 077) != 0 )); then
+      echo "$label grants group or other access outside a protected directory" >&2
+      exit 1
+    fi
+  fi
+}
+
+dest="$BACKUP_DESTINATION"
+test -d "$dest" || { echo "backup destination must be a pre-mounted directory" >&2; exit 1; }
+mode="$(stat -c '%a' "$dest")"
+if (( (8#$mode & 077) != 0 )); then
+  echo "backup destination must not grant group or other access" >&2
+  exit 1
+fi
+
+stage="$(mktemp -d "${TMPDIR:-/var/tmp}/streaming-backup.XXXXXX")"
+archive="${TMPDIR:-/var/tmp}/streaming-backup.$$.tar.gz"
+encrypted_tmp="$dest/.streaming-backup.$$.gpg"
+timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
+final="$dest/streaming-$timestamp.tar.gz.gpg"
+test ! -e "$final" || { echo "backup output already exists; refusing to overwrite" >&2; exit 1; }
+cleanup() { rm -rf -- "$stage"; rm -f -- "$archive" "$encrypted_tmp"; }
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+compose=(docker compose "$@")
+"${compose[@]}" exec -T streaming-postgres pg_dump -U streaming_admin -d streaming -Fc > "$stage/streaming-db.dump"
+"${compose[@]}" exec -T keycloak-postgres pg_dump -U keycloak -d keycloak -Fc > "$stage/keycloak-db.dump"
+
+"${compose[@]}" exec -T kafka /bin/bash -euc '
+  umask 077
+  client="$(mktemp /tmp/streaming-kafka-backup.XXXXXX.properties)"
+  trap '\''rm -f "$client"'\'' EXIT
+  printf "security.protocol=SASL_PLAINTEXT\nsasl.mechanism=PLAIN\nsasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username=\\\"streaming_admin\\\" password=\\\"%s\\\";\n" \
+    "$STREAMING_KAFKA_ADMIN_PASSWORD" > "$client"
+  /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 --command-config "$client" --describe
+  /opt/kafka/bin/kafka-acls.sh --bootstrap-server localhost:29092 --command-config "$client" --list
+  /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:29092 --command-config "$client" --list
+  for topic in camera.events.DLT stream.events.DLT camera.websocket.events.DLT stream.websocket.events.DLT; do
+    /opt/kafka/bin/kafka-configs.sh --bootstrap-server localhost:29092 --command-config "$client" \
+      --entity-type topics --entity-name "$topic" --describe
+  done
+' > "$stage/kafka-topics-acls-groups.txt"
+
+cp "$BACKUP_ENV_FILE" "$stage/streaming-production.env"
+cp "$repo_root/docker-compose.streaming.yml" "$repo_root/docker-compose.streaming.production.yml" \
+  "$repo_root/docker/streaming-db-roles.sql" "$repo_root/docker/streaming-db-init.sql" \
+  "$repo_root/docker/002-streaming-initial-owners.sql" "$repo_root/deploy/nginx/streaming-edge.conf.example" \
+  "$repo_root/deploy/nginx/streaming-forwarded-headers.conf" \
+  "$repo_root/deploy/monitoring/streaming-production.yml" "$repo_root/deploy/monitoring/streaming-alerts.yml" \
+  "$repo_root/deploy/monitoring/blackbox.yml" "$repo_root/deploy/monitoring/alertmanager.yml.example" \
+  "$repo_root/deploy/monitoring/prometheus-web.yml.example" \
+  "$repo_root/docker/streaming-db-monitor-role.sql" "$repo_root/docker/keycloak-db-monitor-role.sql" \
+  "$repo_root/scripts/streaming-kafka-provision.sh" "$repo_root/scripts/generate-streaming-redis-acl.py" "$stage/"
+
+test -f "$KEYCLOAK_REALM_IMPORT_FILE" || { echo "configured Keycloak realm import is unavailable" >&2; exit 1; }
+test -d "$NGINX_TLS_DIRECTORY" || { echo "configured TLS certificate directory is unavailable" >&2; exit 1; }
+test -f "$NGINX_TLS_DIRECTORY/privatekey.pem" || { echo "TLS private key is unavailable" >&2; exit 1; }
+test -f "$STREAMING_NGINX_CONFIG_FILE" || { echo "active Nginx configuration is unavailable" >&2; exit 1; }
+test -f "$STREAMING_AGENT_METRICS_TOKEN_FILE" || { echo "Agent metrics token file is unavailable" >&2; exit 1; }
+test -f "$STREAMING_MONITORING_OIDC_CLIENT_SECRET_FILE" || { echo "monitoring client secret file is unavailable" >&2; exit 1; }
+test -f "$STREAMING_POSTGRES_MONITOR_PASSWORD_FILE" || { echo "Streaming PostgreSQL monitor password file is unavailable" >&2; exit 1; }
+test -f "$STREAMING_KEYCLOAK_POSTGRES_MONITOR_PASSWORD_FILE" || { echo "Keycloak PostgreSQL monitor password file is unavailable" >&2; exit 1; }
+test -f "$STREAMING_REDIS_MONITOR_PASSWORD_FILE" || { echo "Redis monitor password file is unavailable" >&2; exit 1; }
+test -f "$STREAMING_KAFKA_MONITOR_PASSWORD_FILE" || { echo "Kafka monitor password file is unavailable" >&2; exit 1; }
+test -f "$STREAMING_PROMETHEUS_WEB_CONFIG_FILE" || { echo "Prometheus web-auth config is unavailable" >&2; exit 1; }
+test -f "$STREAMING_PROMETHEUS_HEALTH_PASSWORD_FILE" || { echo "Prometheus health password file is unavailable" >&2; exit 1; }
+test -f "$STREAMING_ALERTMANAGER_CONFIG_FILE" || { echo "Alertmanager config is unavailable" >&2; exit 1; }
+test -f "$STREAMING_REDIS_ACL_FILE" || { echo "Redis ACL file is unavailable" >&2; exit 1; }
+test -f "$STREAMING_REDIS_EXPORTER_PASSWORDS_FILE" || { echo "Redis exporter password file is unavailable" >&2; exit 1; }
+test -f "$STREAMING_DLT_AUDIT_FILE" || { echo "DLT replay audit journal is unavailable" >&2; exit 1; }
+test -f "$STREAMING_DLT_OPERATORS_FILE" || { echo "DLT replay operator allowlist is unavailable" >&2; exit 1; }
+require_private_file "$KEYCLOAK_REALM_IMPORT_FILE" "Keycloak realm import"
+require_private_file "$STREAMING_DLT_AUDIT_FILE" "DLT replay audit journal"
+require_private_file "$STREAMING_DLT_OPERATORS_FILE" "DLT replay operator allowlist"
+require_private_file "$STREAMING_AGENT_METRICS_TOKEN_FILE" "Agent metrics token"
+require_private_file "$STREAMING_MONITORING_OIDC_CLIENT_SECRET_FILE" "monitoring client secret"
+require_private_file "$STREAMING_POSTGRES_MONITOR_PASSWORD_FILE" "Streaming PostgreSQL monitor password"
+require_private_file "$STREAMING_KEYCLOAK_POSTGRES_MONITOR_PASSWORD_FILE" "Keycloak PostgreSQL monitor password"
+require_private_file "$STREAMING_REDIS_MONITOR_PASSWORD_FILE" "Redis monitor password"
+require_private_file "$STREAMING_KAFKA_MONITOR_PASSWORD_FILE" "Kafka monitor password"
+require_private_file "$STREAMING_PROMETHEUS_WEB_CONFIG_FILE" "Prometheus web-auth config"
+require_private_file "$STREAMING_PROMETHEUS_HEALTH_PASSWORD_FILE" "Prometheus health password"
+require_private_file "$STREAMING_ALERTMANAGER_CONFIG_FILE" "Alertmanager config"
+require_private_file "$STREAMING_REDIS_ACL_FILE" "Redis ACL file"
+require_private_file "$STREAMING_REDIS_EXPORTER_PASSWORDS_FILE" "Redis exporter password file"
+require_private_file "$NGINX_TLS_DIRECTORY/privatekey.pem" "TLS private key"
+cp "$KEYCLOAK_REALM_IMPORT_FILE" "$stage/keycloak-realm-import.json"
+cp "$STREAMING_AGENT_METRICS_TOKEN_FILE" "$stage/streaming-agent-metrics-token"
+cp "$STREAMING_MONITORING_OIDC_CLIENT_SECRET_FILE" "$stage/streaming-monitoring-oidc-client-secret"
+cp "$STREAMING_POSTGRES_MONITOR_PASSWORD_FILE" "$stage/streaming-postgres-monitor-password"
+cp "$STREAMING_KEYCLOAK_POSTGRES_MONITOR_PASSWORD_FILE" "$stage/keycloak-postgres-monitor-password"
+cp "$STREAMING_REDIS_MONITOR_PASSWORD_FILE" "$stage/streaming-redis-monitor-password"
+cp "$STREAMING_KAFKA_MONITOR_PASSWORD_FILE" "$stage/streaming-kafka-monitor-password"
+cp "$STREAMING_PROMETHEUS_WEB_CONFIG_FILE" "$stage/prometheus-web.yml"
+cp "$STREAMING_PROMETHEUS_HEALTH_PASSWORD_FILE" "$stage/prometheus-health-password"
+cp "$STREAMING_ALERTMANAGER_CONFIG_FILE" "$stage/alertmanager.yml"
+cp "$STREAMING_REDIS_ACL_FILE" "$stage/redis-users.acl"
+cp "$STREAMING_REDIS_EXPORTER_PASSWORDS_FILE" "$stage/redis-exporter-passwords.json"
+cp "$STREAMING_NGINX_CONFIG_FILE" "$stage/streaming-edge-active.conf"
+cp -R "$NGINX_TLS_DIRECTORY" "$stage/nginx-tls"
+cp "$STREAMING_DLT_AUDIT_FILE" "$stage/dlt-replay-audit.jsonl"
+cp "$STREAMING_DLT_OPERATORS_FILE" "$stage/dlt-replay-operators.txt"
+
+cat > "$stage/README.txt" <<EOF
+Streaming logical backup created at $timestamp UTC.
+Databases: streaming, keycloak. Kafka backup: topic/ACL/consumer-group metadata listing.
+This archive contains secrets and encryption keys. Keep encrypted and access-controlled.
+Kafka records and offsets remain in the broker data volume and are not included in this logical backup.
+For Kafka payload/offset recovery, quiesce producers and consumers, stop the broker, take an encrypted off-host cold snapshot of the complete project Kafka volume, and restore it before Kafka starts. The logical metadata archive alone is insufficient.
+EOF
+(cd "$stage" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+ (cd "$stage" && sha256sum -c SHA256SUMS >/dev/null)
+for dump in "$stage/streaming-db.dump" "$stage/keycloak-db.dump"; do
+  pg_restore --list "$dump" >/dev/null
+done
+tar -C "$stage" -czf "$archive" .
+gpg --batch --yes --encrypt --recipient "$BACKUP_GPG_RECIPIENT" --output "$encrypted_tmp" "$archive"
+chmod 600 "$encrypted_tmp"
+gpg --batch --decrypt "$encrypted_tmp" | tar -tzf - >/dev/null
+mv -- "$encrypted_tmp" "$final"
+chmod 600 "$final"
+echo "Encrypted backup verified and written: $final"

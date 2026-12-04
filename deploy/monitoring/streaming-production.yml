@@ -1,0 +1,83 @@
+global:
+  scrape_interval: 30s
+  scrape_timeout: 10s
+  evaluation_interval: 30s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: [alertmanager:9093]
+
+rule_files:
+  - /etc/prometheus/streaming-alerts.yml
+
+scrape_configs:
+  - job_name: camera-gateway
+    metrics_path: /actuator/prometheus
+    scrape_interval: 15s
+    oauth2: &streaming_oidc_scrape
+      client_id: streaming-prometheus
+      client_secret_file: /run/secrets/streaming-monitoring-oidc-client-secret
+      token_url: http://keycloak:8080/realms/streaming/protocol/openid-connect/token
+    static_configs:
+      - targets: [camera-gateway:8080]
+
+  - job_name: stream-service
+    metrics_path: /actuator/prometheus
+    scrape_interval: 15s
+    oauth2:
+      <<: *streaming_oidc_scrape
+    static_configs:
+      - targets: [stream-service:8094]
+
+  - job_name: video-ingest-agent
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/streaming-agent-metrics-token
+    static_configs:
+      - targets: [video-ingest-agent:8098]
+
+  - job_name: mediamtx
+    metrics_path: /metrics
+    static_configs:
+      - targets: [mediamtx:9998]
+
+  - job_name: kafka
+    scrape_interval: 30s
+    static_configs:
+      - targets: [kafka-exporter:9308]
+
+  - job_name: streaming-postgresql
+    scrape_interval: 30s
+    static_configs:
+      - targets: [streaming-postgres-exporter:9187]
+
+  - job_name: keycloak-postgresql
+    scrape_interval: 30s
+    static_configs:
+      - targets: [keycloak-postgres-exporter:9187]
+
+  - job_name: redis
+    scrape_interval: 30s
+    static_configs:
+      - targets: [redis-exporter:9121]
+
+  - job_name: host
+    scrape_interval: 30s
+    static_configs:
+      - targets: [node-exporter:9100]
+
+  - job_name: keycloak-health
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: [http://keycloak:9000/health/ready]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115

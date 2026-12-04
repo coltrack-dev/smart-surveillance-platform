@@ -77,5 +77,18 @@ for topic in camera.events stream.events camera.websocket.events stream.websocke
   producer_acl dlt_operator "$topic"
 done
 
+# Read-only monitoring identity: it can see topic metadata and consumer-group
+# offsets, but cannot read or produce records and cannot administer the broker.
+"$acls" --bootstrap-server "$bootstrap" --command-config "$client" --add \
+  --allow-principal User:streaming_monitor --operation Describe --cluster
+for topic in camera.events camera.heartbeat stream.events camera.websocket.events stream.websocket.events \
+  camera.events.DLT stream.events.DLT camera.websocket.events.DLT stream.websocket.events.DLT; do
+  topic_acl streaming_monitor Describe "$topic"
+done
+for group in stream-service camera-service websocket-service-camera websocket-service-stream streaming-dlt-operator; do
+  "$acls" --bootstrap-server "$bootstrap" --command-config "$client" --add \
+    --allow-principal User:streaming_monitor --operation Describe --group "$group"
+done
+
 echo "Streaming Kafka topics, ACLs, and DLT retention provisioned; no credentials emitted."
 '

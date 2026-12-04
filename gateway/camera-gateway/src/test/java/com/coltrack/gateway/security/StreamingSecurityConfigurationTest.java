@@ -17,9 +17,11 @@ import static org.springframework.security.test.web.reactive.server.SecurityMock
                 "app.security.mode=oidc",
                 "app.security.oidc.issuer-uri=https://issuer.example/realms/streaming",
                 "app.security.oidc.jwk-set-uri=https://issuer.example/realms/streaming/protocol/openid-connect/certs",
-                "app.security.oidc.audience=streaming-api"
+                "app.security.oidc.audience=streaming-api",
+                "streaming.edge.identity-secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
         })
-@Import({StreamingSecurityConfiguration.class, StreamingSecurityConfigurationTest.ProbeController.class})
+@Import({StreamingSecurityConfiguration.class, StreamingEdgeProperties.class,
+        StreamingSecurityConfigurationTest.ProbeController.class})
 class StreamingSecurityConfigurationTest {
     @Autowired
     WebTestClient client;
@@ -29,6 +31,12 @@ class StreamingSecurityConfigurationTest {
         client.get().uri("/secured")
                 .exchange()
                 .expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void permitsStatusOnlyLivenessAndReadinessProbes() {
+        client.get().uri("/actuator/health/liveness").exchange().expectStatus().isOk();
+        client.get().uri("/actuator/health/readiness").exchange().expectStatus().isOk();
     }
 
     @Test
@@ -78,6 +86,12 @@ class StreamingSecurityConfigurationTest {
 
     @RestController
     static class ProbeController {
+        @GetMapping("/actuator/health/liveness")
+        String liveness() { return "UP"; }
+
+        @GetMapping("/actuator/health/readiness")
+        String readiness() { return "UP"; }
+
         @GetMapping("/secured")
         String secured() {
             return "ok";

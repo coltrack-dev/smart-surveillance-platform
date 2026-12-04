@@ -1,0 +1,4 @@
+# Generate the bcrypt value with `htpasswd -nB operator` and keep this file
+# outside the repository with mode 0600. Never use a plaintext password here.
+basic_auth_users:
+  operator: REPLACE_WITH_BCRYPT_HASH

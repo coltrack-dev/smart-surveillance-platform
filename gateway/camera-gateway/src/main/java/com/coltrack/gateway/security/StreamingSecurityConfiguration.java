@@ -40,6 +40,7 @@ public class StreamingSecurityConfiguration {
                 .authorizeExchange(exchange -> exchange
                         .pathMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .pathMatchers("/actuator/health", "/actuator/info").permitAll()
+                        .pathMatchers("/actuator/health/liveness", "/actuator/health/readiness").permitAll()
                         .pathMatchers(HttpMethod.GET, "/api/playback/{publicId}/token").permitAll()
                         .pathMatchers(HttpMethod.POST, "/api/playback/{publicId}/session").permitAll()
                         .pathMatchers(HttpMethod.DELETE, "/api/playback/{publicId}/session").permitAll()

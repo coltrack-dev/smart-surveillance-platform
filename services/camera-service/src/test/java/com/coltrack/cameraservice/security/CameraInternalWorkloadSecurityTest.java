@@ -17,6 +17,8 @@ import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
 import java.time.Instant;
 import java.util.UUID;
 import static org.mockito.Mockito.*;
@@ -30,13 +32,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "app.security.oidc.audience=streaming-api",
         "app.security.internal.workload-secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 })
-@Import(CameraSecurityConfiguration.class)
+@Import({CameraSecurityConfiguration.class, CameraInternalWorkloadSecurityTest.ProbeController.class})
 class CameraInternalWorkloadSecurityTest {
     @Autowired MockMvc mvc;
     @MockBean CameraService cameraService;
     @MockBean CameraDeletionTombstoneRepository tombstones;
     @MockBean KafkaProperties kafkaProperties;
     @MockBean TenantQuotaGuard tenantQuotaGuard;
+
+    @Test
+    void permitsStatusOnlyLivenessAndReadinessProbes() throws Exception {
+        mvc.perform(get("/actuator/health/liveness")).andExpect(status().isOk());
+        mvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk());
+        mvc.perform(get("/actuator/prometheus")).andExpect(status().isUnauthorized());
+    }
 
     @Test
     void internalConnectionRequiresSignedWorkloadAndUsesSignedTenantInsteadOfHeader() throws Exception {
@@ -74,5 +83,11 @@ class CameraInternalWorkloadSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.tenantId").value(tenantId.toString()))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.state").value("ACTIVE"));
+    }
+
+    @RestController
+    static class ProbeController {
+        @GetMapping("/actuator/health/liveness") String liveness() { return "UP"; }
+        @GetMapping("/actuator/health/readiness") String readiness() { return "UP"; }
     }
 }

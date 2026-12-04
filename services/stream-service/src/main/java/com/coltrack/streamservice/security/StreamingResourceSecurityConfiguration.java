@@ -41,6 +41,7 @@ public class StreamingResourceSecurityConfiguration {
                         .requestMatchers("/internal/acceptance/**").denyAll()
                         .requestMatchers("/media-hls/**", "/hls/**", "/ws", "/ws/**").denyAll()
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()
+                        .requestMatchers("/actuator/health/liveness", "/actuator/health/readiness").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth -> oauth.jwt(Customizer.withDefaults()))
                 .build();

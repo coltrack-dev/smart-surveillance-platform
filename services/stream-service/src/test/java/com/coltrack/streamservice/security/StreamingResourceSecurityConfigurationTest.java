@@ -54,6 +54,12 @@ class StreamingResourceSecurityConfigurationTest {
     }
 
     @Test
+    void permitsStatusOnlyLivenessAndReadinessProbes() throws Exception {
+        mvc.perform(get("/actuator/health/liveness")).andExpect(status().isOk());
+        mvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk());
+    }
+
+    @Test
     void permitsPlaybackPolicyRoutesAndRequiresTheirOwnGrant() throws Exception {
         mvc.perform(get("/api/playback/public-id/token")).andExpect(status().isOk());
         mvc.perform(get("/broadcast-play/public-id/index.m3u8")).andExpect(status().isOk());
@@ -83,6 +89,12 @@ class StreamingResourceSecurityConfigurationTest {
 
     @RestController
     static class ProbeController {
+        @GetMapping("/actuator/health/liveness")
+        String liveness() { return "UP"; }
+
+        @GetMapping("/actuator/health/readiness")
+        String readiness() { return "UP"; }
+
         @GetMapping("/secured")
         String secured() {
             return "ok";

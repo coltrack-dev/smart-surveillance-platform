@@ -1,0 +1,18 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: streaming-operations
+  group_by: [alertname, service, severity]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: streaming-operations
+    webhook_configs:
+      # Replace with the operator's private HTTPS notification receiver.
+      # Store this file outside the repository with mode 0600; if the URL
+      # contains a credential, treat the file as a secret.
+      - url: https://REPLACE_WITH_PRIVATE_RECEIVER.example.invalid/alerts
+        send_resolved: true

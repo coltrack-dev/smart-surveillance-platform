@@ -1,0 +1,242 @@
+groups:
+  - name: streaming-availability
+    rules:
+      - alert: StreamingScrapeUnavailable
+        expr: up{job=~"camera-gateway|stream-service|video-ingest-agent|mediamtx|kafka|streaming-postgresql|keycloak-postgresql|redis|host|keycloak-health"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: streaming
+        annotations:
+          summary: "Streaming monitoring target is unavailable"
+          description: "Target {{ $labels.job }} at {{ $labels.instance }} has failed scrapes for 2 minutes. Check container health, network and service logs."
+
+      - alert: StreamingContainerRestart
+        expr: increase(streaming_container_restarts_total[15m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          service: host
+        annotations:
+          summary: "A Streaming container restarted"
+          description: "Compose service {{ $labels.service }} restarted within 15 minutes. Check its health and logs."
+
+      - alert: StreamingContainerRestartScanStale
+        expr: time() - streaming_container_restart_scan_timestamp_seconds > 180
+        for: 1m
+        labels:
+          severity: warning
+          service: host
+        annotations:
+          summary: "Streaming container restart scan is stale"
+          description: "The host-side Docker inspection job has not updated its textfile metric recently."
+
+      - alert: StreamingContainerRestartScanMissing
+        expr: absent(streaming_container_restart_scan_timestamp_seconds)
+        for: 2m
+        labels:
+          severity: warning
+          service: host
+        annotations:
+          summary: "Streaming container restart metrics are missing"
+          description: "Install and enable the host-side textfile timer for the monitored Compose project."
+
+      - alert: KafkaConsumerLagHigh
+        expr: max by (consumergroup) (kafka_consumergroup_lag_sum{consumergroup=~"camera-service|stream-service|websocket-service-camera|websocket-service-stream"}) > 100
+        for: 5m
+        labels:
+          severity: warning
+          service: kafka
+        annotations:
+          summary: "Streaming Kafka consumer lag exceeds 100 records"
+          description: "Consumer group {{ $labels.consumergroup }} has sustained lag. Check service readiness and broker health."
+
+      - alert: KafkaDeadLetterActivity
+        expr: sum(increase(kafka_topic_partition_current_offset{topic=~".*\\.DLT"}[5m])) > 0
+        for: 0m
+        labels:
+          severity: warning
+          service: kafka
+        annotations:
+          summary: "New records reached a Streaming DLT"
+          description: "Inspect the DLT topic and sanitized consumer errors; use the audited replay procedure for recovery."
+
+      - alert: RedisRateLimiterRejectedOperations
+        expr: increase(redis_commands_rejected_calls_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          service: redis
+        annotations:
+          summary: "Redis rejected one or more operations"
+          description: "The rate limiter can fail closed. Inspect memory headroom and command errors before changing policy."
+
+      - alert: RedisMemoryPressure
+        expr: redis_memory_used_bytes / clamp_min(redis_memory_max_bytes, 1) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          service: redis
+        annotations:
+          summary: "Redis memory use exceeds 80% of its configured limit"
+          description: "Review bucket expiry and memory headroom; noeviction intentionally rejects writes rather than evicting limiter state."
+
+      - alert: PostgreSQLConnectionsNearLimit
+        expr: max by (instance) (pg_stat_activity_count) / clamp_min(max by (instance) (pg_settings_max_connections), 1) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          service: postgresql
+        annotations:
+          summary: "PostgreSQL connections exceed 80% of max_connections"
+          description: "Inspect pools and idle transactions before increasing max_connections."
+
+      - alert: PostgreSQLConnectionFailure
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: postgresql
+        annotations:
+          summary: "PostgreSQL exporter cannot query its target"
+          description: "Check database readiness, monitor-role credentials and connection saturation."
+
+      - alert: HostDiskSpaceLow
+        expr: (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}) < 0.15
+        for: 5m
+        labels:
+          severity: critical
+          service: host
+        annotations:
+          summary: "Host root filesystem has less than 15% free space"
+          description: "Review logs, retained data and backups; do not prune Docker data indiscriminately."
+
+      - alert: HostDiskSpaceWarning
+        expr: (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}) < 0.25
+        for: 10m
+        labels:
+          severity: warning
+          service: host
+        annotations:
+          summary: "Host root filesystem has less than 25% free space"
+          description: "Review controlled log and backup retention before space becomes critical."
+
+      - alert: HostMemoryPressure
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.2
+        for: 10m
+        labels:
+          severity: warning
+          service: host
+        annotations:
+          summary: "Host available memory is below 20%"
+          description: "Inspect component memory and OOM events before changing limits."
+
+      - alert: HostCpuBusy
+        expr: 1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) > 0.7
+        for: 10m
+        labels:
+          severity: warning
+          service: host
+        annotations:
+          summary: "Host CPU busy time exceeds 70%"
+          description: "Correlate with Camera workload and playback load before changing capacity."
+
+      - alert: PlaybackGatewayLatencyHigh
+        expr: histogram_quantile(0.95, sum by (le) (rate(spring_cloud_gateway_requests_seconds_bucket{routeId=~"playback-token|broadcast-playback"}[5m]))) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+          service: playback
+        annotations:
+          summary: "Playback Gateway p95 latency exceeds 500 ms"
+          description: "Check Stream Service, PostgreSQL, Redis and MediaMTX latency before changing request limits."
+
+      - alert: PlaybackGatewayServerErrors
+        expr: sum(rate(spring_cloud_gateway_requests_seconds_count{routeId=~"playback-token|broadcast-playback",status=~"5.."}[5m])) / sum(rate(spring_cloud_gateway_requests_seconds_count{routeId=~"playback-token|broadcast-playback"}[5m])) > 0.01
+        for: 10m
+        labels:
+          severity: critical
+          service: playback
+        annotations:
+          summary: "Playback Gateway 5xx ratio exceeds 1%"
+          description: "Inspect recent service availability and dependency errors. Keep authorization and rate limiting enabled during triage."
+
+      - alert: PlaybackUpstreamTimeouts
+        expr: sum(rate(hls_upstream_requests_total{outcome="timeout"}[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          service: playback
+        annotations:
+          summary: "HLS upstream timeouts are elevated"
+          description: "More than 0.1 upstream timeouts/second for 5 minutes. Check MediaMTX, Agent output health and host network before raising bounds."
+
+      - alert: PlaybackUpstreamSaturation
+        expr: sum(rate(hls_upstream_requests_total{outcome="saturated"}[5m])) > 0.05
+        for: 3m
+        labels:
+          severity: warning
+          service: playback
+        annotations:
+          summary: "HLS proxy concurrency is saturated"
+          description: "Saturation has persisted for 3 minutes. Inspect active request load and upstream latency before changing the permit limit."
+
+      - alert: PlaybackRateLimitRejections
+        expr: sum(rate(playback_rate_limit_requests_total{outcome="rejected"}[5m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+          service: abuse-protection
+        annotations:
+          summary: "Playback rate-limit rejections are sustained"
+          description: "More than one rejection/second for 5 minutes. Check abuse patterns and legitimate viewer recovery; do not disable the limiter."
+
+      - alert: PlaybackAdmissionFailures
+        expr: sum(rate(playback_session_admissions_total{outcome="denied"}[5m])) > 0.2
+        for: 5m
+        labels:
+          severity: warning
+          service: playback
+        annotations:
+          summary: "Viewer admission denials are elevated"
+          description: "Review quota, authorization, Broadcast availability and Redis/database health. Labels intentionally exclude viewer and tenant identifiers."
+
+      - alert: PlaybackRenewalFailures
+        expr: sum(rate(playback_grant_renewals_total{outcome="failed"}[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          service: playback
+        annotations:
+          summary: "Viewer grant renewals are failing"
+          description: "Check viewer session state, authorization changes and Stream Service/PostgreSQL health. Do not inspect or log grant values."
+
+      - alert: PlaybackSessionRevocationsElevated
+        expr: sum(increase(playback_sessions_revoked_total[10m])) > 50
+        for: 2m
+        labels:
+          severity: info
+          service: playback
+        annotations:
+          summary: "Playback session revocations are elevated"
+          description: "Correlate privacy-safe revocation reasons with Broadcast disable/delete or membership changes; no viewer identity is recorded in metric labels."
+
+      - alert: AgentOutputHealthFailures
+        expr: increase(video_ingest_output_health_failures_total[10m]) >= 3
+        for: 2m
+        labels:
+          severity: warning
+          service: ingest
+        annotations:
+          summary: "Agent output health checks are repeatedly failing"
+          description: "Inspect Camera reachability, FFmpeg status and MediaMTX path/auth callbacks. Avoid restarting unrelated pipelines."
+
+      - alert: AgentProcessFailures
+        expr: increase(video_ingest_process_failures_total[10m]) >= 3
+        for: 2m
+        labels:
+          severity: warning
+          service: ingest
+        annotations:
+          summary: "Ingest process failures are recurring"
+          description: "Inspect sanitized Agent logs and pipeline recovery. A global Agent counter does not identify a Camera; correlate via authorized operational status."

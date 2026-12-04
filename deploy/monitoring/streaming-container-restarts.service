@@ -1,0 +1,18 @@
+[Unit]
+Description=Write Docker restart counters for the Streaming Compose project
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/lib/smart-surveillance/node-exporter-textfile
+ExecStart=/usr/local/libexec/streaming-container-restart-metrics.sh streaming-production /var/lib/smart-surveillance/node-exporter-textfile
