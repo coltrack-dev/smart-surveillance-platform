@@ -299,14 +299,17 @@ services:
     build:
       args:
         VITE_API_URL: ${STREAMING_PUBLIC_API_URL:?Set the public HTTPS API URL for the player build}
+        VITE_AUTH_MODE: oidc
         VITE_OIDC_ISSUER_URI: ${STREAMING_OIDC_ISSUER_URI:?Set the public HTTPS OIDC issuer URL}
+        VITE_OIDC_CLIENT_ID: streaming-vue
+        VITE_OIDC_REALM: streaming
         VITE_OIDC_REDIRECT_URI: ${STREAMING_OIDC_REDIRECT_URI:?Set the public HTTPS OIDC redirect URI}
     ports: !override
       - "127.0.0.1:${BROADCAST_PLAYER_PORT:-5173}:80"
     logging: *rotating-logs
 
   prometheus:
-    image: prom/prometheus:v3.9.1
+    image: prom/prometheus@sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702
     profiles: ["monitoring"]
     command:
       - --config.file=/etc/prometheus/streaming-production.yml
@@ -347,7 +350,7 @@ services:
     logging: *rotating-logs
 
   alertmanager:
-    image: prom/alertmanager:v0.34.1
+    image: quay.io/prometheus/alertmanager@sha256:e9733bafb1bdef9b00e25a21f8f99dc26a22224bf16641ad754d1649f4c3357a
     profiles: ["monitoring"]
     command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager", "--web.listen-address=0.0.0.0:9093"]
     cpus: 0.25
@@ -372,7 +375,7 @@ services:
     logging: *rotating-logs
 
   kafka-exporter:
-    image: danielqsj/kafka-exporter:v1.10.0
+    image: danielqsj/kafka-exporter@sha256:346a53c2489a3530790d01f7b96632496d0d58926662f4c35bb65f569db2ab42
     profiles: ["monitoring"]
     entrypoint:
       - /bin/sh
@@ -403,7 +406,7 @@ services:
     logging: *rotating-logs
 
   streaming-postgres-exporter:
-    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    image: quay.io/prometheuscommunity/postgres-exporter@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
     profiles: ["monitoring"]
     command:
       - --datasource.uri=streaming-postgres:5432/streaming?sslmode=disable
@@ -428,7 +431,7 @@ services:
     logging: *rotating-logs
 
   keycloak-postgres-exporter:
-    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    image: quay.io/prometheuscommunity/postgres-exporter@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
     profiles: ["monitoring"]
     command:
       - --datasource.uri=keycloak-postgres:5432/keycloak?sslmode=disable
@@ -453,7 +456,7 @@ services:
     logging: *rotating-logs
 
   redis-exporter:
-    image: ghcr.io/oliver006/redis_exporter:v1.93.0-alpine
+    image: ghcr.io/oliver006/redis_exporter@sha256:93831cd4d5d67687de67c9d5221b14312fea580af8d157583ed9d4459bf2dd70
     profiles: ["monitoring"]
     environment:
       REDIS_ADDR: redis://playback-rate-limiter:6379
@@ -475,7 +478,7 @@ services:
     logging: *rotating-logs
 
   blackbox-exporter:
-    image: quay.io/prometheus/blackbox-exporter:v0.29.1
+    image: quay.io/prometheus/blackbox-exporter@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13
     profiles: ["monitoring"]
     command: ["--config.file=/etc/blackbox/blackbox.yml"]
     cpus: 0.25
@@ -491,7 +494,7 @@ services:
     logging: *rotating-logs
 
   node-exporter:
-    image: quay.io/prometheus/node-exporter:v1.10.2
+    image: quay.io/prometheus/node-exporter@sha256:337ff1d356b68d39cef853e8c6345de11ce7556bb34cda8bd205bcf2ed30b565
     profiles: ["monitoring"]
     command:
       - --path.rootfs=/host

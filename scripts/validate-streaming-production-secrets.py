@@ -59,6 +59,20 @@ PROTECTED_CONFIG_FILES = {
     "STREAMING_REDIS_ACL_FILE",
     "STREAMING_REDIS_EXPORTER_PASSWORDS_FILE",
 }
+IMMUTABLE_IMAGE_REFERENCES = {
+    "STREAMING_PRODUCTION_POSTGRES_IMAGE",
+    "STREAMING_PRODUCTION_KEYCLOAK_IMAGE",
+    "STREAMING_PRODUCTION_KAFKA_IMAGE",
+    "STREAMING_PRODUCTION_REDIS_IMAGE",
+    "STREAMING_PRODUCTION_MEDIAMTX_IMAGE",
+    "STREAMING_PRODUCTION_AGENT_IMAGE",
+    "STREAMING_PRODUCTION_CAMERA_IMAGE",
+    "STREAMING_PRODUCTION_GATEWAY_IMAGE",
+    "STREAMING_PRODUCTION_IDENTITY_IMAGE",
+    "STREAMING_PRODUCTION_PLAYER_IMAGE",
+    "STREAMING_PRODUCTION_STREAM_IMAGE",
+    "STREAMING_PRODUCTION_WEBSOCKET_IMAGE",
+}
 
 
 def fail(message: str) -> None:
@@ -117,6 +131,10 @@ def main() -> None:
     missing = sorted((REQUIRED | BASE64_KEYS | PROTECTED_FILES | PROTECTED_CONFIG_FILES) - values.keys())
     if missing:
         fail("missing required variables: " + ", ".join(missing))
+
+    for name in IMMUTABLE_IMAGE_REFERENCES:
+        if not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", values.get(name, "")):
+            fail(f"{name} must be an immutable name@sha256 image reference")
 
     for key in REQUIRED:
         value = values[key]
@@ -187,6 +205,17 @@ def main() -> None:
         expected_hash = "#" + hashlib.sha256(values[secret_name].encode("utf-8")).hexdigest()
         if not any(line.startswith(f"user {username} on {expected_hash} ") for line in redis_acl.splitlines()):
             fail(f"Redis ACL does not contain the expected hashed {username} account")
+
+    limiter_hash = "#" + hashlib.sha256(values["PLAYBACK_RATE_LIMIT_REDIS_PASSWORD"].encode("utf-8")).hexdigest()
+    limiter_acl = next((line for line in redis_acl.splitlines()
+                        if line.startswith(f"user default on {limiter_hash} ")), "")
+    limiter_permissions = set(limiter_acl.split())
+    required_limiter_permissions = {
+        "~streaming:playback:rate:v1:*", "+eval", "+evalsha", "+time",
+        "+hmget", "+hset", "+pexpire", "+ping",
+    }
+    if not required_limiter_permissions.issubset(limiter_permissions):
+        fail("Redis limiter ACL is missing scoped Lua execution or token-bucket permissions")
 
     try:
         exporter_passwords = json.loads(Path(values["STREAMING_REDIS_EXPORTER_PASSWORDS_FILE"]).read_text(encoding="utf-8"))
