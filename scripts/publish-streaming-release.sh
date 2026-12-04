@@ -2,6 +2,9 @@
 set -euo pipefail
 umask 077
 
+repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+cd "$repository_root"
+
 : "${RELEASE_VERSION:?Release version is required}"
 : "${STREAMING_PUBLIC_API_URL:?Set the public API URL for the player build}"
 : "${STREAMING_OIDC_ISSUER_URI:?Set the public OIDC issuer URI for the player build}"
@@ -60,6 +63,30 @@ check_local_build_space() {
     return 1
   }
 }
+
+validate_build_definition() {
+  local service="$1" context="$2" dockerfile="$3"
+  local context_path dockerfile_path
+  [[ -d "$context" ]] || { echo "missing build context for ${service}: ${context}" >&2; return 1; }
+  [[ -f "$dockerfile" ]] || { echo "missing Dockerfile for ${service}: ${dockerfile}" >&2; return 1; }
+  context_path="$(realpath -e -- "$context")"
+  dockerfile_path="$(realpath -e -- "$dockerfile")"
+  case "$dockerfile_path" in
+    "$context_path"/*) ;;
+    *) echo "Dockerfile for ${service} must be inside its build context" >&2; return 1 ;;
+  esac
+}
+
+# Validate every context/Dockerfile pair before creating artifacts or starting
+# any build. Docker resolves --file paths from the client working directory;
+# use repository-root-relative paths for non-root contexts.
+validate_build_definition camera-service . Dockerfile.service
+validate_build_definition stream-service . Dockerfile.service
+validate_build_definition identity-service . Dockerfile.service
+validate_build_definition websocket-service . Dockerfile.service
+validate_build_definition camera-gateway . Dockerfile.service
+validate_build_definition video-ingest-agent agents/video-ingest-agent agents/video-ingest-agent/Dockerfile
+validate_build_definition broadcast-player frontend frontend/Dockerfile
 
 tree="$(git rev-parse "${GITHUB_SHA}^{tree}")"
 if [[ "$RELEASE_MODE" == local ]]; then
@@ -157,8 +184,8 @@ build_image websocket-service . Dockerfile.service STREAMING_PRODUCTION_WEBSOCKE
   --build-arg GRADLE_MODULE=services:websocket-service --build-arg MODULE_DIR=services/websocket-service
 build_image camera-gateway . Dockerfile.service STREAMING_PRODUCTION_GATEWAY_IMAGE \
   --build-arg GRADLE_MODULE=gateway:camera-gateway --build-arg MODULE_DIR=gateway/camera-gateway
-build_image video-ingest-agent agents/video-ingest-agent Dockerfile STREAMING_PRODUCTION_AGENT_IMAGE
-build_image broadcast-player frontend Dockerfile STREAMING_PRODUCTION_PLAYER_IMAGE \
+build_image video-ingest-agent agents/video-ingest-agent agents/video-ingest-agent/Dockerfile STREAMING_PRODUCTION_AGENT_IMAGE
+build_image broadcast-player frontend frontend/Dockerfile STREAMING_PRODUCTION_PLAYER_IMAGE \
   --build-arg "VITE_API_URL=${STREAMING_PUBLIC_API_URL}" \
   --build-arg VITE_AUTH_MODE=oidc \
   --build-arg "VITE_OIDC_ISSUER_URI=${STREAMING_OIDC_ISSUER_URI}" \

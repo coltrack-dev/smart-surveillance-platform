@@ -1,0 +1,52 @@
+import re
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILDER = ROOT / "scripts/publish-streaming-release.sh"
+EXPECTED = {
+    "camera-service": (".", "Dockerfile.service"),
+    "stream-service": (".", "Dockerfile.service"),
+    "identity-service": (".", "Dockerfile.service"),
+    "websocket-service": (".", "Dockerfile.service"),
+    "camera-gateway": (".", "Dockerfile.service"),
+    "video-ingest-agent": ("agents/video-ingest-agent", "agents/video-ingest-agent/Dockerfile"),
+    "broadcast-player": ("frontend", "frontend/Dockerfile"),
+}
+
+
+class StreamingLocalBuildDefinitionsTest(unittest.TestCase):
+    def test_all_seven_dockerfiles_resolve_inside_their_declared_contexts(self):
+        source = BUILDER.read_text(encoding="utf-8")
+        calls = re.findall(
+            r"^build_image\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)",
+            source,
+            flags=re.MULTILINE,
+        )
+        actual = {service: (context, dockerfile) for service, context, dockerfile, _ in calls}
+
+        self.assertEqual(len(calls), len(EXPECTED), "every application image must have one build definition")
+        self.assertEqual(actual, EXPECTED)
+        for service, (context, dockerfile) in actual.items():
+            context_path = (ROOT / context).resolve()
+            dockerfile_path = (ROOT / dockerfile).resolve()
+            self.assertTrue(context_path.is_dir(), f"{service} context is missing")
+            self.assertTrue(dockerfile_path.is_file(), f"{service} Dockerfile is missing")
+            self.assertTrue(
+                dockerfile_path.is_relative_to(context_path),
+                f"{service} Dockerfile must be within its declared build context",
+            )
+
+        self.assertIn('repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"', source)
+        self.assertEqual(source.count('--file "$dockerfile"'), 2,
+                         "both local and registry builds must use the validated Dockerfile path")
+        validation_at = source.index("validate_build_definition camera-service")
+        image_tag_check_at = source.index("for service in camera-service stream-service identity-service websocket-service camera-gateway video-ingest-agent broadcast-player; do")
+        build_call_at = source.index("build_image camera-service")
+        self.assertLess(validation_at, image_tag_check_at)
+        self.assertLess(validation_at, build_call_at)
+
+
+if __name__ == "__main__":
+    unittest.main()

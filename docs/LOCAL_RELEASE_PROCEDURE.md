@@ -5,7 +5,21 @@ This procedure builds the seven Streaming application images on the current VMwa
 ## Release inputs
 
 - A reviewed, clean Git commit. The builder refuses a dirty worktree and records `HEAD`, its tree hash, release version, player configuration fingerprint, image tags and each local Docker image ID.
-- Docker Engine BuildKit enabled; Docker Buildx is not required for local mode. Each service is built sequentially to reuse local layer and BuildKit cache.
+- Docker Engine BuildKit and a Docker Buildx CLI plugin available to the Docker CLI. On Docker 29.1.3, `DOCKER_BUILDKIT=1 docker build` fails when the plugin is absent. The local path does not use `docker buildx build` for image publication, but the plugin is required by the Engine's BuildKit integration. Each service is built sequentially to reuse local layer and BuildKit cache.
+
+If Buildx is absent and system package installation is not appropriate, the tested Ubuntu 24.04 setup extracts the pinned plugin under a temporary Docker CLI config without changing the Docker installation:
+
+```sh
+apt-get download docker-buildx=0.30.1-0ubuntu1~24.04.1
+mkdir -p /tmp/phase38c-docker-package /tmp/phase38c-docker-config/cli-plugins
+dpkg-deb -x docker-buildx_0.30.1-0ubuntu1~24.04.1_amd64.deb /tmp/phase38c-docker-package
+ln -s /tmp/phase38c-docker-package/usr/libexec/docker/cli-plugins/docker-buildx \
+  /tmp/phase38c-docker-config/cli-plugins/docker-buildx
+DOCKER_CONFIG=/tmp/phase38c-docker-config docker buildx inspect default
+```
+
+Set the same `DOCKER_CONFIG` for the local release build. The plugin is isolated from the committed source and does not alter Docker socket permissions or system configuration.
+
 - `RELEASE_VERSION` must be explicit, for example `v3.8.0-local.1`. Existing local tags or a release output directory with that version cause a hard failure.
 - Player API, issuer and redirect values must use HTTPS or loopback-only HTTP. Example loopback values:
 
@@ -14,7 +28,7 @@ This procedure builds the seven Streaming application images on the current VMwa
   export STREAMING_PUBLIC_API_URL=http://127.0.0.1:28081/api
   export STREAMING_OIDC_ISSUER_URI=http://127.0.0.1:28180/realms/streaming
   export STREAMING_OIDC_REDIRECT_URI=http://127.0.0.1:25173/
-  ./scripts/build-streaming-local-release.sh
+  DOCKER_CONFIG=/tmp/phase38c-docker-config ./scripts/build-streaming-local-release.sh
   ```
 
 The public URL variables are build configuration, not credentials. Never export secrets as build arguments. The secret validator rejects unsafe/placeholder credential values.
