@@ -33,6 +33,8 @@ Set the same `DOCKER_CONFIG` for the local release build. The plugin is isolated
 
 The public URL variables are build configuration, not credentials. Never export secrets as build arguments. The secret validator rejects unsafe/placeholder credential values.
 
+The Agent Dockerfile caches Cargo registry and Git downloads, while the compiled `target/` output stays in the builder stage filesystem so the runtime stage can copy the executable. Do not mount `/build/target` as a BuildKit cache: cache-mount contents are not part of the stage filesystem and cannot be copied by the runtime stage.
+
 The default artifact directory is `local-releases/$RELEASE_VERSION/` (ignored by Git, mode `0700`). It contains `release-manifest.json` and `streaming-local-images.env` (mode `0600`). The manifest is only complete if all seven sequential builds and image-ID inspections finish. On any failure it contains `BUILD_INCOMPLETE`; the produced image tags are retained and the same tag cannot be overwritten. Diagnose the failed image and choose a reviewed recovery procedure; do not prune Docker state.
 
 Local image references look like `surveillance/streaming-camera-service:v3.8.0-local.1`. A local manifest uses schema 2 and stores both the reference and `sha256:` image ID. Validation inspects the local Docker daemon and rejects a missing tag or changed ID. These images are not portable by manifest alone.

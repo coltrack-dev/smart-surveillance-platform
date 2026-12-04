@@ -1,6 +1,6 @@
 # Phase 3.8D — Local Build and Deployment Rehearsal
 
-**Status: IN PROGRESS, partial local build.** Phase 3.8D is not complete: the seven-image release did not finish and no deployment was started. The approved Phase 3.8B/C commit is `957c6580b3a11829acce872c4823f275ce43a892` (`feat(deployment): add local Streaming release and rehearsal support`). The detached source worktree is `/tmp/phase38c-release-957c658`; it is clean at that commit. Unrelated main-worktree changes and data remain untouched.
+**Status: BLOCKED by the required build-space guard.** Phase 3.8D is not complete: neither seven-image release finished and no deployment was started. The Phase 3.8B/C commit is `957c6580b3a11829acce872c4823f275ce43a892`; the separate Dockerfile-path correction is `7af182100ffc0b74495144e97a77d5da4fa48d90`. Both commits remain unchanged. Clean detached worktrees are `/tmp/phase38c-release-957c658` and `/tmp/phase38c-release-7af1821`. Unrelated main-worktree changes and data remain untouched.
 
 ## Prerequisites and verification
 
@@ -14,12 +14,13 @@
 | Ansible syntax and local inventory | PASS | Both bootstrap and deployment `--syntax-check` pass. `ansible-inventory --list` resolves `streaming_demo` to `localhost` with `ansible_connection: local` and `streaming_demo_dedicated_host: false`. |
 | Builder and helper static checks | PASS | Shell syntax, Python compilation, five focused release helper tests, Compose config validation with synthetic inputs, isolation preflight, and `git diff --check` passed. No application tests or full regression were run. |
 | Clean release source | PASS | Detached worktree is clean at commit `957c6580b3a11829acce872c4823f275ce43a892`; required Dockerfiles, Gradle/Rust inputs, frontend sources, and release scripts are present. |
-| Local image build | FAIL / INCOMPLETE | Five of seven images built sequentially with `v3.8.0-local.1`; each carries source revision `957c6580b3a11829acce872c4823f275ce43a892`. Agent build failed because the builder passes `--file Dockerfile` while its context is `agents/video-ingest-agent`, causing Docker to select the repository-root `Dockerfile`. The player build was not reached. No coordinated manifest was produced. |
-| Build definition correction | PASS | Builder now resolves from its own repository root, checks that all seven Dockerfiles exist inside their contexts before building, and uses explicit Agent/player Dockerfile paths. Focused Python regression test passed; Buildx `--check` passed for all seven definitions with no warnings. Follow-up fix commit and `.2` build are pending execution. |
+| Local image build | FAIL / INCOMPLETE | Five `.1` images carry revision `957c6580b3a11829acce872c4823f275ce43a892`; five `.2` images carry revision `7af182100ffc0b74495144e97a77d5da4fa48d90`. The `.2` Agent compiled but assembly failed because its executable was inside an ephemeral BuildKit cache mount. No player image or coordinated manifest exists. All partial tags are preserved. |
+| Build definition correction | PASS | Builder resolves from repository root, validates all seven Dockerfile/context pairs before building, and uses explicit Agent/player paths. Focused Python regression passed; Buildx `--check` passed for all seven. |
+| Agent artifact copy | FAIL / FIX COMMITTED | The `.2` Rust compile succeeded, but runtime-stage `COPY` could not find the binary because `/build/target` was a BuildKit cache mount. That mount is removed while Cargo registry/Git mounts remain; the focused test asserts output persistence. A future release needs `.3` because `.1` and `.2` tags already exist. |
 | Local publication | PASS | No image was pushed or published. |
 | Automated deployment/runtime | NOT RUN | No Compose project was started. Protected local env, realm and viewer token files do not exist at the documented `/secure/phase38c/` paths. Health, OIDC, migration, and playback checks remain outstanding. |
 
-The host had 34 GiB free before the build and 30 GiB afterward. Docker usage changed from 90 to 95 images (54.38 to 58.43 GB), 282 to 327 cache records (31.59 to 34.77 GB), and 864 MB to 3.411 GB reclaimable cache. Existing container and volume counts remained 181/213. The first image's Gradle task took 2m 2s; later Gradle tasks benefited from BuildKit cache. The original failed attempt left an empty `local-releases/v3.8.0-local.1/BUILD_INCOMPLETE` marker in the detached worktree. The retry produced five tags and `BUILD_INCOMPLETE` under `/tmp/phase38c-local-releases/v3.8.0-local.1/`. These artifacts are preserved; the builder correctly refused to overwrite the first output directory. Do not reuse the same tag without an approved recovery path. Recheck the 28 GiB launch guard and 10 GiB per-image guard before continuing. The historical estimate for two release sets is 18–22 GiB including incremental cache/temp space; no capacity guarantee follows from these estimates.
+Docker storage had 34 GiB free before building, 30 GiB after the `.1` partial attempt, and **25.73 GiB after `.2`**. Final observed Docker usage was 100 images/62 GB and 37.35 GB build cache (5.514 GB marked reclaimable); existing container and volume counts remained 181/213. The `.2` Agent compile took 2m 11s. This free space is below the mandatory 28 GiB build-start guard. No cleanup was performed or authorized. Do not start another build until free storage is at least 28 GiB. A fresh `.3` release is necessary because both prior versions have partial immutable tags. The original `.1` and `.2` incomplete markers and all five images per release are preserved. The prior 18–22 GiB estimate for two release sets is not a capacity guarantee.
 
 Built image IDs and sizes:
 
@@ -29,7 +30,7 @@ stream-service       sha256:7eadec1e15bc62cd8ac141a05b2cfb9a8bd37ffa69a211275a88
 identity-service     sha256:04df88636aa2541549141d10af7362642a7a285cc10b5cab5aebf1d93dcd5f0b  298107191 bytes
 websocket-service    sha256:d3a1c80519ed9850d295931f4e5c02d5b4c90807acb3a6518c361c27203346d3  337571283 bytes
 camera-gateway       sha256:cc2ddb82258ba2e66d160f5f4084571aab65d578cd52bda2a9f6f66e218b7c89  336016354 bytes
-video-ingest-agent   NOT BUILT
+video-ingest-agent   .1 NOT BUILT; .2 compiled but image assembly failed
 broadcast-player     NOT BUILT
 ```
 
@@ -63,9 +64,9 @@ STREAMING_OIDC_REDIRECT_URI=http://127.0.0.1:25173/ \
   ./scripts/build-streaming-local-release.sh
 ```
 
-The build command exited nonzero at the Agent image due to the Dockerfile path mismatch above. Five image tags exist; the other two do not. The working Dockerfile is `agents/video-ingest-agent/Dockerfile`; the confirmed minimal script correction is to pass repository-root-relative Dockerfile paths for non-root contexts, including `agents/video-ingest-agent/Dockerfile` and `frontend/Dockerfile`. The user authorized a separate fix commit; the existing commit must not be amended. A retry uses a fresh release version because tags are immutable and the five `.1` tags already exist.
+The `.1` build exited at the Agent image because of the path mismatch. The `.2` build, after the first fix commit, reached and compiled the Agent but failed at the runtime-stage binary copy. The path fix commit is `7af182100ffc0b74495144e97a77d5da4fa48d90`; the original `957c658` commit was not amended. The target-cache correction is being recorded as a separate commit; neither prior commit will be amended. A new release version is required because the builder does not overwrite partial `.1` or `.2` tags.
 
-After the correction, the same installed plugin ran sequential `docker buildx build --check` validation for all five JVM definitions, the Agent definition and the player definition. Each returned “Check complete, no warnings found.” These checks did not export application images or start containers.
+After the path correction, the installed plugin ran sequential `docker buildx build --check` validation for all five JVM definitions, the Agent definition and the player definition. Each returned “Check complete, no warnings found.” These checks did not export application images or start containers. After the target-cache correction, the focused regression test and Agent Dockerfile check were rerun.
 
 The prior isolated Phase 3.7F directory contains a protected synthetic Streaming environment and fixture files, but it is not the independent Phase 3.8D rehearsal configuration. No values were printed or reused. The new rehearsal env/realm/token remain to be generated in a dedicated mode-0600 state directory and validated before deployment.
 
@@ -123,6 +124,6 @@ Explicitly excluded from the proposed commit: `AGENTS.md`; `acceptance-evidence/
 
 ## Next authorized execution
 
-The user approved the focused correction commit and continued 3.8D execution. After committing, create a new clean release worktree, use `v3.8.0-local.2`, rerun preflight and build all seven images sequentially. Validate image IDs and the coordinated manifest before deployment. Deployment uses `phase38c-rehearsal` with loopback-only bindings and dedicated project/volumes/networks. The exact commands and protected input requirements are in [`LOCAL_RELEASE_PROCEDURE.md`](LOCAL_RELEASE_PROCEDURE.md) and [`LOCAL_DEPLOYMENT_REHEARSAL.md`](LOCAL_DEPLOYMENT_REHEARSAL.md).
+After storage is increased or a narrowly reviewed cleanup is authorized, create a clean worktree at the newest fix commit, use `v3.8.0-local.3`, rerun preflight and build all seven images sequentially. Validate image IDs and the coordinated manifest before deployment. Deployment uses `phase38c-rehearsal` with loopback-only bindings and dedicated project/volumes/networks. The exact commands and protected input requirements are in [`LOCAL_RELEASE_PROCEDURE.md`](LOCAL_RELEASE_PROCEDURE.md) and [`LOCAL_DEPLOYMENT_REHEARSAL.md`](LOCAL_DEPLOYMENT_REHEARSAL.md).
 
-No runtime defect was established because runtime work did not begin. Upgrade and rollback qualification is NOT RUN and remains pending successful first deployment and explicit authorization for that qualification.
+Runtime acceptance has not begun. No deployment or migration was run, so application runtime defects remain unknown. Upgrade and rollback qualification is NOT RUN and remains pending successful first deployment.

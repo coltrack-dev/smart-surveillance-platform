@@ -41,6 +41,15 @@ class StreamingLocalBuildDefinitionsTest(unittest.TestCase):
         self.assertIn('repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"', source)
         self.assertEqual(source.count('--file "$dockerfile"'), 2,
                          "both local and registry builds must use the validated Dockerfile path")
+        agent_dockerfile = (ROOT / "agents/video-ingest-agent/Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("target=/usr/local/cargo/registry", agent_dockerfile)
+        self.assertIn("target=/usr/local/cargo/git", agent_dockerfile)
+        self.assertNotIn("target=/build/target", agent_dockerfile,
+                         "the executable copied from the builder must persist outside cache mounts")
+        self.assertIn(
+            "COPY --from=builder /build/target/release/video-ingest-agent /usr/local/bin/video-ingest-agent",
+            agent_dockerfile,
+        )
         validation_at = source.index("validate_build_definition camera-service")
         image_tag_check_at = source.index("for service in camera-service stream-service identity-service websocket-service camera-gateway video-ingest-agent broadcast-player; do")
         build_call_at = source.index("build_image camera-service")

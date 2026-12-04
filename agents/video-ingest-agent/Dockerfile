@@ -6,7 +6,6 @@ COPY Cargo.toml Cargo.lock* ./
 COPY src ./src
 RUN --mount=type=cache,id=streaming-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=streaming-cargo-git,target=/usr/local/cargo/git,sharing=locked \
-    --mount=type=cache,id=streaming-cargo-target,target=/build/target,sharing=locked \
     cargo build --release --locked
 
 FROM debian:bookworm-slim
