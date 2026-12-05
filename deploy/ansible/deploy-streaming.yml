@@ -1,7 +1,10 @@
 ---
 - name: Bootstrap and deploy the single-host Streaming demonstration
   hosts: streaming_demo
-  become: true
+  # The isolated local rehearsal uses the current Docker-authorized account.
+  # Remote production deployment still performs the documented root-owned
+  # host operations and therefore retains privilege escalation.
+  become: "{{ not (streaming_local_release | default(false) | bool) }}"
   gather_facts: true
   vars:
     streaming_local_release: false
@@ -9,6 +12,7 @@
     streaming_install_root: "{{ required_streaming_install_root | default('/tmp/phase38c-deployment-state') if streaming_local_release | bool else '/opt/smart-surveillance/streaming' }}"
     streaming_local_repo_path: "{{ required_streaming_local_repo_path | default('') }}"
     streaming_local_state_owner: "{{ required_streaming_local_state_owner | default(lookup('ansible.builtin.env', 'USER')) }}"
+    streaming_local_state_group: "{{ required_streaming_local_state_group | default(lookup('ansible.builtin.env', 'USER')) }}"
     streaming_repo_url: "{{ required_streaming_repo_url | default('') }}"
     streaming_secret_env_file: "{{ required_streaming_secret_env_file | default('/etc/smart-surveillance/streaming-production.env') }}"
     streaming_release_manifest_local: "{{ required_release_manifest_local | default('') }}"
@@ -107,7 +111,7 @@
         path: "{{ item.path }}"
         state: directory
         owner: "{{ streaming_local_state_owner if streaming_local_release | bool else 'root' }}"
-        group: root
+        group: "{{ streaming_local_state_group if streaming_local_release | bool else 'root' }}"
         mode: "{{ item.mode }}"
       loop:
         - { path: "{{ streaming_install_root }}", mode: "0750" }
@@ -118,8 +122,8 @@
       ansible.builtin.file:
         path: "{{ item.path }}"
         state: directory
-        owner: root
-        group: root
+        owner: "{{ streaming_local_state_owner if streaming_local_release | bool else 'root' }}"
+        group: "{{ streaming_local_state_group if streaming_local_release | bool else 'root' }}"
         mode: "{{ item.mode }}"
       loop:
         - { path: "{{ streaming_install_root }}/releases", mode: "0750" }
@@ -131,7 +135,7 @@
         path: "{{ item }}"
         state: directory
         owner: "{{ streaming_local_state_owner if streaming_local_release | bool else 'root' }}"
-        group: root
+        group: "{{ streaming_local_state_group if streaming_local_release | bool else 'root' }}"
         mode: "0700"
       loop:
         - "{{ streaming_release_source }}"
@@ -212,8 +216,8 @@
       ansible.builtin.copy:
         src: "{{ item.src }}"
         dest: "{{ streaming_release_directory }}/{{ item.name }}"
-        owner: root
-        group: root
+        owner: "{{ streaming_local_state_owner if streaming_local_release | bool else 'root' }}"
+        group: "{{ streaming_local_state_group if streaming_local_release | bool else 'root' }}"
         mode: "0600"
       loop:
         - { src: "{{ streaming_release_manifest_local }}", name: release-manifest.json }
@@ -224,8 +228,8 @@
       ansible.builtin.copy:
         src: "{{ item.src }}"
         dest: "{{ streaming_release_directory }}/{{ item.name }}"
-        owner: root
-        group: root
+        owner: "{{ streaming_local_state_owner if streaming_local_release | bool else 'root' }}"
+        group: "{{ streaming_local_state_group if streaming_local_release | bool else 'root' }}"
         mode: "0600"
       loop:
         - { src: "{{ streaming_release_manifest_local }}", name: release-manifest.json }
@@ -358,8 +362,8 @@
     - name: Write secret-free deployment journal before changing services
       ansible.builtin.copy:
         dest: "{{ streaming_pending_status_file }}"
-        owner: root
-        group: root
+        owner: "{{ streaming_local_state_owner if streaming_local_release | bool else 'root' }}"
+        group: "{{ streaming_local_state_group if streaming_local_release | bool else 'root' }}"
         mode: "0600"
         content: "{{ {'releaseVersion': streaming_release_manifest.releaseVersion, 'sourceRevision': streaming_release_manifest.sourceRevision, 'mode': ('local' if streaming_local_release | bool else 'ghcr'), 'phase': 'deployment-started'} | to_nice_json }}"
 
@@ -570,8 +574,8 @@
     - name: Save release and health status for operators
       ansible.builtin.copy:
         dest: "{{ streaming_current_status_file }}"
-        owner: root
-        group: root
+        owner: "{{ streaming_local_state_owner if streaming_local_release | bool else 'root' }}"
+        group: "{{ streaming_local_state_group if streaming_local_release | bool else 'root' }}"
         mode: "0640"
         content: "{{ {'releaseVersion': streaming_release_manifest.releaseVersion, 'sourceRevision': streaming_release_manifest.sourceRevision, 'playbackSmoke': 'PASS', 'composeStatus': streaming_deploy_status.stdout | from_json} | to_nice_json }}"
 
