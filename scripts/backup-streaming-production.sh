@@ -2,16 +2,23 @@
 set -euo pipefail
 umask 077
 
-: "${BACKUP_ENV_FILE:?Set the protected production env file path}"
-: "${BACKUP_DESTINATION:?Set an encrypted off-host backup directory}"
-: "${BACKUP_GPG_RECIPIENT:?Set the production backup encryption recipient fingerprint}"
+: "${BACKUP_ENV_FILE:?Set the protected deployment env file path}"
+: "${BACKUP_DESTINATION:?Set a protected encrypted backup directory}"
+: "${BACKUP_GPG_RECIPIENT:?Set the backup encryption recipient fingerprint}"
 : "${STREAMING_AGENT_METRICS_TOKEN_FILE:?Set the protected Agent metrics token file path}"
 : "${STREAMING_MONITORING_OIDC_CLIENT_SECRET_FILE:?Set the protected Prometheus OIDC client secret file path}"
-: "${KEYCLOAK_REALM_IMPORT_FILE:?Set the production Keycloak realm import file path}"
-: "${NGINX_TLS_DIRECTORY:?Set the production TLS certificate directory}"
-: "${STREAMING_NGINX_CONFIG_FILE:?Set the active production Nginx configuration file path}"
-: "${STREAMING_DLT_AUDIT_FILE:?Set the protected DLT replay audit journal path}"
-: "${STREAMING_DLT_OPERATORS_FILE:?Set the protected DLT replay operator allowlist path}"
+: "${KEYCLOAK_REALM_IMPORT_FILE:?Set the Keycloak realm import file path}"
+BACKUP_LOCAL_MODE="${BACKUP_LOCAL_MODE:-false}"
+case "$BACKUP_LOCAL_MODE" in
+  true) ;;
+  false)
+    : "${NGINX_TLS_DIRECTORY:?Set the production TLS certificate directory}"
+    : "${STREAMING_NGINX_CONFIG_FILE:?Set the active production Nginx configuration file path}"
+    : "${STREAMING_DLT_AUDIT_FILE:?Set the protected DLT replay audit journal path}"
+    : "${STREAMING_DLT_OPERATORS_FILE:?Set the protected DLT replay operator allowlist path}"
+    ;;
+  *) echo "BACKUP_LOCAL_MODE must be true or false" >&2; exit 2 ;;
+esac
 
 if (($# == 0)); then
   echo "usage: BACKUP_ENV_FILE=... BACKUP_DESTINATION=... BACKUP_GPG_RECIPIENT=... $0 [docker compose options]" >&2
@@ -19,7 +26,11 @@ if (($# == 0)); then
 fi
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
-"$repo_root/scripts/validate-streaming-production-secrets.py" "$BACKUP_ENV_FILE"
+if [[ "$BACKUP_LOCAL_MODE" == true ]]; then
+  "$repo_root/scripts/validate-streaming-production-secrets.py" "$BACKUP_ENV_FILE" --local-images
+else
+  "$repo_root/scripts/validate-streaming-production-secrets.py" "$BACKUP_ENV_FILE"
+fi
 
 require_private_file() {
   local path="$1" label="$2" info mode parent_mode
@@ -87,9 +98,11 @@ cp "$repo_root/docker-compose.streaming.yml" "$repo_root/docker-compose.streamin
   "$repo_root/scripts/streaming-kafka-provision.sh" "$repo_root/scripts/generate-streaming-redis-acl.py" "$stage/"
 
 test -f "$KEYCLOAK_REALM_IMPORT_FILE" || { echo "configured Keycloak realm import is unavailable" >&2; exit 1; }
-test -d "$NGINX_TLS_DIRECTORY" || { echo "configured TLS certificate directory is unavailable" >&2; exit 1; }
-test -f "$NGINX_TLS_DIRECTORY/privatekey.pem" || { echo "TLS private key is unavailable" >&2; exit 1; }
-test -f "$STREAMING_NGINX_CONFIG_FILE" || { echo "active Nginx configuration is unavailable" >&2; exit 1; }
+if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
+  test -d "$NGINX_TLS_DIRECTORY" || { echo "configured TLS certificate directory is unavailable" >&2; exit 1; }
+  test -f "$NGINX_TLS_DIRECTORY/privatekey.pem" || { echo "TLS private key is unavailable" >&2; exit 1; }
+  test -f "$STREAMING_NGINX_CONFIG_FILE" || { echo "active Nginx configuration is unavailable" >&2; exit 1; }
+fi
 test -f "$STREAMING_AGENT_METRICS_TOKEN_FILE" || { echo "Agent metrics token file is unavailable" >&2; exit 1; }
 test -f "$STREAMING_MONITORING_OIDC_CLIENT_SECRET_FILE" || { echo "monitoring client secret file is unavailable" >&2; exit 1; }
 test -f "$STREAMING_POSTGRES_MONITOR_PASSWORD_FILE" || { echo "Streaming PostgreSQL monitor password file is unavailable" >&2; exit 1; }
@@ -101,8 +114,10 @@ test -f "$STREAMING_PROMETHEUS_HEALTH_PASSWORD_FILE" || { echo "Prometheus healt
 test -f "$STREAMING_ALERTMANAGER_CONFIG_FILE" || { echo "Alertmanager config is unavailable" >&2; exit 1; }
 test -f "$STREAMING_REDIS_ACL_FILE" || { echo "Redis ACL file is unavailable" >&2; exit 1; }
 test -f "$STREAMING_REDIS_EXPORTER_PASSWORDS_FILE" || { echo "Redis exporter password file is unavailable" >&2; exit 1; }
-test -f "$STREAMING_DLT_AUDIT_FILE" || { echo "DLT replay audit journal is unavailable" >&2; exit 1; }
-test -f "$STREAMING_DLT_OPERATORS_FILE" || { echo "DLT replay operator allowlist is unavailable" >&2; exit 1; }
+if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
+  test -f "$STREAMING_DLT_AUDIT_FILE" || { echo "DLT replay audit journal is unavailable" >&2; exit 1; }
+  test -f "$STREAMING_DLT_OPERATORS_FILE" || { echo "DLT replay operator allowlist is unavailable" >&2; exit 1; }
+fi
 require_private_file "$KEYCLOAK_REALM_IMPORT_FILE" "Keycloak realm import"
 require_private_file "$STREAMING_DLT_AUDIT_FILE" "DLT replay audit journal"
 require_private_file "$STREAMING_DLT_OPERATORS_FILE" "DLT replay operator allowlist"
@@ -117,7 +132,9 @@ require_private_file "$STREAMING_PROMETHEUS_HEALTH_PASSWORD_FILE" "Prometheus he
 require_private_file "$STREAMING_ALERTMANAGER_CONFIG_FILE" "Alertmanager config"
 require_private_file "$STREAMING_REDIS_ACL_FILE" "Redis ACL file"
 require_private_file "$STREAMING_REDIS_EXPORTER_PASSWORDS_FILE" "Redis exporter password file"
-require_private_file "$NGINX_TLS_DIRECTORY/privatekey.pem" "TLS private key"
+if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
+  require_private_file "$NGINX_TLS_DIRECTORY/privatekey.pem" "TLS private key"
+fi
 cp "$KEYCLOAK_REALM_IMPORT_FILE" "$stage/keycloak-realm-import.json"
 cp "$STREAMING_AGENT_METRICS_TOKEN_FILE" "$stage/streaming-agent-metrics-token"
 cp "$STREAMING_MONITORING_OIDC_CLIENT_SECRET_FILE" "$stage/streaming-monitoring-oidc-client-secret"
@@ -130,10 +147,19 @@ cp "$STREAMING_PROMETHEUS_HEALTH_PASSWORD_FILE" "$stage/prometheus-health-passwo
 cp "$STREAMING_ALERTMANAGER_CONFIG_FILE" "$stage/alertmanager.yml"
 cp "$STREAMING_REDIS_ACL_FILE" "$stage/redis-users.acl"
 cp "$STREAMING_REDIS_EXPORTER_PASSWORDS_FILE" "$stage/redis-exporter-passwords.json"
-cp "$STREAMING_NGINX_CONFIG_FILE" "$stage/streaming-edge-active.conf"
-cp -R "$NGINX_TLS_DIRECTORY" "$stage/nginx-tls"
-cp "$STREAMING_DLT_AUDIT_FILE" "$stage/dlt-replay-audit.jsonl"
-cp "$STREAMING_DLT_OPERATORS_FILE" "$stage/dlt-replay-operators.txt"
+if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
+  cp "$STREAMING_NGINX_CONFIG_FILE" "$stage/streaming-edge-active.conf"
+  cp -R "$NGINX_TLS_DIRECTORY" "$stage/nginx-tls"
+  cp "$STREAMING_DLT_AUDIT_FILE" "$stage/dlt-replay-audit.jsonl"
+  cp "$STREAMING_DLT_OPERATORS_FILE" "$stage/dlt-replay-operators.txt"
+elif [[ -n "${STREAMING_DLT_AUDIT_FILE:-}" && -f "$STREAMING_DLT_AUDIT_FILE" ]]; then
+  require_private_file "$STREAMING_DLT_AUDIT_FILE" "DLT replay audit journal"
+  cp "$STREAMING_DLT_AUDIT_FILE" "$stage/dlt-replay-audit.jsonl"
+fi
+if [[ "$BACKUP_LOCAL_MODE" == true && -n "${STREAMING_DLT_OPERATORS_FILE:-}" && -f "$STREAMING_DLT_OPERATORS_FILE" ]]; then
+  require_private_file "$STREAMING_DLT_OPERATORS_FILE" "DLT replay operator allowlist"
+  cp "$STREAMING_DLT_OPERATORS_FILE" "$stage/dlt-replay-operators.txt"
+fi
 
 cat > "$stage/README.txt" <<EOF
 Streaming logical backup created at $timestamp UTC.
@@ -142,6 +168,9 @@ This archive contains secrets and encryption keys. Keep encrypted and access-con
 Kafka records and offsets remain in the broker data volume and are not included in this logical backup.
 For Kafka payload/offset recovery, quiesce producers and consumers, stop the broker, take an encrypted off-host cold snapshot of the complete project Kafka volume, and restore it before Kafka starts. The logical metadata archive alone is insufficient.
 EOF
+if [[ "$BACKUP_LOCAL_MODE" == true ]]; then
+  printf 'Local rehearsal mode: host Nginx/TLS and production DLT replay files are not configured and are not present in this archive.\n' >> "$stage/README.txt"
+fi
 (cd "$stage" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
  (cd "$stage" && sha256sum -c SHA256SUMS >/dev/null)
 for dump in "$stage/streaming-db.dump" "$stage/keycloak-db.dump"; do

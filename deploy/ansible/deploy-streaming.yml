@@ -347,8 +347,8 @@
 
         - name: Back up the currently active release and databases before upgrade
           ansible.builtin.command:
-            argv: "{{ ['bash', streaming_previous_source + '/scripts/backup-streaming-production.sh', '--project-name', streaming_project_name, '--env-file', streaming_previous_env, '--file', streaming_previous_source + '/docker-compose.streaming.yml', '--file', streaming_previous_source + '/docker-compose.streaming.production.yml'] + (['--file', streaming_previous_source + '/docker-compose.streaming.local.yml'] if streaming_local_release | bool else []) }}"
-          environment: "{{ streaming_backup_extra_environment | combine({'BACKUP_ENV_FILE': streaming_previous_env, 'BACKUP_DESTINATION': streaming_backup_destination, 'BACKUP_GPG_RECIPIENT': streaming_backup_gpg_recipient}) }}"
+            argv: "{{ ['bash', streaming_release_source + '/scripts/backup-streaming-production.sh', '--project-name', streaming_project_name, '--env-file', streaming_previous_env, '--file', streaming_previous_source + '/docker-compose.streaming.yml', '--file', streaming_previous_source + '/docker-compose.streaming.production.yml'] + (['--file', streaming_previous_source + '/docker-compose.streaming.local.yml'] if streaming_local_release | bool else []) }}"
+          environment: "{{ streaming_backup_extra_environment | combine({'BACKUP_ENV_FILE': streaming_previous_env, 'BACKUP_DESTINATION': streaming_backup_destination, 'BACKUP_GPG_RECIPIENT': streaming_backup_gpg_recipient}) | combine({'BACKUP_LOCAL_MODE': 'true'} if streaming_local_release | bool else {}) }}"
           when: not streaming_recover_interrupted | bool
           no_log: true
 
