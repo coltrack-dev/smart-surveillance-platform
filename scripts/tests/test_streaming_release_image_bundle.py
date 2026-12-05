@@ -1,0 +1,93 @@
+import importlib.util
+import json
+import tempfile
+import unittest
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "streaming-release-image-bundle.py"
+SPEC = importlib.util.spec_from_file_location("release_bundle", SCRIPT)
+bundle = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(bundle)
+
+
+class OfflineInfrastructureBundleTest(unittest.TestCase):
+    def test_load_command_dispatches_bundle_without_release_cli_arguments(self):
+        with tempfile.TemporaryDirectory(prefix="offline-image-load-") as temporary:
+            with patch.object(sys, "argv", [str(SCRIPT), "load", "--bundle-directory", temporary]), patch.object(
+                bundle, "load_bundle"
+            ) as load_bundle:
+                self.assertEqual(bundle.main(), 0)
+            load_bundle.assert_called_once_with(Path(temporary))
+
+    def test_extends_existing_bundle_with_pinned_offline_images_and_compose_aliases(self):
+        with tempfile.TemporaryDirectory(prefix="offline-image-bundle-") as temporary:
+            root = Path(temporary) / "bundle"
+            root.mkdir()
+            (root / "images.tar").write_bytes(b"application image archive")
+            (root / "source.bundle").write_bytes(b"git source archive")
+            bundle.checksum_files(root)
+            environment = Path(temporary) / "release.env"
+            expected = {}
+            rows = []
+            for index, (variable, (_, short_name)) in enumerate(bundle.INFRASTRUCTURE_IMAGES.items(), start=1):
+                image_id = "sha256:" + f"{index:064x}"
+                repository = {
+                    "STREAMING_PRODUCTION_POSTGRES_IMAGE": "postgres",
+                    "STREAMING_PRODUCTION_KEYCLOAK_IMAGE": "quay.io/keycloak/keycloak",
+                    "STREAMING_PRODUCTION_KAFKA_IMAGE": "apache/kafka",
+                    "STREAMING_PRODUCTION_REDIS_IMAGE": "redis",
+                    "STREAMING_PRODUCTION_MEDIAMTX_IMAGE": "bluenviron/mediamtx",
+                }[variable]
+                expected[variable] = (image_id, f"{repository}:accepted", f"{repository}@{image_id}")
+                rows.append(f"{variable}={repository}@{image_id}")
+            environment.write_text("\n".join(rows) + "\n")
+
+            def fake_run(args, *, capture=True):
+                if args[:3] == ["docker", "image", "inspect"]:
+                    reference = args[3]
+                    variable = next(key for key, (_, _, digest) in expected.items() if digest == reference)
+                    image_id, tag, digest = expected[variable]
+                    return json.dumps([{"Id": image_id, "RepoTags": [tag], "RepoDigests": [digest]}])
+                if args[:3] == ["docker", "image", "save"]:
+                    output_index = args.index("--output") + 1
+                    Path(args[output_index]).write_bytes(b"synthetic docker archive")
+                    return ""
+                raise AssertionError(f"unexpected command: {args}")
+
+            with patch.object(bundle, "run", side_effect=fake_run), patch.object(
+                bundle, "image_status",
+                side_effect=lambda record: next(value[0] for value in expected.values()
+                                                if value[1] == record["tag"]),
+            ):
+                bundle.extend_infrastructure(root, [environment])
+
+            manifest = json.loads((root / "infrastructure-images.json").read_text())
+            self.assertEqual(len(manifest["images"]), 5)
+            compose = (root / "docker-compose.streaming.offline.yml").read_text()
+            self.assertEqual(compose.count("pull_policy: never"), 6)
+            self.assertIn("keycloak-postgres:", compose)
+            self.assertTrue((root / "infrastructure-images.tar").is_file())
+            bundle.verify_checksums(root)
+
+    def test_rejects_different_infrastructure_pins_across_releases(self):
+        with tempfile.TemporaryDirectory(prefix="offline-image-pins-") as temporary:
+            root = Path(temporary)
+            bundle_root = root / "bundle"
+            bundle_root.mkdir()
+            (bundle_root / "images.tar").write_bytes(b"application archive")
+            (bundle_root / "source.bundle").write_bytes(b"source history")
+            bundle.checksum_files(bundle_root)
+            first, second = root / "first.env", root / "second.env"
+            rows = [f"{key}=example.invalid/{key.lower()}@sha256:{'a' * 64}"
+                    for key in bundle.INFRASTRUCTURE_IMAGES]
+            first.write_text("\n".join(rows) + "\n")
+            second.write_text("\n".join(rows[:-1] + [rows[-1].replace("a" * 64, "b" * 64)]) + "\n")
+            with self.assertRaisesRegex(ValueError, "different infrastructure references"):
+                bundle.extend_infrastructure(bundle_root, [first, second])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,4 +1,4 @@
-# Resource-capped overlay for isolated local VMware rehearsal only.
+# Loopback-bound, resource-capped profile for an isolated single-host release.
 # Use with the existing base and production Compose files and a unique project.
 services:
   streaming-postgres: { cpus: 1.0, mem_limit: 768m }

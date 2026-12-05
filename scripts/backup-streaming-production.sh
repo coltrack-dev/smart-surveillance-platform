@@ -25,7 +25,11 @@ if (($# == 0)); then
   exit 2
 fi
 
-repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+repo_root="${STREAMING_BACKUP_REPO_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+test -f "$repo_root/scripts/validate-streaming-production-secrets.py" || {
+  echo "backup repository root is unavailable" >&2
+  exit 1
+}
 if [[ "$BACKUP_LOCAL_MODE" == true ]]; then
   "$repo_root/scripts/validate-streaming-production-secrets.py" "$BACKUP_ENV_FILE" --local-images
 else
@@ -185,7 +189,7 @@ fi
 (cd "$stage" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
  (cd "$stage" && sha256sum -c SHA256SUMS >/dev/null)
 for dump in "$stage/streaming-db.dump" "$stage/keycloak-db.dump"; do
-  pg_restore --list "$dump" >/dev/null
+  "${compose[@]}" exec -T streaming-postgres pg_restore --list < "$dump" >/dev/null
 done
 tar -C "$stage" -czf "$archive" .
 gpg --batch --yes --encrypt --recipient "$BACKUP_GPG_RECIPIENT" --output "$encrypted_tmp" "$archive"

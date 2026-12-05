@@ -3,6 +3,8 @@
   hosts: streaming_demo
   become: true
   gather_facts: true
+  vars:
+    streaming_private_loopback_only: false
   tasks:
     - name: Require a dedicated host before installing or restarting Docker
       ansible.builtin.assert:
@@ -13,11 +15,11 @@
           - ansible_facts.architecture in ['x86_64', 'amd64']
         fail_msg: "Host bootstrap may restart Docker and is restricted to a dedicated demonstration host."
 
-    - name: Install Docker, Compose, Nginx and deployment utilities
+    - name: Install Docker, Compose and deployment utilities
       ansible.builtin.apt:
         update_cache: true
         cache_valid_time: 3600
-        name: [ca-certificates, curl, git, docker.io, docker-compose-v2, nginx, python3]
+        name: "{{ ['ca-certificates', 'curl', 'git', 'docker.io', 'docker-compose-v2', 'python3', 'rsync', 'smartmontools', 'sysstat'] + ([] if streaming_private_loopback_only | bool else ['nginx']) }}"
         state: present
 
     - name: Configure bounded Docker logs and daemon live-restore

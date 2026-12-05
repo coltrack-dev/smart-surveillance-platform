@@ -1,0 +1,60 @@
+captured_at=2026-12-06T01:29:06+07:00
+release=v3.8.0-local.3 source=d734284638a9325241068939ba9fbe9081acb997 playback=PASS
+containers
+/phase38c-imac18-2-broadcast-player-1 image=sha256:cad843ee3c1295ab730adb1d8eff4bfe69a4903e151297aaa6241e0e42593e7d state=running health=none restarts=0 started=2026-12-05T18:27:01.851059432Z
+/phase38c-imac18-2-camera-gateway-1 image=sha256:da93c5a2eb7fd39282fc69bd61bfd279d04602bbaa61654dc3fb594332a2bb75 state=running health=healthy restarts=0 started=2026-12-05T18:27:04.384230677Z
+/phase38c-imac18-2-camera-service-1 image=sha256:ea461075d5b6e952cc028ff2ff3a86c66ea4e218af1a0532779135e055efb383 state=running health=healthy restarts=0 started=2026-12-05T18:25:39.594943162Z
+/phase38c-imac18-2-identity-service-1 image=sha256:cfadc412b9674da25cc0df5c0f74f2705de42155d572c72a35a340356c7b51d0 state=running health=healthy restarts=0 started=2026-12-05T18:24:48.638637714Z
+/phase38c-imac18-2-kafka-1 image=sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed state=running health=healthy restarts=0 started=2026-12-05T09:44:37.446796952Z
+/phase38c-imac18-2-keycloak-1 image=sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3 state=running health=none restarts=0 started=2026-12-05T09:44:56.613454826Z
+/phase38c-imac18-2-keycloak-postgres-1 image=sha256:4e6e670bb069649261c9c18031f0aded7bb249a5b6664ddec29c013a89310d50 state=running health=healthy restarts=0 started=2026-12-05T18:16:42.778203045Z
+/phase38c-imac18-2-mediamtx-1 image=sha256:0296ef41522724a35d0be1c42f84824f8aa3e664e4af949cdddc2bdf30b6c364 state=running health=none restarts=0 started=2026-12-05T18:16:44.292713121Z
+/phase38c-imac18-2-playback-rate-limiter-1 image=sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483 state=running health=healthy restarts=0 started=2026-12-05T09:44:45.995399106Z
+/phase38c-imac18-2-stream-service-1 image=sha256:d40058fb38140d2d8ece70b310797c1449746bdee993f2509f1f758a537e7972 state=running health=healthy restarts=0 started=2026-12-05T18:26:21.628642836Z
+/phase38c-imac18-2-streaming-postgres-1 image=sha256:4e6e670bb069649261c9c18031f0aded7bb249a5b6664ddec29c013a89310d50 state=running health=healthy restarts=0 started=2026-12-05T18:16:47.322160675Z
+/phase38c-imac18-2-video-ingest-agent-1 image=sha256:667fd35c01ca7cfc4e57650ac34b97aa7116c203e566202f6a77c5c70064b490 state=running health=healthy restarts=0 started=2026-12-05T18:16:45.944745531Z
+/phase38c-imac18-2-websocket-service-1 image=sha256:14a75b7477dac8a801a5b847df4bdd7d694de11c6b9309a5d5fa1ce76c18a523 state=running health=healthy restarts=0 started=2026-12-05T18:27:03.284949356Z
+volumes
+phase38c-imac18-2_streaming-db-data
+phase38c-imac18-2_streaming-hls-data
+phase38c-imac18-2_streaming-kafka-data
+phase38c-imac18-2_streaming-keycloak-db-data
+migrations
+identity|6|viewer quota lookup
+camera|6|websocket camera tenant lookup
+stream|6|scoped media credentials
+synthetic_counts
+tenants|1
+cameras|2
+broadcasts|1
+media_credentials|2
+stream_consumer_leases|1
+viewer_sessions|1
+pending_journal=absent
+probe_process=stopped
+backups
+streaming-20261205T171501Z.tar.gz.gpg 127394 600
+streaming-20261205T175012Z.tar.gz.gpg 127486 600
+streaming-20261205T180516Z.tar.gz.gpg 127473 600
+streaming-20261205T181536Z.tar.gz.gpg 127456 600
+host
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi       5.5Gi       575Mi       189Mi       9.8Gi        10Gi
+Swap:          4.0Gi       384Ki       4.0Gi
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/sdb2       3.6T   24G  3.4T   1% /
+phase38c-imac18-2-camera-gateway-1 0.22% 243.6MiB / 768MiB 31.71%
+phase38c-imac18-2-websocket-service-1 2.13% 216.8MiB / 512MiB 42.35%
+phase38c-imac18-2-broadcast-player-1 0.00% 4.328MiB / 128MiB 3.38%
+phase38c-imac18-2-stream-service-1 2.37% 263.1MiB / 1GiB 25.70%
+phase38c-imac18-2-camera-service-1 0.40% 319.4MiB / 768MiB 41.58%
+phase38c-imac18-2-identity-service-1 0.17% 197.8MiB / 768MiB 25.75%
+phase38c-imac18-2-video-ingest-agent-1 1.20% 13.91MiB / 2GiB 0.68%
+phase38c-imac18-2-streaming-postgres-1 1.89% 58.07MiB / 768MiB 7.56%
+phase38c-imac18-2-keycloak-postgres-1 0.00% 25.43MiB / 512MiB 4.97%
+phase38c-imac18-2-mediamtx-1 1.40% 24.69MiB / 384MiB 6.43%
+phase38f2-source-publisher 8.32% 16.85MiB / 256MiB 6.58%
+phase38f1-camera-source 2.09% 8.375MiB / 15.51GiB 0.05%
+phase38c-imac18-2-keycloak-1 0.24% 597.5MiB / 1GiB 58.35%
+phase38c-imac18-2-playback-rate-limiter-1 0.36% 5.961MiB / 192MiB 3.10%
+phase38c-imac18-2-kafka-1 1.68% 550.8MiB / 1GiB 53.79%

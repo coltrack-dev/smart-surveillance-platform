@@ -1,0 +1,19 @@
+{
+  "viewers": 1,
+  "duration_seconds": 5.04,
+  "requests": 13,
+  "admission_and_renewal_requests": 3,
+  "playlist_requests": 6,
+  "segment_requests": 3,
+  "session_release_requests": 1,
+  "failures": 0,
+  "failure_rate_percent": 0.0,
+  "request_latency_p50_ms": 31.18,
+  "request_latency_p95_ms": 75.6,
+  "latency_observations": 13,
+  "latency_sample_size": 13,
+  "latency_sample_capacity": 50000,
+  "bytes_received": 1310665,
+  "throughput_kib_per_second": 253.73,
+  "latency_scope": "HTTP request duration; not glass-to-glass playback latency"
+}

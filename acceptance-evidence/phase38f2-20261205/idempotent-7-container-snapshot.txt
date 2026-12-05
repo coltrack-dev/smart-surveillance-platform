@@ -1,0 +1,13 @@
+/phase38c-imac18-2-broadcast-player-1 image=sha256:25ba561b7aa43cf4e5d9282b16c7a7bee73d6ed18ee21f9a9f27674c0022cc86 state=running health=none restarts=0 started=2026-12-05T18:02:30.901858891Z
+/phase38c-imac18-2-camera-gateway-1 image=sha256:a8007a81476bdc9a3715c2ef6d21e47a62ce6cc9064ff5f65cd12ff485f19866 state=running health=healthy restarts=0 started=2026-12-05T18:02:33.742668001Z
+/phase38c-imac18-2-camera-service-1 image=sha256:7534cc37012e540d18a325e75acddb8f8ea3740927260a2b1aee8d7d00ec7eab state=running health=healthy restarts=0 started=2026-12-05T18:01:06.163155768Z
+/phase38c-imac18-2-identity-service-1 image=sha256:36ceff5d552b7173a66b3a3d0f41225c81eb3f012c63299b83c6becbcf9d7c36 state=running health=healthy restarts=0 started=2026-12-05T18:00:15.039299197Z
+/phase38c-imac18-2-kafka-1 image=sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed state=running health=healthy restarts=0 started=2026-12-05T09:44:37.446796952Z
+/phase38c-imac18-2-keycloak-1 image=sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3 state=running health=none restarts=0 started=2026-12-05T09:44:56.613454826Z
+/phase38c-imac18-2-keycloak-postgres-1 image=sha256:4e6e670bb069649261c9c18031f0aded7bb249a5b6664ddec29c013a89310d50 state=running health=healthy restarts=0 started=2026-12-05T17:51:30.7114415Z
+/phase38c-imac18-2-mediamtx-1 image=sha256:0296ef41522724a35d0be1c42f84824f8aa3e664e4af949cdddc2bdf30b6c364 state=running health=none restarts=0 started=2026-12-05T17:51:27.722521564Z
+/phase38c-imac18-2-playback-rate-limiter-1 image=sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483 state=running health=healthy restarts=0 started=2026-12-05T09:44:45.995399106Z
+/phase38c-imac18-2-stream-service-1 image=sha256:e3176f6f10747b0876c3a35cdf51f4306d2115ee109f60cd8f0454cac2306440 state=running health=healthy restarts=0 started=2026-12-05T18:01:49.119603611Z
+/phase38c-imac18-2-streaming-postgres-1 image=sha256:4e6e670bb069649261c9c18031f0aded7bb249a5b6664ddec29c013a89310d50 state=running health=healthy restarts=0 started=2026-12-05T17:51:32.226694977Z
+/phase38c-imac18-2-video-ingest-agent-1 image=sha256:41ddbd560b7b3f11e3e5081e745666aa95c2f9ef8a572176678c25db20b14ea8 state=running health=healthy restarts=0 started=2026-12-05T17:51:29.455824401Z
+/phase38c-imac18-2-websocket-service-1 image=sha256:4da5640f989cedcad5c809701463cd40ce04eb1be7ae38897946970f4be1d3e8 state=running health=healthy restarts=0 started=2026-12-05T18:02:32.620256999Z

@@ -124,3 +124,5 @@ Phase 3.8E locally qualified upgrade to `v3.8.0-local.7` and rollback to `.3`; s
 Local deployment changes run without sudo. The successful one-viewer baseline smoke used 13 HTTP requests, 3 admissions/renewals, 6 playlists, 3 segments, one release and zero failures. This does not qualify 10-camera/20-viewer capacity, interactive browser sign-in or public TLS ingress.
 
 All deployment invocations for one host must use `scripts/run-streaming-deploy-locked.sh` with the same protected lock-file path. It holds an exclusive nonblocking OS file lock for the complete Ansible process and returns 75 when another deployment owns the lock. Direct concurrent playbook invocations bypass this controller-side lock and are unsupported. On a multi-operator production host, use a shared controller or a host-side lock mechanism before allowing parallel deployment operators.
+
+For a separate physical Ubuntu host, use `docs/REMOTE_HOST_DEPLOYMENT.md`; do not reuse this VMware project's secrets, volumes or project state.
