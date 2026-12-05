@@ -566,6 +566,17 @@
       delegate_to: localhost
       become: false
 
+    - name: Require successful PRIVATE admission, playlist, segment and session release
+      ansible.builtin.assert:
+        that:
+          - (streaming_playback_smoke.stdout | from_json).failures | int == 0
+          - (streaming_playback_smoke.stdout | from_json).admission_and_renewal_requests | int > 0
+          - (streaming_playback_smoke.stdout | from_json).playlist_requests | int > 0
+          - (streaming_playback_smoke.stdout | from_json).segment_requests | int > 0
+          - (streaming_playback_smoke.stdout | from_json).session_release_requests | int > 0
+        fail_msg: "PRIVATE playback smoke did not complete admission, HLS retrieval, and release successfully."
+      no_log: true
+
     - name: Collect secret-free Compose status
       ansible.builtin.command:
         argv: "{{ ['python3', streaming_release_source + '/scripts/streaming-deploy-status.py'] + streaming_compose_prefix }}"
