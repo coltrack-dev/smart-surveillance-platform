@@ -17,6 +17,16 @@ EXPECTED = {
 
 
 class StreamingLocalBuildDefinitionsTest(unittest.TestCase):
+    def test_local_build_space_guard_checks_docker_and_containerd_filesystems(self):
+        source = BUILDER.read_text(encoding="utf-8")
+        guard = source.split("local_storage_roots() {", 1)[1].split("validate_build_definition() {", 1)[0]
+        self.assertIn("docker info --format '{{.DockerRootDir}}'", guard)
+        self.assertIn("containerd config dump", guard)
+        self.assertIn("df -Pk \"$storage_path\"", guard)
+        self.assertIn("io.containerd.snapshotter", guard)
+        self.assertIn('check_local_build_space "$min_free_gib"', source)
+        self.assertIn('check_local_build_space 10', source)
+
     def test_all_seven_dockerfiles_resolve_inside_their_declared_contexts(self):
         source = BUILDER.read_text(encoding="utf-8")
         calls = re.findall(

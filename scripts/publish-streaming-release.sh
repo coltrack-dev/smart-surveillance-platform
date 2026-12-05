@@ -25,6 +25,34 @@ else
   done
 fi
 
+local_storage_roots() {
+  local docker_root driver_status containerd_root
+  docker_root="$(docker info --format '{{.DockerRootDir}}')"
+  [[ -n "$docker_root" ]] || { echo "DockerRootDir could not be read" >&2; return 1; }
+  printf '%s\n' "$docker_root"
+  driver_status="$(docker info --format '{{json .DriverStatus}}')"
+  if [[ "$driver_status" == *io.containerd.snapshotter* ]]; then
+    command -v containerd >/dev/null 2>&1 || { echo "containerd is required to check its storage filesystem" >&2; return 1; }
+    containerd_root="$(containerd config dump 2>/dev/null | sed -nE "s/^root = ['\"]([^'\"]+)['\"]$/\1/p" | head -n 1)"
+    [[ -n "$containerd_root" ]] || { echo "containerd storage root could not be verified" >&2; return 1; }
+    printf '%s\n' "$containerd_root"
+  fi
+}
+
+check_local_build_space() {
+  local minimum_gib="$1" minimum_kib storage_path free_kib storage_roots
+  minimum_kib="$((minimum_gib * 1024 * 1024))"
+  storage_roots="$(local_storage_roots)" || return 1
+  while IFS= read -r storage_path; do
+    [[ -n "$storage_path" ]] || continue
+    free_kib="$(df -Pk "$storage_path" | awk 'NR == 2 {print $4}')"
+    [[ "$free_kib" =~ ^[0-9]+$ && "$free_kib" -ge "$minimum_kib" ]] || {
+      echo "stopping local build: storage filesystem for ${storage_path} has less than ${minimum_gib} GiB free" >&2
+      return 1
+    }
+  done <<< "$storage_roots"
+}
+
 if [[ "$RELEASE_MODE" == ghcr ]]; then
   : "${GITHUB_REPOSITORY:?GitHub repository context is required}"
   : "${GITHUB_SHA:?Git source revision is required}"
@@ -43,26 +71,11 @@ elif [[ "$RELEASE_MODE" == local ]]; then
   [[ ! -e "$output" && ! -L "$output" ]] || { echo "local release output already exists; refusing to overwrite it" >&2; exit 2; }
   min_free_gib="${STREAMING_LOCAL_BUILD_MIN_FREE_GIB:-28}"
   [[ "$min_free_gib" =~ ^[0-9]+$ ]] || { echo "STREAMING_LOCAL_BUILD_MIN_FREE_GIB must be an integer" >&2; exit 2; }
-  docker_root="$(docker info --format '{{.DockerRootDir}}')"
-  free_kib="$(df -Pk "$docker_root" | awk 'NR == 2 {print $4}')"
-  min_free_kib="$(( min_free_gib * 1024 * 1024 ))"
-  [[ "$free_kib" =~ ^[0-9]+$ && "$free_kib" -ge "$min_free_kib" ]] || {
-    echo "insufficient free space in Docker storage; require ${min_free_gib} GiB before building" >&2; exit 2;
-  }
+  check_local_build_space "$min_free_gib" || exit 2
 else
   echo "RELEASE_MODE must be ghcr or local" >&2
   exit 2
 fi
-
-check_local_build_space() {
-  local minimum_gib="$1" docker_root free_kib
-  docker_root="$(docker info --format '{{.DockerRootDir}}')"
-  free_kib="$(df -Pk "$docker_root" | awk 'NR == 2 {print $4}')"
-  [[ "$free_kib" =~ ^[0-9]+$ && "$free_kib" -ge $((minimum_gib * 1024 * 1024)) ]] || {
-    echo "stopping local build to preserve free space; at least ${minimum_gib} GiB is required" >&2
-    return 1
-  }
-}
 
 validate_build_definition() {
   local service="$1" context="$2" dockerfile="$3"
