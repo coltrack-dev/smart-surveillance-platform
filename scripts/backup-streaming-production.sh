@@ -114,13 +114,24 @@ test -f "$STREAMING_PROMETHEUS_HEALTH_PASSWORD_FILE" || { echo "Prometheus healt
 test -f "$STREAMING_ALERTMANAGER_CONFIG_FILE" || { echo "Alertmanager config is unavailable" >&2; exit 1; }
 test -f "$STREAMING_REDIS_ACL_FILE" || { echo "Redis ACL file is unavailable" >&2; exit 1; }
 test -f "$STREAMING_REDIS_EXPORTER_PASSWORDS_FILE" || { echo "Redis exporter password file is unavailable" >&2; exit 1; }
+local_dlt_audit_file="${STREAMING_DLT_AUDIT_FILE:-}"
+local_dlt_operators_file="${STREAMING_DLT_OPERATORS_FILE:-}"
 if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
   test -f "$STREAMING_DLT_AUDIT_FILE" || { echo "DLT replay audit journal is unavailable" >&2; exit 1; }
   test -f "$STREAMING_DLT_OPERATORS_FILE" || { echo "DLT replay operator allowlist is unavailable" >&2; exit 1; }
 fi
 require_private_file "$KEYCLOAK_REALM_IMPORT_FILE" "Keycloak realm import"
-require_private_file "$STREAMING_DLT_AUDIT_FILE" "DLT replay audit journal"
-require_private_file "$STREAMING_DLT_OPERATORS_FILE" "DLT replay operator allowlist"
+if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
+  require_private_file "$STREAMING_DLT_AUDIT_FILE" "DLT replay audit journal"
+  require_private_file "$STREAMING_DLT_OPERATORS_FILE" "DLT replay operator allowlist"
+else
+  if [[ -n "$local_dlt_audit_file" ]]; then
+    require_private_file "$local_dlt_audit_file" "DLT replay audit journal"
+  fi
+  if [[ -n "$local_dlt_operators_file" ]]; then
+    require_private_file "$local_dlt_operators_file" "DLT replay operator allowlist"
+  fi
+fi
 require_private_file "$STREAMING_AGENT_METRICS_TOKEN_FILE" "Agent metrics token"
 require_private_file "$STREAMING_MONITORING_OIDC_CLIENT_SECRET_FILE" "monitoring client secret"
 require_private_file "$STREAMING_POSTGRES_MONITOR_PASSWORD_FILE" "Streaming PostgreSQL monitor password"
@@ -147,8 +158,6 @@ cp "$STREAMING_PROMETHEUS_HEALTH_PASSWORD_FILE" "$stage/prometheus-health-passwo
 cp "$STREAMING_ALERTMANAGER_CONFIG_FILE" "$stage/alertmanager.yml"
 cp "$STREAMING_REDIS_ACL_FILE" "$stage/redis-users.acl"
 cp "$STREAMING_REDIS_EXPORTER_PASSWORDS_FILE" "$stage/redis-exporter-passwords.json"
-local_dlt_audit_file="${STREAMING_DLT_AUDIT_FILE:-}"
-local_dlt_operators_file="${STREAMING_DLT_OPERATORS_FILE:-}"
 if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
   cp "$STREAMING_NGINX_CONFIG_FILE" "$stage/streaming-edge-active.conf"
   cp -R "$NGINX_TLS_DIRECTORY" "$stage/nginx-tls"
