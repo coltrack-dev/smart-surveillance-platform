@@ -293,7 +293,8 @@
       when: not streaming_local_release | bool
 
     - name: Verify the existing local Docker daemon without changing host services
-      ansible.builtin.command: docker info --format '{{.ServerVersion}}'
+      ansible.builtin.command:
+        argv: [docker, info, --format, "{{ '{{.ServerVersion}}' }}"]
       changed_when: false
       when: streaming_local_release | bool
 
