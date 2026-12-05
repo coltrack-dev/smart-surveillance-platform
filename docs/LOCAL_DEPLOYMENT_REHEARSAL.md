@@ -1,10 +1,10 @@
 # Local deployment rehearsal — Phase 3.8D runbook
 
-**Not executed during Phase 3.8C.** Use only the existing VMware Ubuntu instance. The playbook's local mode is bound to inventory host `localhost`, requires project name prefix `phase38c-`, uses the existing Streaming base/production Compose files plus `docker-compose.streaming.local.yml`, and skips host Nginx. Keep ingress loopback-only.
+**Phase 3.8D local functional rehearsal passed on 2026-12-05.** Use only the existing VMware Ubuntu instance. The playbook's local mode is bound to inventory host `localhost`, requires project name prefix `phase38c-`, uses the existing Streaming base/production Compose files plus `docker-compose.streaming.local.yml`, and skips host Nginx. Keep ingress loopback-only. The accepted project is `phase38c-r38d3-20261205`; do not redeploy it as a first install.
 
 ## 1. Install the pinned Ansible toolchain in an isolated venv
 
-No system package installation is required. After network/package access is available:
+No system package installation is required. The pinned environment is installed at `/tmp/phase38c-ansible-venv`. For a new isolated rehearsal, after package access is available:
 
 ```sh
 python3 -m venv /tmp/phase38c-ansible-venv
@@ -60,35 +60,35 @@ After building from a clean commit, use the exact output paths and run:
 ```sh
 python3 scripts/merge-streaming-release-env.py \
   /secure/phase38c/streaming-local.env \
-  "$PWD/local-releases/v3.8.0-local.1/streaming-local-images.env" \
+  "$PWD/local-releases/RELEASE_VERSION/streaming-local-images.env" \
   /tmp/phase38c-rendered.env --local
 python3 scripts/validate-streaming-release-manifest.py \
-  "$PWD/local-releases/v3.8.0-local.1/release-manifest.json" \
+  "$PWD/local-releases/RELEASE_VERSION/release-manifest.json" \
   /tmp/phase38c-rendered.env --local
 python3 scripts/validate-streaming-production-secrets.py \
   /tmp/phase38c-rendered.env --local-images
 ```
 
-The Ansible playbook repeats these checks, confirms every local image ID, checks Compose configuration, checks the unique project label, and rejects non-loopback ports or overlapping Docker subnets. It uses unique project `phase38c-rehearsal`; Compose therefore prefixes the project networks and named database/Kafka volumes. Do not change that project name to an existing project.
+The Ansible playbook repeats these checks, confirms every local image ID, checks Compose configuration, checks the unique project label, and rejects non-loopback ports or overlapping Docker subnets. Use a unique `phase38c-*` project; Compose prefixes its networks and named database/Kafka volumes. Never target the accepted `phase38c-r38d3-20261205` project as a first install.
 
 ## 4. First local deployment command
 
-Run only after the review above and when the user authorizes the Phase 3.8D rehearsal:
+For an explicitly isolated localhost deployment, invoke the playbook without `--ask-become-pass`: local mode does not require sudo and must not inherit privilege escalation. Keep the production/remote path separate; host bootstrap remains restricted to a dedicated host.
 
 ```sh
 ansible-playbook \
   -i deploy/ansible/inventory/local-rehearsal.example.yml \
-  --connection local --ask-become-pass \
+  --connection local \
   deploy/ansible/deploy-streaming.yml \
   -e streaming_local_release=true \
-  -e required_streaming_project_name=phase38c-rehearsal \
+  -e required_streaming_project_name=phase38c-NONCONFLICTING-IDENTIFIER \
   -e required_streaming_local_repo_path="$PWD" \
   -e required_streaming_local_state_owner="$(id -un)" \
   -e required_streaming_install_root=/tmp/phase38c-deployment-state \
   -e required_streaming_secret_env_file=/secure/phase38c/streaming-local.env \
   -e required_keycloak_realm_import_file=/secure/phase38c/realm-streaming.json \
-  -e required_release_manifest_local="$PWD/local-releases/v3.8.0-local.1/release-manifest.json" \
-  -e required_release_images_local="$PWD/local-releases/v3.8.0-local.1/streaming-local-images.env" \
+  -e required_release_manifest_local="$PWD/local-releases/RELEASE_VERSION/release-manifest.json" \
+  -e required_release_images_local="$PWD/local-releases/RELEASE_VERSION/streaming-local-images.env" \
   -e required_playback_smoke_token_file=/secure/phase38c/viewer-token.json \
   -e required_playback_smoke_tenant_id=TEST_TENANT_UUID \
   -e required_playback_smoke_broadcast_id=PRIVATE_BROADCAST_UUID \
@@ -110,4 +110,10 @@ Secret values are read only from protected files, never extra-vars. The playbook
 
 ## Expected result
 
-Only the `phase38c-rehearsal` project may be created. Services bind to loopback ports 25173, 28081 and 28180, and receive the resource caps in `docker-compose.streaming.local.yml`. Existing GPS, acceptance, Surveillance and preview deployments, networks, volumes and data remain untouched. This runbook does not authorize execution; Phase 3.8D is the first runtime rehearsal.
+Only a newly verified, nonconflicting `phase38c-*` project may be created. Services bind to loopback ports 25173, 28081 and 28180, and receive the resource caps in `docker-compose.streaming.local.yml`. Existing GPS, acceptance, Surveillance and preview deployments, networks, volumes and data must remain untouched.
+
+### Verified Phase 3.8D baseline
+
+The accepted project `phase38c-r38d3-20261205` runs `v3.8.0-local.3` from source revision `d734284638a9325241068939ba9fbe9081acb997`. Its manifest is retained at `/tmp/phase38d-release-artifacts/v3.8.0-local.3-retry/release-manifest.json`; protected rendered configuration and deployment status are under `/tmp/phase38d-state-20261205`. The seven image IDs, service status, migration results and focused OIDC/PRIVATE HLS smoke are recorded in `docs/PHASE_3_8D_REPORT.md`. Do not rebuild or replace these images when using `.3` for rollback.
+
+Local deployment changes run without sudo. The successful one-viewer baseline smoke used 13 HTTP requests, 3 admissions/renewals, 6 playlists, 3 segments, one release and zero failures. This does not qualify 10-camera/20-viewer capacity, interactive browser sign-in or public TLS ingress.
