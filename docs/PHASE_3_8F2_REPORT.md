@@ -1,6 +1,6 @@
 # Phase 3.8F.2 — Physical Host Reliability, Upgrade and Rollback
 
-**Checkpoint: consistent; qualification remains PARTIAL.** The iMac is left on `v3.8.0-local.3`. No commit or push was made.
+**Functional acceptance: PASS; measurement items are deferred.** The iMac is left on `v3.8.0-local.3` in Compose project `phase38c-imac18-2`. The operator confirmed browser access through SSH port forwarding, interactive authentication, and working video playback. This is operator-confirmed evidence; no functional check was repeated for this update.
 
 ## Results
 
@@ -15,6 +15,7 @@
 | Rollback `.7` → `.3` | PASS | Maintained locked playbook completed in **766 s** (`ok=59 changed=10 failed=0`). The original seven `.3` image IDs are active; all 13 services are running/readiness healthy; PRIVATE playback smoke passed; journal is absent. No database restore or migration reversal was performed. |
 | Data and volume continuity | PASS | The same four Compose volumes remain attached. Baseline and final counts match: 1 tenant, 2 Cameras, 1 Broadcast, 2 media credentials and 1 stream consumer lease. All three Flyway histories remain at V6. |
 | Authorization and isolation after upgrade | PASS | The `.7` PRIVATE smoke passed. A no-token PRIVATE session request returned 401, unauthenticated metrics returned 401, and the player returned 200. Only Gateway, player and Keycloak are host-bound, on loopback; internal services remain private. Phase 3.8F.1 endpoint checks are reused, not repeated. |
+| Final staging browser access, interactive authentication and video playback | **PASS — operator confirmed** | Operator accessed the physical iMac application through SSH port forwarding, authenticated interactively, and confirmed video playback. No checks were repeated. |
 | Continuous playback interruption measurement | NOT RUN to completion | A one-viewer authorized probe ran for 42m10s across the upgrade, idempotency pass and rollback. It was stopped after rollback to avoid leaving a background workload. The helper emits aggregates only on natural completion, so the protected output is empty. Exact request failures and contiguous playback interruption are **not measured**; zero downtime is not claimed. |
 
 ## Confirmed corrections
@@ -28,7 +29,7 @@
 
 The maintained ACL provisioning step repeatedly saturates Kafka's configured CPU share and causes temporary healthcheck timeouts. Kafka did not restart; the post-provision readiness gate recovered after two retries on each observed run. It materially lengthened full reconciliations (9m24s–14m10s in the measured upgrade/reconcile/rollback runs). This is a deployment availability and operator-time risk for the small staging host; it is not a data-loss event. No optimization was attempted after the user requested a scope freeze.
 
-The continuous playback probe did not produce aggregate results, so the remaining mandatory availability measurement is open. Functional smoke passed after upgrade, idempotency and rollback, but it does not establish uninterrupted playback. The staging Keycloak client also has no direct-grant renewal path; use the existing browser OIDC flow when its refresh token expires.
+The continuous playback probe did not produce aggregate results. Exact request failures and playback interruption duration remain unmeasured; no zero-downtime claim is made. Kafka ACL optimization, backup restoration and capacity qualification are deferred. Functional smoke and the operator-confirmed browser session establish playback at checkpoints, not uninterrupted availability. The staging Keycloak client also has no direct-grant renewal path; use the existing browser OIDC flow when its refresh token expires.
 
 ## Evidence
 
@@ -38,4 +39,4 @@ The continuous playback probe did not produce aggregate results, so the remainin
 
 ## Disposition
 
-The investor demonstration checkpoint is operational and left on the previously accepted `.3` release. Phase 3.8F.2 is **not closed** because the continuous probe produced no request/error aggregate or precise interruption measurement. No additional full reconciliation, test matrix, image build, infrastructure change, data cleanup, commit or push was performed.
+The investor demonstration checkpoint is operational and left on the previously accepted `.3` release. Phase 3.8F.2 **functional upgrade and rollback acceptance is accepted**. Continuous playback interruption measurement, Kafka ACL optimization, backup restoration and capacity qualification remain explicitly deferred, not passed. No additional functional checks, reconciliation, image build, infrastructure change, data cleanup or push was performed.

@@ -1,6 +1,6 @@
 # Dedicated physical host deployment — Phase 3.8F.1
 
-**Current state: Phase 3.8F.1 accepted; Phase 3.8F.2 deployment checkpoint consistent, availability qualification partial.** Release `v3.8.0-local.3` is running in Compose project `phase38c-imac18-2`. The verified `.7` release was deployed, reconciled idempotently, then rolled back to `.3`. See [`PHASE_3_8F2_REPORT.md`](PHASE_3_8F2_REPORT.md). The VMware release and acceptance environments remain unchanged.
+**Current state: Phase 3.8F.1 accepted; Phase 3.8F.2 functional upgrade and rollback acceptance PASS.** Release `v3.8.0-local.3` is running in Compose project `phase38c-imac18-2`. The verified `.7` release was deployed, reconciled idempotently, then rolled back to `.3`. The operator confirmed browser access through SSH port forwarding, interactive authentication, and working video playback. Continuous interruption measurement, Kafka ACL optimization, backup restoration and capacity qualification are deferred. See [`PHASE_3_8F2_REPORT.md`](PHASE_3_8F2_REPORT.md). The VMware release and acceptance environments remain unchanged.
 
 The accepted target is reached through SSH alias `imac-staging` as `tatarino` (`iMac18-2`, Ubuntu 24.04.5, x86_64). Use remote interpreter `/usr/bin/python3.12`. Existing SSH host-key verification remains enabled. Current Docker/Compose versions are Engine 29.10.1 and Compose 5.8.1. The protected staging environment and realm are under `/home/tatarino/.local/share/phase38f1`; smoke token file permissions are `0600`. No VMware secrets or identities are reused.
 
@@ -176,7 +176,7 @@ The accepted target's passwordless sudo was verified, so deployment ran with Ans
 
 For the smoke-complete run, update only the protected extra-vars file with recovery mode and smoke fixture paths/IDs; preserve the same release version and source revision. If the journal does not match that exact `.3` release, stop and inspect state rather than bypassing recovery checks.
 
-Phase 3.8F.2 exercised `.3` → `.7`, a complete `.7` reconciliation, and rollback to `.3` with the same lock, offline images, migration acknowledgement and encrypted-backup prerequisite. Measured elapsed times were 850 s, 564 s and 766 s. No database restore was performed; image rollback does not reverse migrations. Keep both release manifests and image sets. Repeated Kafka ACL provisioning can cause temporary healthcheck timeouts and long deployment time; the post-provision readiness gate recovered without a Kafka restart. Exact continuous-playback interruption remains unmeasured.
+Phase 3.8F.2 exercised `.3` → `.7`, a complete `.7` reconciliation, and rollback to `.3` with the same lock, offline images, migration acknowledgement and encrypted-backup prerequisite. Measured elapsed times were 850 s, 564 s and 766 s. No database restore was performed; image rollback does not reverse migrations. Keep both release manifests and image sets. Repeated Kafka ACL provisioning can cause temporary healthcheck timeouts and long deployment time; the post-provision readiness gate recovered without a Kafka restart. The operator manually confirmed access through SSH forwarding, interactive authentication and working video playback. Continuous-playback interruption remains unmeasured; Kafka ACL optimization, backup restoration and capacity qualification are deferred.
 
 ## Physical-host acceptance record
 

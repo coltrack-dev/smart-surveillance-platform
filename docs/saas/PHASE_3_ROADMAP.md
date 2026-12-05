@@ -253,6 +253,10 @@ Added application OCI revision/version labels, broader CI coverage for the Strea
 
 Focused local validation passed for five workflow/inventory/playbook YAML documents, shell syntax, Python helper compilation, `git diff --check`, and three tests for seven-image digest merge, manifest match and rejection of a mismatched player-origin fingerprint. Ansible semantic `--syntax-check` is configured in CI but was not run locally because `ansible-playbook` is not installed. GHCR publication, Ansible execution, real TLS, host firewall/DNS/secrets/backup provisioning, and upgrade/rollback rehearsal remain external prerequisites. No images were built or published and no deployment was started.
 
+### Phase 3.8F.2 — physical staging functional acceptance update (2026-12-06)
+
+The recorded `.3` → `.7` upgrade, `.7` idempotent reconciliation and rollback to `.3` passed, with the physical iMac left on `.3`. The operator additionally confirmed browser access through SSH port forwarding, interactive authentication and working video playback (**PASS**, operator-confirmed); no manual or automated checks were repeated for this update. Functional upgrade/rollback acceptance is accepted. Continuous playback interruption measurement, Kafka ACL optimization, backup restoration and capacity qualification remain explicitly deferred; no zero-downtime or capacity claim is made. Details and historical evidence are in [`PHASE_3_8F2_REPORT.md`](../PHASE_3_8F2_REPORT.md), [`REMOTE_HOST_DEPLOYMENT.md`](../REMOTE_HOST_DEPLOYMENT.md) and [`TEST_INVENTORY.md`](../TEST_INVENTORY.md).
+
 ## Phase 3.3A — Organization and membership management
 
 Identity-service now provides authenticated organization CRUD/read, member listing, role change, removal, leave, invitation create/list/revoke and invitation acceptance. Tenant creation atomically assigns the creator OWNER. Invitation tokens are one-time random values with only their SHA-256 hashes persisted; verified JWT email must match. V2 adds invitation constraints/indexes and deferred active-OWNER guards. Gateway routes are on the Streaming path; Surveillance composition is unchanged.
