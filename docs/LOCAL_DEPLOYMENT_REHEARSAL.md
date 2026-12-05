@@ -73,10 +73,12 @@ The Ansible playbook repeats these checks, confirms every local image ID, checks
 
 ## 4. First local deployment command
 
-For an explicitly isolated localhost deployment, invoke the playbook without `--ask-become-pass`: local mode does not require sudo and must not inherit privilege escalation. Keep the production/remote path separate; host bootstrap remains restricted to a dedicated host.
+For an explicitly isolated localhost deployment, invoke the playbook through the lock wrapper, without `--ask-become-pass`: local mode does not require sudo and must not inherit privilege escalation. Create the protected lock directory first. Keep the production/remote path separate; host bootstrap remains restricted to a dedicated host.
 
 ```sh
-ansible-playbook \
+install -d -m 0700 /tmp/phase38c-deployment-state
+STREAMING_DEPLOY_LOCK_FILE=/tmp/phase38c-deployment-state/deploy.lock \
+  scripts/run-streaming-deploy-locked.sh ansible-playbook \
   -i deploy/ansible/inventory/local-rehearsal.example.yml \
   --connection local \
   deploy/ansible/deploy-streaming.yml \
@@ -117,3 +119,5 @@ Only a newly verified, nonconflicting `phase38c-*` project may be created. Servi
 The accepted project `phase38c-r38d3-20261205` runs `v3.8.0-local.3` from source revision `d734284638a9325241068939ba9fbe9081acb997`. Its manifest is retained at `/tmp/phase38d-release-artifacts/v3.8.0-local.3-retry/release-manifest.json`; protected rendered configuration and deployment status are under `/tmp/phase38d-state-20261205`. The seven image IDs, service status, migration results and focused OIDC/PRIVATE HLS smoke are recorded in `docs/PHASE_3_8D_REPORT.md`. Do not rebuild or replace these images when using `.3` for rollback.
 
 Local deployment changes run without sudo. The successful one-viewer baseline smoke used 13 HTTP requests, 3 admissions/renewals, 6 playlists, 3 segments, one release and zero failures. This does not qualify 10-camera/20-viewer capacity, interactive browser sign-in or public TLS ingress.
+
+All deployment invocations for one host must use `scripts/run-streaming-deploy-locked.sh` with the same protected lock-file path. It holds an exclusive nonblocking OS file lock for the complete Ansible process and returns 75 when another deployment owns the lock. Direct concurrent playbook invocations bypass this controller-side lock and are unsupported. On a multi-operator production host, use a shared controller or a host-side lock mechanism before allowing parallel deployment operators.
