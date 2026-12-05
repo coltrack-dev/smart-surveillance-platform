@@ -147,18 +147,20 @@ cp "$STREAMING_PROMETHEUS_HEALTH_PASSWORD_FILE" "$stage/prometheus-health-passwo
 cp "$STREAMING_ALERTMANAGER_CONFIG_FILE" "$stage/alertmanager.yml"
 cp "$STREAMING_REDIS_ACL_FILE" "$stage/redis-users.acl"
 cp "$STREAMING_REDIS_EXPORTER_PASSWORDS_FILE" "$stage/redis-exporter-passwords.json"
+local_dlt_audit_file="${STREAMING_DLT_AUDIT_FILE:-}"
+local_dlt_operators_file="${STREAMING_DLT_OPERATORS_FILE:-}"
 if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
   cp "$STREAMING_NGINX_CONFIG_FILE" "$stage/streaming-edge-active.conf"
   cp -R "$NGINX_TLS_DIRECTORY" "$stage/nginx-tls"
   cp "$STREAMING_DLT_AUDIT_FILE" "$stage/dlt-replay-audit.jsonl"
   cp "$STREAMING_DLT_OPERATORS_FILE" "$stage/dlt-replay-operators.txt"
-elif [[ -n "${STREAMING_DLT_AUDIT_FILE:-}" && -f "$STREAMING_DLT_AUDIT_FILE" ]]; then
-  require_private_file "$STREAMING_DLT_AUDIT_FILE" "DLT replay audit journal"
-  cp "$STREAMING_DLT_AUDIT_FILE" "$stage/dlt-replay-audit.jsonl"
+elif [[ -n "$local_dlt_audit_file" && -f "$local_dlt_audit_file" ]]; then
+  require_private_file "$local_dlt_audit_file" "DLT replay audit journal"
+  cp "$local_dlt_audit_file" "$stage/dlt-replay-audit.jsonl"
 fi
-if [[ "$BACKUP_LOCAL_MODE" == true && -n "${STREAMING_DLT_OPERATORS_FILE:-}" && -f "$STREAMING_DLT_OPERATORS_FILE" ]]; then
-  require_private_file "$STREAMING_DLT_OPERATORS_FILE" "DLT replay operator allowlist"
-  cp "$STREAMING_DLT_OPERATORS_FILE" "$stage/dlt-replay-operators.txt"
+if [[ "$BACKUP_LOCAL_MODE" == true && -n "$local_dlt_operators_file" && -f "$local_dlt_operators_file" ]]; then
+  require_private_file "$local_dlt_operators_file" "DLT replay operator allowlist"
+  cp "$local_dlt_operators_file" "$stage/dlt-replay-operators.txt"
 fi
 
 cat > "$stage/README.txt" <<EOF
