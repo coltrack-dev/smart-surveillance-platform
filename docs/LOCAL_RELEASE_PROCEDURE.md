@@ -5,9 +5,9 @@ This procedure builds the seven Streaming application images on the current VMwa
 ## Release inputs
 
 - A reviewed, clean Git commit. The builder refuses a dirty worktree and records `HEAD`, its tree hash, release version, player configuration fingerprint, image tags and each local Docker image ID.
-- Docker Engine BuildKit and a Docker Buildx CLI plugin available to the Docker CLI. On Docker 29.1.3, `DOCKER_BUILDKIT=1 docker build` fails when the plugin is absent. The local path does not use `docker buildx build` for image publication, but the plugin is required by the Engine's BuildKit integration. Each service is built sequentially to reuse local layer and BuildKit cache.
+- Docker Engine with BuildKit support. The local builder uses sequential `DOCKER_BUILDKIT=1 docker build` commands and reuses the Engine's existing BuildKit/image cache; it does not publish or require a registry. The qualified VMware run completed all seven images with this local mode. Docker Buildx is used by the separate GHCR path and may be used for optional Dockerfile `--check` validation, but it is not a local-release publication dependency.
 
-If Buildx is absent and system package installation is not appropriate, the tested Ubuntu 24.04 setup extracts the pinned plugin under a temporary Docker CLI config without changing the Docker installation:
+If Buildx is absent and you need the optional `buildx build --check` validation, the tested Ubuntu 24.04 setup extracts the pinned plugin under a temporary Docker CLI config without changing the Docker installation:
 
 ```sh
 apt-get download docker-buildx=0.30.1-0ubuntu1~24.04.1

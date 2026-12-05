@@ -1,5 +1,7 @@
 # Phase 3.2A — OIDC identity foundation
 
+> **Current status:** this document combines the original identity design with early implementation notes. Statements below that say tenant ownership, role authorization, Camera/Broadcast scoping, or browser login are absent are historical and superseded. Current OIDC, application-managed membership, tenant-scoped resource authorization and playback behavior are summarized in [Architecture Overview](../ARCHITECTURE_OVERVIEW.md), [MVP status](../MVP_STATUS.md), and the final [Phase 3 roadmap](PHASE_3_ROADMAP.md). The documented Phase 3.4 requirements are closed; production ingress and deployment-specific gates remain open.
+
 **Streaming database target:** PostgreSQL 16.13 (`postgres:16.13-alpine`) for both application identity data and the separate Keycloak database. Keep Flyway migrations compatible with PostgreSQL 16. Identity V1 and V2 have passed the isolated PostgreSQL 16.13 migration and persistence acceptance; see `ORGANIZATION_MANAGEMENT_API.md` and `../TEST_INVENTORY.md`.
 
 ## Implementation status

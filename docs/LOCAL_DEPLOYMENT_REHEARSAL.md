@@ -2,6 +2,8 @@
 
 **Phase 3.8D local functional rehearsal passed on 2026-12-05.** Use only the existing VMware Ubuntu instance. The playbook's local mode is bound to inventory host `localhost`, requires project name prefix `phase38c-`, uses the existing Streaming base/production Compose files plus `docker-compose.streaming.local.yml`, and skips host Nginx. Keep ingress loopback-only. The accepted project is `phase38c-r38d3-20261205`; do not redeploy it as a first install.
 
+> This is the historical Phase 3.8D VMware rehearsal runbook. The current physical staging deployment is on `iMac18-2`, project `phase38c-imac18-2`, release `.3`; follow [REMOTE_HOST_DEPLOYMENT.md](REMOTE_HOST_DEPLOYMENT.md) for that environment. Do not copy rehearsal credentials or target the staging project from these local commands.
+
 ## 1. Install the pinned Ansible toolchain in an isolated venv
 
 No system package installation is required. The pinned environment is installed at `/tmp/phase38c-ansible-venv`. For a new isolated rehearsal, after package access is available:

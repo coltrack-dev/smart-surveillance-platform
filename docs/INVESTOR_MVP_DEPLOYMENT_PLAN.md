@@ -1,35 +1,45 @@
-# Investor demonstration MVP deployment plan
+# Investor demonstration deployment plan
 
-## Target
+## Current checkpoint
 
-Prepare an isolated demonstration on the existing VMware Ubuntu instance using Docker Compose. Demonstration target: up to 10 active Cameras and 10–20 concurrent viewers. No public exposure, new VM, Kubernetes, or new service is needed for this local rehearsal.
+The isolated physical iMac staging host runs release `v3.8.0-local.3` in Compose project `phase38c-imac18-2`. Release `.7` was deployed, reconciled idempotently and rolled back to `.3`; the accepted images and manifests are retained. An operator confirmed access through SSH port forwarding, interactive authentication and working video playback. No public deployment is active.
 
-Phase 3.8A produced a short synthetic pilot record at 10 active Cameras / 25 viewers with no failed requests in that bounded run. This exceeds the planned viewer count but is not a capacity guarantee. Extended capacity qualification and the 24-hour soak are deferred, not waived.
+The demonstration target is up to 10 active Cameras and approximately 10–20 viewers. Phase 3.8A recorded a 60-second synthetic 10-Camera/25-viewer run with no request failures on a 6-vCPU VM. It is short-duration synthetic evidence, not a physical-host capacity guarantee. The iMac has only light-workload functional acceptance.
 
-## Deployment sequence
+## Demonstration path
 
-1. Review and authorize the pending Phase 3.8C code/doc changes; commit them only with explicit approval. Preserve every prior commit hash and use a clean commit for local release identity.
-2. Generate local synthetic secrets, encryption keys, realm and a PRIVATE playback token in protected files. Keep them outside Git and verify mode/ownership with the existing secret validator.
-3. Build the seven local images sequentially with an explicit release version. Verify the local manifest and image IDs. Never publish this release.
-4. Run Ansible semantic syntax checks in the pinned isolated venv, then run the exact Phase 3.8D localhost command from `LOCAL_DEPLOYMENT_REHEARSAL.md`.
-5. Verify readiness, login/issuer consistency, private route denial, PUBLIC and PRIVATE playback, renewal, stream recovery, log redaction, and source/port/project isolation.
-6. Seed only synthetic Cameras and Broadcasts for the demonstration. Check Camera pipelines, recording policy, playback and host resource use before inviting viewers.
-7. Back up the isolated databases and encryption keys. Record release manifest, image IDs, demo data inventory, status report and recovery instructions.
+1. Keep the accepted `.3` release and its four persistent volumes intact. Do not switch to `.7` as part of ordinary demo preparation.
+2. Confirm the iMac is reachable with strict SSH host-key verification. Use the documented SSH local forwards to access the loopback player, Gateway and Keycloak from the operator workstation; choose local ports that are not already bound.
+3. Sign in interactively using the independent staging OIDC realm and account. Do not place passwords or access tokens in shell history, documentation, screenshots or support logs.
+4. Confirm the synthetic/approved Camera source is publishing and the enabled Broadcast is available before the session. Check playback from the same operator path the demo will use.
+5. Record the release, host health, disk headroom and service status. Keep a protected backup and recovery operator available.
 
-## Sizing and safeguards
+Use [`REMOTE_HOST_DEPLOYMENT.md`](REMOTE_HOST_DEPLOYMENT.md) for the exact host, release bundle and port-forward details. The development/demo alternative is described in [`deployment-modes.md`](deployment-modes.md); do not point it at staging data.
 
-At inspection the host had 6 vCPU, 25 GiB RAM, 17 GiB available memory and 34 GiB free disk. Local service memory ceilings total about 9.7 GiB and CPU ceilings about 11.25 vCPU; CPU limits are not reservations. The host also runs unrelated containers. The resource profile is provisional and must be qualified during Phase 3.8D before claiming the demo target.
+## Readiness priorities
 
-Two application release sets are estimated at roughly 13.5 GB of displayed image sizes before shared layers, plus 4–8 GB of build cache/temporary layers. The local builder refuses to start below 28 GiB free and aborts an in-progress release below 10 GiB. Do not reclaim Docker images, volumes, or caches automatically.
+1. Practice protected backup restoration on the physical host and document the measured duration.
+2. Reduce Kafka ACL provisioning time, which caused temporary health-check delays during reconciliation.
+3. Verify the exact Camera codec, bitrate, segment sizing and viewer mix planned for the demonstration.
+4. If uninterrupted playback is a requirement, collect request failures and contiguous interruption across a controlled upgrade/rollback. Current F.2 evidence does not measure continuous playback interruption.
+5. Confirm disk monitoring, service health, and a simple operator response procedure before the event.
 
-The local Compose project is `phase38c-rehearsal`; host-published services bind only to loopback ports 25173, 28081 and 28180. Compose project names isolate default/media-auth networks and named PostgreSQL/Kafka volumes. No Nginx or firewall settings are modified in local mode.
+Do not rebuild or redeploy solely to complete optional capacity work. Preserve the accepted `.3` runtime unless a reviewed defect or explicitly scheduled release requires a change.
 
-## External gates before any public investor access
+## Resource and capacity notes
 
-- A dedicated deployment host and an explicitly reviewed ingress/firewall source boundary.
-- Real DNS/TLS, protected production credentials and realm, demo user controls, and certificate renewal.
-- Off-host encrypted backups plus tested restore and deployment rollback.
-- Actual edge/public-route, secret/logging, OIDC and playback recovery checks at the deployment boundary.
-- Capacity measurement for the final cameras, bitrates, segment sizing, viewer count and network egress. Current short pilot results are not a commercial capacity guarantee.
+The iMac is a four-core Intel host with 16 GB RAM and ample HDD capacity. The F.1 one-Camera sample showed healthy playback and service readiness; it is not a sizing result for ten Cameras or twenty viewers. The earlier VM pilot used looped synthetic H.264 sources and ended after 60 seconds. Network egress, camera-specific bitrate, concurrent source decode/transcode, actual browser diversity, and long-duration recovery remain unqualified.
 
-Do not open a public firewall rule until the deployment-specific edge gates pass. The local rehearsal is private and does not provision or publish production secrets or images.
+Use the [Phase 3.8A evidence](saas/PHASE_3_ROADMAP.md) only with these stated limitations and see the [MVP status](MVP_STATUS.md). Do not claim sustained capacity or zero downtime.
+
+## Production deployment gates
+
+- Deployment-specific DNS, TLS, firewall/source boundary, trusted proxy and certificate renewal.
+- Production realm/accounts and protected secret provisioning; staging credentials are not production credentials.
+- Encrypted off-host backups and restore tests, including explicit Kafka record/offset recovery policy.
+- Measured production-sized recovery time and approved retention/RPO/RTO.
+- Actual-host pilot capacity qualification using representative sources, codecs, bitrates, segments, viewers and network paths.
+- Installed private monitoring and tested alert delivery on the target host.
+- Tenant qualification for any Recording, Analytics or Search services added to Streaming.
+
+The production Compose overlay and Ansible automation are prepared, but this does not imply a publicly reachable or production-ready service. Kubernetes is optional future work and is not required for this single-host demonstration.

@@ -1,5 +1,7 @@
 # Phase 3.4A — Async and Media Isolation Architecture Audit
 
+> **Current phase status:** Phase 3.4B–F.4 and overall Phase 3.4 are PASS/CLOSED for documented mandatory criteria. This file preserves the original 3.4A read-only audit; its early “open” conclusions and scope summaries are historical. The current physical iMac staging release uses scoped MediaMTX HTTP authentication; the separate VMware maintained deployment was not switched. See [acceptance criteria](ACCEPTANCE_CRITERIA.md), [media credential rollout](../phase-3.7/SCOPED_MEDIA_AUTH_ROLLOUT.md), and the [Phase 3 roadmap](../PHASE_3_ROADMAP.md).
+
 **Phase 3.4A audit complete. Phase 3.4B and its current-source AUTH-01—09 runtime matrix pass; overall B closure remains open. Phase 3.4C implementation/focused tests are complete; C.3 ENV-01—10, C.4 KAFKA-01—10 and C.5 WS-01—03 pass.** C.4 verified application Kafka processing, compatibility and DLT behavior. C.5 verified real tenant-specific WebSocket delivery, forged-claim rejection, headerless routing and redaction; it added a restricted persisted-owner lookup for the WebSocket runtime role. Phase 3.4B/C overall and Phase 3.4 remain open. Streaming remains private. Detailed evidence is in the acceptance criteria, runtime harness and test inventory. The original 3.4A audit below records its read-only baseline; later phase status and evidence are tracked in the implementation plan, acceptance criteria and test inventory.
 
 ## Scope and method

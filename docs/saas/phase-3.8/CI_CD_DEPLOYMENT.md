@@ -1,5 +1,7 @@
 # Phase 3.8B — CI/CD and single-host demonstration deployment
 
+> **Current status (2026-12-06):** the local release path and Ansible single-host flow have since been qualified on the physical iMac. Release `.3` is active; `.7` was deployed, reconciled idempotently and rolled back to `.3`. The accepted functional gate and operator-confirmed playback are recorded in [Phase 3.8F.2](../../PHASE_3_8F2_REPORT.md). This document preserves implementation details from Phase 3.8B; historical “not run” statements below are not current evidence. GHCR publication remains optional and has not been authorized for this deployment. Production DNS/TLS/firewall, secrets, backup restoration and capacity qualification remain open.
+
 > **Phase 3.8C operating update:** the immediate target is a private local investor demo on the existing VMware host. Local build/deploy instructions live in [Local release procedure](../../LOCAL_RELEASE_PROCEDURE.md), [Local rehearsal runbook](../../LOCAL_DEPLOYMENT_REHEARSAL.md), [Release qualification](../../RELEASE_QUALIFICATION.md), and the [3.8C report](../../PHASE_3_8C_REPORT.md). GitHub jobs now require explicit repository variables and were not triggered or configured remotely.
 
 ## Current automation
@@ -82,10 +84,6 @@ Use Helm Deployments/StatefulSets, PVC templates, NetworkPolicies, Secrets sourc
 
 ## Shortest path to the investor demonstration
 
-1. Review the local changes, obtain authorization for any commit, and use a clean source commit.
-2. Prepare protected synthetic local secrets, realm and viewer token, then build the local seven-image release and verify its image-ID manifest.
-3. Run isolated localhost Ansible syntax/preflight and deployment using `phase38c-rehearsal`, its own networks/volumes, and loopback ports; do not run bootstrap.
-4. Pass readiness, OIDC login, PUBLIC/PRIVATE playback, route denial, recovery, secret/log checks and backup checks before the investor session.
-5. Keep GHCR publication disabled until separately authorized; defer physical-server and public TLS deployment to its own gates.
+The initial local deployment and the later physical staging deployment have already been completed; the preceding numbered steps describe the original preparation path, not outstanding work. The current host is on `.3`, after successful `.3` → `.7` upgrade, `.7` idempotency and rollback. For a demonstration, use the accepted staging state and operator runbook rather than starting another first-install rehearsal. See [MVP status](../../MVP_STATUS.md), [Phase 3.8F.2 report](../../PHASE_3_8F2_REPORT.md), and [remote deployment](../../REMOTE_HOST_DEPLOYMENT.md).
 
-The short Phase 3.8A result is sufficient to prepare the 10-Camera/10–20-viewer demonstration. Extended capacity qualification and the 24-hour soak remain deferred and should be scheduled before a commercial production claim.
+The 10-Camera/10–20-viewer figure remains the demonstration target. The 60-second synthetic Phase 3.8A run is not sustained or physical-host qualification. Continuous transition interruption, Kafka ACL optimization, physical-host backup restoration and capacity qualification are deferred. Real DNS/TLS/firewall, production credentials, off-host backup and measured recovery remain deployment gates. GHCR publication is optional and was not used for the accepted local releases.

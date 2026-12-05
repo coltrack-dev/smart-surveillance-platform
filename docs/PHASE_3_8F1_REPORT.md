@@ -2,6 +2,8 @@
 
 **Status: PASS — `v3.8.0-local.3` is running on the isolated physical iMac and the required functional acceptance passed.** The earlier blocked preflight in this report was superseded after the `imac-staging` SSH target was supplied. The VMware deployment was not modified. No image was rebuilt, published, or pulled during deployment; `.7` remains imported but undeployed.
 
+> Phase 3.8F.2 later deployed `.7`, reconciled it, and rolled back to `.3`; the current `.3` state and accepted operator-confirmed browser playback are recorded in [the F.2 report](PHASE_3_8F2_REPORT.md). The `.7` images remain imported and available, not active. Details below are the original F.1 checkpoint and should not be read as the current deployment state where they say `.7` was not yet deployed.
+
 ## Release and host
 
 | Item | Result |

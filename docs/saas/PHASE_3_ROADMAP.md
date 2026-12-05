@@ -1,5 +1,11 @@
 # Phase 3 — Roadmap after architecture review
 
+## Current MVP status (2026-12-06)
+
+The investor demonstration is operating on the physical iMac at `v3.8.0-local.3`. The `.3` → `.7` upgrade, `.7` idempotent reconciliation, rollback to `.3`, and operator-confirmed browser login/playback are accepted. The demonstration target is 10 active Cameras and roughly 10–20 viewers; the earlier 60-second synthetic 10/25 run is not a capacity guarantee. Continuous playback interruption measurement, Kafka ACL optimization, physical-host backup restoration and capacity qualification are deferred. Production-specific TLS/DNS, firewall/source boundaries, real secret provisioning and off-host backup/recovery are open deployment gates. See [MVP status](../MVP_STATUS.md), [F.2 report](../PHASE_3_8F2_REPORT.md), and [test inventory](../TEST_INVENTORY.md).
+
+Older phase sections below retain their original evidence and checkpoint text. Treat dated incomplete or open statements as historical when a later final acceptance section supersedes them.
+
 ## Phase 3.2D — Multi-tenant security acceptance (2026-11-24)
 
 **Phase 3.2D acceptance: PASS. Public ingress: NOT APPROVED.** In an isolated two-tenant setup, the controller IDOR matrix passed; live Gateway-routed STOMP/Kafka checks passed, including anonymous rejection, tenant destination enforcement, persisted Camera owner routing despite a forged event tenant claim, redaction and active membership revocation. Live HLS playlists/segments passed PUBLIC/PRIVATE, cross-tenant, expiry, tampering, revocation, disable/delete and direct `/media-hls` denial checks. Fresh and legacy Flyway startup plus pre/post ownership backup/restore passed. The final encrypted-key URI guard also passed focused HTTP-boundary tests. No Surveillance containers or data were targeted.

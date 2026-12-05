@@ -1,5 +1,7 @@
 # H.265 NVR camera sources
 
+> This is a Surveillance-mode compatibility note for camera/NVR RTSP URL formats. Its example uses the legacy Camera REST shape; use the Gateway `/api/v1/cameras` route and the current Streaming tenant/OIDC flow for Streaming. It is not a description of the current physical staging release. See [architecture overview](ARCHITECTURE_OVERVIEW.md) and [deployment modes](deployment-modes.md).
+
 The camera service stores RTSP passwords encrypted with AES-256-GCM. Generate
 the application key once and keep it stable between restarts:
 
@@ -20,7 +22,7 @@ An XM/XMEye NVR channel can be registered with a URL template. The password is
 accepted separately and is never returned by the public camera API:
 
 ```bash
-curl -X POST http://localhost:8080/api/cameras \
+curl -X POST http://localhost:8080/api/v1/cameras \
   -H 'Content-Type: application/json' \
   -d '{
     "name": "NVR - Channel 8",
