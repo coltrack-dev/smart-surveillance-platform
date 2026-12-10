@@ -4,7 +4,7 @@ use futures_util::io::{AsyncReadExt, AsyncWriteExt};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio_tungstenite::{accept_async, connect_async};
-use yamux::{Config, Connection, Mode};
+use yamux::Mode;
 
 #[tokio::test]
 async fn yamux_stream_over_real_websocket() {
@@ -19,12 +19,8 @@ async fn yamux_stream_over_real_websocket() {
         let client_ws = WsByteStream::new(client_ws, DEFAULT_BUFFER_CAPACITY);
         let server_ws = server_ws.await.unwrap();
 
-        let mut config = Config::default();
-        config.set_max_num_streams(16);
-        config.set_max_connection_receive_window(Some(16 * yamux::DEFAULT_CREDIT as usize));
-        let mut client =
-            YamuxSession::new(Connection::new(client_ws, config.clone(), Mode::Client));
-        let server = YamuxSession::new(Connection::new(server_ws, config, Mode::Server));
+        let mut client = YamuxSession::new(client_ws, Mode::Client);
+        let server = YamuxSession::new(server_ws, Mode::Server);
 
         // Exercise reverse initiation from the WebSocket server/Yamux server side.
         let mut gateway_stream = server.open_stream().await.unwrap();

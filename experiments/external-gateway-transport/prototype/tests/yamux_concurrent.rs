@@ -1,6 +1,6 @@
 use external_gateway_transport_prototype::{
     ws_stream::{WsByteStream, DEFAULT_BUFFER_CAPACITY},
-    yamux_session::{YamuxSession, MAX_CONCURRENT_STREAMS},
+    yamux_session::YamuxSession,
 };
 use futures_util::io::{AsyncReadExt, AsyncWriteExt};
 use futures_util::stream::FuturesUnordered;
@@ -8,7 +8,7 @@ use futures_util::StreamExt;
 use std::time::Duration;
 use tokio::{net::TcpListener, task::JoinSet};
 use tokio_tungstenite::{accept_async, connect_async};
-use yamux::{Config, Connection, Mode};
+use yamux::Mode;
 
 async fn pair() -> (YamuxSession, YamuxSession) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -19,18 +19,12 @@ async fn pair() -> (YamuxSession, YamuxSession) {
     });
     let (socket, _) = connect_async(format!("ws://{address}")).await.unwrap();
     let agent = accepting.await.unwrap();
-    let mut config = Config::default();
-    config.set_max_num_streams(MAX_CONCURRENT_STREAMS);
-    config.set_max_connection_receive_window(Some(
-        MAX_CONCURRENT_STREAMS * yamux::DEFAULT_CREDIT as usize,
-    ));
     (
-        YamuxSession::new(Connection::new(
+        YamuxSession::new(
             WsByteStream::new(socket, DEFAULT_BUFFER_CAPACITY),
-            config.clone(),
             Mode::Client,
-        )),
-        YamuxSession::new(Connection::new(agent, config, Mode::Server)),
+        ),
+        YamuxSession::new(agent, Mode::Server),
     )
 }
 
