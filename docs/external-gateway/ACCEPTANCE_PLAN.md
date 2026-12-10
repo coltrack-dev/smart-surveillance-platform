@@ -99,3 +99,22 @@ Explicitly deferred: production browser HTTPS ingress; installation or tenant au
 - `git diff --check` — PASS.
 
 Source inspection confirmed Rustls's default TLS 1.3 early-data allowance is zero, but server builders send TLS 1.3 tickets by default and maintain a TLS 1.2 session store. This implementation now disables session resumption on both client and server configs, disables TLS 1.3 tickets, keeps early data at zero, and disables half-RTT server data. Unix file opening now includes `O_NOFOLLOW`, `O_CLOEXEC`, and `O_NONBLOCK`; opened-fd metadata and same-inode checks remain, and reads are bounded to 1 MiB plus one detection byte. The implementation still assumes trusted parent directories and does not provide production CA lifecycle, revocation, installation authorization, or DoS admission controls. Test results establish behavior for the listed cases, not production security readiness.
+
+## Phase 4.2A.1.5a — Installation identity binding architecture acceptance
+
+This phase defines the scheme only. All REG-01 through REG-10 are **NOT RUN**; no registry, authorization gate, registration preface or forwarding gate was implemented. Existing TLS-02 proves certificate authentication only; existing TLS-09 proves HTTP forwarding over an mTLS tunnel without installation authorization and must not be counted as REG-10.
+
+| ID | Scenario | Required result | Status |
+| --- | --- | --- | --- |
+| REG-01 | Valid certificate fingerprint mapped to enabled installation | Resolve exactly one registry record; allow registration after claimed ID matches | NOT RUN |
+| REG-02 | Trusted certificate fingerprint absent from registry | Reject before WebSocket upgrade | NOT RUN |
+| REG-03 | Certificate registered to installation A claims installation B | Reject before Yamux/session publication | NOT RUN |
+| REG-04 | Attempted cross-tenant registration | Ignore/reject claimed tenant; derive ownership only from registry; never bypass application authorization | NOT RUN |
+| REG-05 | Unknown claimed installation | Reject; client claim cannot create or select a registry entry | NOT RUN |
+| REG-06 | Disabled installation | Reject before WebSocket/Yamux operation | NOT RUN |
+| REG-07 | Missing/malformed certificate fingerprint or malformed client identity metadata | Reject fail-closed; never fall back to CN or client-supplied identity | NOT RUN |
+| REG-08 | Duplicate fingerprint ownership or ambiguous registry configuration | Refuse startup or reject connection; no arbitrary record selection | NOT RUN |
+| REG-09 | Rejected registration attempts forwarding | No Yamux driver, registered tunnel, route ownership, or upstream forwarding becomes operational | NOT RUN |
+| REG-10 | Authorized installation carries HTTP request | Complete HTTP forwarding only after registry authorization and registration acceptance | NOT RUN |
+
+The implementation plan and authorization sequence are documented in `ARCHITECTURE.md`, `SECURITY_MODEL.md`, and `TUNNEL_PROTOCOL.md`. Retain TLS-01 PARTIAL and all prior TLS results as historical; they do not establish installation authorization. Registry validation, identity lookup, preface parsing, denial behavior, and authorized HTTP forwarding must be implemented and tested in a later phase.

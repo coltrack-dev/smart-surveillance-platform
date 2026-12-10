@@ -39,7 +39,7 @@ flowchart LR
 
 TLS policy is selected by separate SNI names and logical endpoints (for example `agent.gateway.example` and `tenant.access.gateway.example`). Both may share public TCP 443 only when a TLS-passthrough SNI router or an explicit ClientHello dispatch selects separate TLS listeners/configurations; do not assume one Rustls server configuration can safely apply different client-auth policies by hostname. The agent endpoint requires a validated client certificate and accepts only the tunnel WebSocket protocol; the browser endpoint uses standard server-authenticated HTTPS and does not request or require an Agent certificate. SNI selection must not permit fallback from a failed mTLS agent handshake to the browser policy. Unknown SNI, wrong ALPN/HTTP protocol, invalid WebSocket upgrade, or a plaintext connection is rejected; there is no plaintext fallback.
 
-The Agent first validates the Gateway's server certificate chain to configured trusted roots and verifies the configured agent endpoint hostname against SAN. It then presents its installation client certificate during the same TLS handshake. The Gateway validates the client certificate chain to the configured Agent CA, certificate validity period, client-auth EKU/key usage, and configured revocation data before accepting the WebSocket upgrade. Do not assume a successful Rustls chain check provides online OCSP or an operational revocation service. The production design must select CRL or bounded local revocation snapshots, define refresh/outage behavior, and evict active sessions on revocation. Mutual TLS authenticates a certificate key holder only. A later application authorization step must map the validated certificate fingerprint/serial to exactly one registered installation, enforce active/revoked state, and separately authorize that installation's hostname/tunnel ownership. Neither a certificate nor an installation ID in protocol metadata grants tenant access; tenant authorization stays in existing platform services.
+The Agent first validates the Gateway's server certificate chain to configured trusted roots and verifies the configured agent endpoint hostname against SAN. It then presents its installation client certificate during the same TLS handshake. The Gateway validates the client certificate chain to the configured Agent CA, certificate validity period, client-auth EKU/key usage, and configured revocation data before accepting the WebSocket upgrade. Do not assume a successful Rustls chain check provides online OCSP or an operational revocation service. The production design must select CRL or bounded local revocation snapshots, define refresh/outage behavior, and evict active sessions on revocation. Mutual TLS authenticates a certificate key holder only. The selected design resolves the verified leaf DER SHA-256 fingerprint to exactly one enabled registry installation before WebSocket upgrade, then checks the registration claim before creating Yamux or publishing tunnel/hostname ownership. Neither a certificate nor an installation ID in protocol metadata grants tenant access; tenant authorization stays in existing platform services.
 
 Use Rustls with TLS 1.3 preferred and TLS 1.2 as the minimum compatibility version; reject older protocol versions and obsolete cipher configuration. Configure trust roots explicitly: Agent trusts the Gateway issuing/public CA set, and Gateway's mTLS verifier trusts only the dedicated Agent issuing CA set. Do not disable chain, validity, hostname, or signature checks. Browser server certificates follow normal public HTTPS validation. Test certificates are generated from isolated ephemeral CAs and are never reused as deployment credentials.
 
@@ -58,3 +58,55 @@ Initial upstream is one configured local HTTP origin at the dedicated ingress, n
 The local ingress has separate logical vhosts/routes for SPA, API, playback and canonical identity host. Public path/method policy is in [INTEGRATION_ROUTES.md](INTEGRATION_ROUTES.md); it is deliberately narrow. No blanket exposure of the Java Gateway route table.
 
 No WebRTC, HLS cache, QUIC production transport, direct MediaMTX access, or demonstration-only unauthenticated route exposure in MVP.
+
+## Phase 4.2A.1.5 — Agent certificate to installation binding (design)
+
+### Identity decision
+
+Use the SHA-256 fingerprint of the complete DER leaf client certificate as the prototype's authenticated Agent identity. After the successful mTLS handshake, Gateway hashes the leaf returned by `verified_peer_certificates`; it does not read identity from Common Name, HTTP headers, WebSocket metadata, or a claimed installation ID. The local trusted registry maps that exact fingerprint to one installation record. A certificate fingerprint identifies one issued certificate, not a tenant, user, or installation by itself.
+
+| Scheme | Security and operational properties | Decision |
+| --- | --- | --- |
+| Leaf certificate SHA-256 fingerprint | Exact certificate pin; rotation changes identity and requires an explicit registry update/overlap; straightforward to compute from the verified peer chain | **Selected for prototype** |
+| SPKI/public-key fingerprint | Survives certificate renewal with the same key, but encourages key reuse and does not distinguish certificate validity periods or EKU changes | Rejected for initial prototype |
+| SAN URI installation claim | Human-readable stable identifier only when issuance correctly constrains it; requires CA issuance policy and robust URI parsing, and rotation is still a lifecycle concern | Deferred until issuance infrastructure exists |
+| Subject Common Name | Ambiguous legacy field, unsuitable as a unique authorization key | Prohibited |
+
+Use a fixed lowercase hex encoding of the SHA-256 digest in registry configuration. Reject malformed fingerprints, duplicate mappings and unknown certificate fingerprints. Do not accept arbitrary digest algorithms or normalize identity based on certificate subject text.
+
+### Minimal trusted installation registry
+
+Use a bounded, locally configured read-only registry for the experimental Gateway; no new database or service. Each record contains `installation_id` (UUID), `tenant_ids` (a non-empty set of platform tenant UUIDs associated with the installation), one or more explicitly authorized certificate fingerprints during a planned rotation overlap, and `enabled`. Tenant membership is derived only from this trusted configuration. Duplicate installation IDs, a fingerprint assigned to more than one record, duplicate tenant entries, malformed identifiers, empty identity sets, or invalid configuration prevent Gateway startup. Unknown fingerprint, disabled installation, ambiguous lookup, or registry read/validation failure rejects the connection and fails closed.
+
+The registry authorizes the installation's right to register a tunnel. It does not authenticate an end user, grant a user tenant membership, or authorize a request to a tenant. An installation can be associated with multiple tenants; each browser request still passes through local ingress and existing Keycloak/application authorization. The Gateway may use registry tenant ownership only for later host-to-installation route selection, never to bypass platform authorization.
+
+### Authorization and registration sequence
+
+```mermaid
+sequenceDiagram
+  participant A as Gateway Agent
+  participant G as External Gateway
+  participant R as Local installation registry
+  participant W as WebSocket/Yamux
+  participant H as HTTP forwarding
+  A->>G: TCP + TLS ClientHello
+  G-->>A: Server certificate
+  A->>G: Client certificate + TLS Finished
+  G->>G: Rustls validates chain, validity, EKU; compute verified leaf SHA-256
+  G->>R: Resolve exact certificate fingerprint
+  R-->>G: One enabled installation + trusted tenant set
+  G->>A: Continue only if certificate maps uniquely to enabled installation
+  A->>G: WebSocket upgrade
+  G->>A: WSS established
+  A->>G: Registration preface: protocol version + claimed installation UUID
+  G->>G: Compare claim with registry-derived installation UUID
+  G-->>A: Registration accepted or connection closed
+  G->>W: Create/drive Yamux only after registration accepted
+  W->>H: Publish authorized session ownership
+```
+
+The registry lookup happens after TLS authentication and before WebSocket upgrade. The registration preface is an application-level consistency check, not an identity credential: the certificate lookup remains authoritative, and a missing, malformed, unsupported, or mismatching claim closes WSS. No Yamux driver, tunnel ownership entry, hostname route, or HTTP forwarder is created before the registration check succeeds. The registration preface must be framed and bounded in a later protocol implementation; do not add a custom cryptographic handshake.
+
+Future session ownership stores the immutable registry-derived installation ID, tenant set reference, certificate fingerprint, and physical connection generation. Host routing resolves to a registered installation and then to its current authorized session; request-supplied installation/tenant headers cannot select or replace this context. Generation fencing and atomic session replacement remain later work and are not implied by this design.
+
+Certificate rotation requires an explicit trusted-registry update. For overlap, two fingerprints may temporarily map to the same installation; each fingerprint must still be globally unique. Remove the old fingerprint after the new session is verified and the old certificate is retired. This phase does not define certificate issuance, automated overlap, revocation distribution, or live-session eviction.
