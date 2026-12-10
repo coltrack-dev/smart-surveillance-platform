@@ -1,9 +1,11 @@
-use external_gateway_transport_prototype::ws_stream::{WsByteStream, DEFAULT_BUFFER_CAPACITY};
+use external_gateway_transport_prototype::ws_stream::{
+    websocket_config, WsByteStream, DEFAULT_BUFFER_CAPACITY,
+};
 use external_gateway_transport_prototype::yamux_session::YamuxSession;
 use futures_util::io::{AsyncReadExt, AsyncWriteExt};
 use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio_tungstenite::{accept_async, connect_async};
+use tokio_tungstenite::{accept_async_with_config, connect_async_with_config};
 use yamux::Mode;
 
 #[tokio::test]
@@ -13,9 +15,17 @@ async fn yamux_stream_over_real_websocket() {
         let address = listener.local_addr().unwrap();
         let server_ws = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
-            WsByteStream::new(accept_async(socket).await.unwrap(), DEFAULT_BUFFER_CAPACITY)
+            WsByteStream::new(
+                accept_async_with_config(socket, Some(websocket_config()))
+                    .await
+                    .unwrap(),
+                DEFAULT_BUFFER_CAPACITY,
+            )
         });
-        let (client_ws, _) = connect_async(format!("ws://{address}")).await.unwrap();
+        let (client_ws, _) =
+            connect_async_with_config(format!("ws://{address}"), Some(websocket_config()), false)
+                .await
+                .unwrap();
         let client_ws = WsByteStream::new(client_ws, DEFAULT_BUFFER_CAPACITY);
         let server_ws = server_ws.await.unwrap();
 

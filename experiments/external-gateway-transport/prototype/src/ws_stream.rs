@@ -6,11 +6,28 @@
 
 use futures_util::{io::*, SinkExt, StreamExt};
 use tokio::{io as tokio_io, task::JoinHandle};
-use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
+use tokio_tungstenite::{
+    tungstenite::{protocol::WebSocketConfig, Message},
+    WebSocketStream,
+};
 use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 
 pub const DEFAULT_BUFFER_CAPACITY: usize = 64 * 1024;
-pub const MAX_MESSAGE_SIZE: usize = 1024 * 1024;
+pub const MAX_MESSAGE_SIZE: usize = 64 * 1024;
+pub const MAX_FRAME_SIZE: usize = 64 * 1024;
+pub const MAX_OUTBOUND_BINARY_CHUNK: usize = 64 * 1024;
+pub const WS_WRITE_BUFFER_SIZE: usize = 32 * 1024;
+pub const WS_MAX_WRITE_BUFFER_SIZE: usize = 256 * 1024;
+pub const WS_READ_BUFFER_SIZE: usize = 64 * 1024;
+
+pub fn websocket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .read_buffer_size(WS_READ_BUFFER_SIZE)
+        .write_buffer_size(WS_WRITE_BUFFER_SIZE)
+        .max_write_buffer_size(WS_MAX_WRITE_BUFFER_SIZE)
+        .max_message_size(Some(MAX_MESSAGE_SIZE))
+        .max_frame_size(Some(MAX_FRAME_SIZE))
+}
 
 /// The byte-stream side of a WebSocket connection.
 pub struct WsByteStream {
@@ -53,7 +70,7 @@ impl WsByteStream {
         });
 
         let writer_task = tokio::spawn(async move {
-            let mut buffer = vec![0_u8; capacity.min(MAX_MESSAGE_SIZE)];
+            let mut buffer = vec![0_u8; capacity.min(MAX_OUTBOUND_BINARY_CHUNK)];
             loop {
                 match tokio_io::AsyncReadExt::read(&mut pump_read, &mut buffer).await {
                     Ok(0) | Err(_) => break,

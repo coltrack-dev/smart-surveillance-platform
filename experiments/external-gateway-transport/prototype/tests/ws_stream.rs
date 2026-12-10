@@ -1,16 +1,29 @@
-use external_gateway_transport_prototype::ws_stream::{WsByteStream, DEFAULT_BUFFER_CAPACITY};
+use external_gateway_transport_prototype::ws_stream::{
+    websocket_config, WsByteStream, DEFAULT_BUFFER_CAPACITY, MAX_MESSAGE_SIZE,
+};
 use futures_util::io::{AsyncReadExt, AsyncWriteExt};
+use futures_util::SinkExt;
 use tokio::{net::TcpListener, time::timeout};
-use tokio_tungstenite::{accept_async, connect_async};
+use tokio_tungstenite::{
+    accept_async_with_config, connect_async_with_config, tungstenite::Message,
+};
 
 async fn pair() -> (WsByteStream, WsByteStream) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
         let (socket, _) = listener.accept().await.unwrap();
-        WsByteStream::new(accept_async(socket).await.unwrap(), DEFAULT_BUFFER_CAPACITY)
+        WsByteStream::new(
+            accept_async_with_config(socket, Some(websocket_config()))
+                .await
+                .unwrap(),
+            DEFAULT_BUFFER_CAPACITY,
+        )
     });
-    let (client, _) = connect_async(format!("ws://{address}")).await.unwrap();
+    let (client, _) =
+        connect_async_with_config(format!("ws://{address}"), Some(websocket_config()), false)
+            .await
+            .unwrap();
     let client = WsByteStream::new(client, DEFAULT_BUFFER_CAPACITY);
     (client, server.await.unwrap())
 }
@@ -99,6 +112,77 @@ async fn websocket_close_produces_eof() {
         drop(a);
         let mut byte = [0; 1];
         assert_eq!(b.read(&mut byte).await.unwrap(), 0);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn ws_limit_01_large_stream_payload_uses_multiple_bounded_messages() {
+    timeout(std::time::Duration::from_secs(5), async {
+        let config = websocket_config();
+        assert_eq!(config.max_message_size, Some(MAX_MESSAGE_SIZE));
+        let (mut sender, mut receiver) = pair().await;
+        let payload: Vec<u8> = (0..MAX_MESSAGE_SIZE * 3 + 17)
+            .map(|i| (i % 239) as u8)
+            .collect();
+        let expected = payload.clone();
+        let writer = tokio::spawn(async move {
+            sender.write_all(&payload).await.unwrap();
+            sender
+        });
+        let mut got = vec![0; expected.len()];
+        receiver.read_exact(&mut got).await.unwrap();
+        let _sender = writer.await.unwrap();
+        assert_eq!(got, expected);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn ws_limit_02_rejects_oversized_inbound_message() {
+    timeout(std::time::Duration::from_secs(4), async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut peer_config = websocket_config();
+            peer_config.max_message_size = Some(MAX_MESSAGE_SIZE + 1);
+            peer_config.max_frame_size = Some(MAX_MESSAGE_SIZE + 1);
+            let mut ws = accept_async_with_config(socket, Some(peer_config))
+                .await
+                .unwrap();
+            ws.send(Message::Binary(vec![7; MAX_MESSAGE_SIZE + 1].into()))
+                .await
+                .unwrap();
+        });
+        let (ws, _) =
+            connect_async_with_config(format!("ws://{address}"), Some(websocket_config()), false)
+                .await
+                .unwrap();
+        let mut stream = WsByteStream::new(ws, DEFAULT_BUFFER_CAPACITY);
+        let mut byte = [0];
+        assert_eq!(stream.read(&mut byte).await.unwrap(), 0);
+        peer.await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn ws_limit_03_accepts_boundary_sized_binary_message() {
+    timeout(std::time::Duration::from_secs(4), async {
+        let (mut sender, mut receiver) = pair().await;
+        let payload = vec![0xa5; MAX_MESSAGE_SIZE];
+        let writer = tokio::spawn(async move {
+            sender.write_all(&payload).await.unwrap();
+            sender
+        });
+        let mut got = vec![0; MAX_MESSAGE_SIZE];
+        receiver.read_exact(&mut got).await.unwrap();
+        let _sender = writer.await.unwrap();
+        assert_eq!(got, vec![0xa5; MAX_MESSAGE_SIZE]);
     })
     .await
     .unwrap();
