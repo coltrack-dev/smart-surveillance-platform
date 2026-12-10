@@ -1,9 +1,12 @@
+mod common;
+
 use bytes::Bytes;
+use common::abortable_tcp_proxy::AbortableTcpProxy;
 use external_gateway_transport_prototype::{
-    forwarding::{ForwardResult, TcpForwarder},
-    http_gateway::HttpGateway,
-    ws_stream::{websocket_config, WsByteStream, DEFAULT_BUFFER_CAPACITY},
-    yamux_session::YamuxSession,
+    forwarding::{ForwardResult, ForwarderObserver, TcpForwarder},
+    http_gateway::{HttpGateway, HttpTaskObserver},
+    ws_stream::{websocket_config, WsByteStream, WsTaskObserver, DEFAULT_BUFFER_CAPACITY},
+    yamux_session::{YamuxSession, YamuxSessionObserver},
 };
 use http::{Request, StatusCode};
 use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, StreamBody};
@@ -145,7 +148,45 @@ async fn verify_stream(body: &mut Incoming, seed: u8) -> usize {
     received
 }
 
-async fn platform_pair() -> (YamuxSession, YamuxSession) {
+async fn read_verified_prefix(body: &mut Incoming, min_bytes: usize, seed: u8) -> usize {
+    let mut received = 0;
+    while received < min_bytes {
+        let frame = body
+            .frame()
+            .await
+            .expect("body ended before prefix")
+            .unwrap();
+        let data = frame.into_data().expect("expected data frame");
+        verify_pattern(&data, received, seed);
+        received += data.len();
+    }
+    received
+}
+
+async fn drain_after_tunnel_failure(
+    body: &mut Incoming,
+    mut received: usize,
+    seed: u8,
+) -> (usize, bool) {
+    let mut body_error = false;
+    while let Some(frame) = body.frame().await {
+        match frame {
+            Ok(frame) => {
+                if let Ok(data) = frame.into_data() {
+                    verify_pattern(&data, received, seed);
+                    received += data.len();
+                }
+            }
+            Err(_) => {
+                body_error = true;
+                break;
+            }
+        }
+    }
+    (received, body_error)
+}
+
+async fn platform_pair_observed() -> (YamuxSession, YamuxSession, WsTaskObserver, WsTaskObserver) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let accept = tokio::spawn(async move {
@@ -161,14 +202,180 @@ async fn platform_pair() -> (YamuxSession, YamuxSession) {
         connect_async_with_config(format!("ws://{address}"), Some(websocket_config()), false)
             .await
             .unwrap();
-    let agent_io = accept.await.unwrap();
+    let gateway_ws = WsByteStream::new(socket, DEFAULT_BUFFER_CAPACITY);
+    let agent_ws = accept.await.unwrap();
+    let gateway_pumps = gateway_ws.task_observer();
+    let agent_pumps = agent_ws.task_observer();
     (
-        YamuxSession::new(
-            WsByteStream::new(socket, DEFAULT_BUFFER_CAPACITY),
-            Mode::Client,
-        ),
-        YamuxSession::new(agent_io, Mode::Server),
+        YamuxSession::new(gateway_ws, Mode::Client),
+        YamuxSession::new(agent_ws, Mode::Server),
+        gateway_pumps,
+        agent_pumps,
     )
+}
+
+async fn platform_pair() -> (YamuxSession, YamuxSession) {
+    let (gateway, agent, _, _) = platform_pair_observed().await;
+    (gateway, agent)
+}
+
+async fn platform_pair_through_proxy() -> (
+    YamuxSession,
+    YamuxSession,
+    AbortableTcpProxy,
+    WsTaskObserver,
+    WsTaskObserver,
+) {
+    let backend_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let backend_address = backend_listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (socket, _) = backend_listener.accept().await.unwrap();
+        WsByteStream::new(
+            accept_async_with_config(socket, Some(websocket_config()))
+                .await
+                .unwrap(),
+            DEFAULT_BUFFER_CAPACITY,
+        )
+    });
+    let (proxy_address, proxy) = AbortableTcpProxy::start(backend_address).await;
+    let (socket, _) = connect_async_with_config(
+        format!("ws://{proxy_address}"),
+        Some(websocket_config()),
+        false,
+    )
+    .await
+    .unwrap();
+    let gateway_ws = WsByteStream::new(socket, DEFAULT_BUFFER_CAPACITY);
+    let agent_ws = server.await.unwrap();
+    let agent_pumps = agent_ws.task_observer();
+    let gateway_pumps = gateway_ws.task_observer();
+    (
+        YamuxSession::new(agent_ws, Mode::Server),
+        YamuxSession::new(gateway_ws, Mode::Client),
+        proxy,
+        agent_pumps,
+        gateway_pumps,
+    )
+}
+
+struct StartedGateway {
+    address: SocketAddr,
+    events: mpsc::Receiver<ForwardResult>,
+    http_tasks: HttpTaskObserver,
+    forwarder_tasks: ForwarderObserver,
+    forwarder_task: tokio::task::JoinHandle<()>,
+    gateway_task: tokio::task::JoinHandle<()>,
+    session_observers: Option<(YamuxSessionObserver, YamuxSessionObserver)>,
+    tunnel_proxy: Option<AbortableTcpProxy>,
+    ws_pumps: Option<(WsTaskObserver, WsTaskObserver)>,
+}
+
+impl StartedGateway {
+    async fn stop_after_requests(&mut self) {
+        self.gateway_task.abort();
+        let gateway_result = tokio::time::timeout(Duration::from_secs(2), &mut self.gateway_task)
+            .await
+            .expect("HTTP Gateway task did not stop")
+            .expect_err("HTTP Gateway listener unexpectedly returned normally");
+        assert!(gateway_result.is_cancelled());
+
+        if let Some((agent, gateway)) = &mut self.session_observers {
+            tokio::time::timeout(Duration::from_secs(2), gateway.wait_terminated())
+                .await
+                .expect("Gateway Yamux driver did not terminate");
+            tokio::time::timeout(Duration::from_secs(2), agent.wait_terminated())
+                .await
+                .expect("Agent Yamux driver did not terminate");
+        }
+        if let Some((agent, gateway)) = &mut self.ws_pumps {
+            tokio::time::timeout(Duration::from_secs(2), agent.clone().wait_terminated())
+                .await
+                .expect("Agent WebSocket pumps did not terminate");
+            tokio::time::timeout(Duration::from_secs(2), gateway.clone().wait_terminated())
+                .await
+                .expect("Gateway WebSocket pumps did not terminate");
+        }
+        tokio::time::timeout(Duration::from_secs(2), self.forwarder_tasks.wait_stopped())
+            .await
+            .expect("TcpForwarder serve loop did not stop after session closure");
+        tokio::time::timeout(Duration::from_secs(2), &mut self.forwarder_task)
+            .await
+            .expect("TcpForwarder task did not terminate")
+            .expect("TcpForwarder task panicked");
+    }
+}
+
+async fn run_gateway_sessions(
+    upstream: SocketAddr,
+    host: String,
+    event_capacity: usize,
+    agent: YamuxSession,
+    gateway: YamuxSession,
+    tunnel_proxy: Option<AbortableTcpProxy>,
+    ws_pumps: Option<(WsTaskObserver, WsTaskObserver)>,
+    session_observers: Option<(YamuxSessionObserver, YamuxSessionObserver)>,
+) -> StartedGateway {
+    let session_observers =
+        session_observers.unwrap_or_else(|| (agent.observer(), gateway.observer()));
+    let forwarder = TcpForwarder::new(upstream);
+    let forwarder_tasks = forwarder.observer();
+    let (events_tx, events) = mpsc::channel(event_capacity);
+    let forwarder_task = tokio::spawn(forwarder.serve(agent, events_tx));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let proxy = HttpGateway::new(host).unwrap();
+    let http_tasks = proxy.task_observer();
+    let gateway_task = tokio::spawn(async move { proxy.serve(listener, gateway).await.unwrap() });
+    StartedGateway {
+        address,
+        events,
+        http_tasks,
+        forwarder_tasks,
+        forwarder_task,
+        gateway_task,
+        tunnel_proxy,
+        ws_pumps,
+        session_observers: Some(session_observers),
+    }
+}
+
+async fn start_gateway_with_lifecycle(
+    upstream: SocketAddr,
+    host: String,
+    event_capacity: usize,
+) -> StartedGateway {
+    let (gateway, agent, gateway_pumps, agent_pumps) = platform_pair_observed().await;
+    run_gateway_sessions(
+        upstream,
+        host,
+        event_capacity,
+        agent,
+        gateway,
+        None,
+        Some((agent_pumps, gateway_pumps)),
+        None,
+    )
+    .await
+}
+
+async fn start_gateway_with_tunnel_proxy(
+    upstream: SocketAddr,
+    host: String,
+    event_capacity: usize,
+) -> StartedGateway {
+    let (agent, gateway, proxy, agent_pumps, gateway_pumps) = platform_pair_through_proxy().await;
+    let session_observers = (agent.observer(), gateway.observer());
+    run_gateway_sessions(
+        upstream,
+        host,
+        event_capacity,
+        agent,
+        gateway,
+        Some(proxy),
+        Some((agent_pumps, gateway_pumps)),
+        Some(session_observers),
+    )
+    .await
 }
 
 async fn start_gateway(
@@ -310,6 +517,127 @@ async fn serve_upload_upstream(listener: TcpListener, first_chunk: oneshot::Send
             let _ = hyper::server::conn::http1::Builder::new()
                 .serve_connection(TokioIo::new(socket), service)
                 .await;
+        });
+    }
+}
+
+async fn serve_cancel_upload_upstream(
+    listener: TcpListener,
+    first_chunk: oneshot::Sender<()>,
+    body_ended: oneshot::Sender<()>,
+) {
+    let first_chunk = std::sync::Arc::new(Mutex::new(Some(first_chunk)));
+    let body_ended = std::sync::Arc::new(Mutex::new(Some(body_ended)));
+    loop {
+        let (socket, _) = listener.accept().await.unwrap();
+        let first_chunk = first_chunk.clone();
+        let body_ended = body_ended.clone();
+        tokio::spawn(async move {
+            let service = service_fn(move |request: Request<Incoming>| {
+                let first_chunk = first_chunk.clone();
+                let body_ended = body_ended.clone();
+                async move {
+                    if request.uri().path() == "/cancel-upload" {
+                        let mut body = request.into_body();
+                        let mut received = 0usize;
+                        while let Some(frame) = body.frame().await {
+                            match frame {
+                                Ok(frame) => {
+                                    if let Ok(data) = frame.into_data() {
+                                        verify_pattern(&data, received, TEST_BODY_SEED);
+                                        received += data.len();
+                                        if received >= STREAM_CHUNK_BYTES {
+                                            if let Some(signal) = first_chunk.lock().await.take() {
+                                                let _ = signal.send(());
+                                            }
+                                        }
+                                    }
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        if let Some(signal) = body_ended.lock().await.take() {
+                            let _ = signal.send(());
+                        }
+                        return Ok::<_, Infallible>(
+                            hyper::Response::builder()
+                                .status(StatusCode::BAD_REQUEST)
+                                .body(full_body(Bytes::from_static(b"upload interrupted")))
+                                .unwrap(),
+                        );
+                    }
+                    let path = request.uri().path().to_owned();
+                    let _ = request.into_body().collect().await;
+                    Ok::<_, Infallible>(
+                        hyper::Response::builder()
+                            .status(StatusCode::OK)
+                            .body(full_body(Bytes::from(path)))
+                            .unwrap(),
+                    )
+                }
+            });
+            let _ = hyper::server::conn::http1::Builder::new()
+                .serve_connection(TokioIo::new(socket), service)
+                .await;
+        });
+    }
+}
+
+async fn serve_partial_http_upstream(
+    listener: TcpListener,
+    initial_written: oneshot::Sender<()>,
+    close_after_initial: oneshot::Receiver<()>,
+) {
+    let initial_written = std::sync::Arc::new(Mutex::new(Some(initial_written)));
+    let close_after_initial = std::sync::Arc::new(Mutex::new(Some(close_after_initial)));
+    loop {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let initial_written = initial_written.clone();
+        let close_after_initial = close_after_initial.clone();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut request_head = Vec::with_capacity(1024);
+            let mut byte = [0u8; 1];
+            while request_head.len() < 8192 && !request_head.ends_with(b"\r\n\r\n") {
+                if socket.read_exact(&mut byte).await.is_err() {
+                    return;
+                }
+                request_head.push(byte[0]);
+            }
+            let request_line = String::from_utf8_lossy(&request_head);
+            let target = request_line
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("/")
+                .to_owned();
+            if target == "/truncated" {
+                let mut initial = vec![0; STREAM_CHUNK_BYTES];
+                fill_pattern(&mut initial, 0, TEST_BODY_SEED);
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    1024 * 1024
+                );
+                if socket.write_all(header.as_bytes()).await.is_err()
+                    || socket.write_all(&initial).await.is_err()
+                {
+                    return;
+                }
+                if let Some(signal) = initial_written.lock().await.take() {
+                    let _ = signal.send(());
+                }
+                if let Some(wait) = close_after_initial.lock().await.take() {
+                    let _ = wait.await;
+                }
+                drop(socket);
+                return;
+            }
+            let body = target.as_bytes();
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = socket.write_all(header.as_bytes()).await;
+            let _ = socket.write_all(body).await;
         });
     }
 }
@@ -771,4 +1099,410 @@ async fn http_08_slow_http_reader_does_not_block_other_requests() {
     })
     .await
     .expect("HTTP-08 timed out");
+}
+
+#[tokio::test]
+async fn http_09_client_cancellation_releases_stream_and_preserves_other_requests() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_address = upstream.local_addr().unwrap();
+        let (progress_tx, _) = watch::channel(BodyProgress::default());
+        tokio::spawn(serve_progress_upstream(upstream, progress_tx));
+        // A one-slot event queue is deliberately left unread. Forwarder event
+        // reporting must not stop stream cleanup or admission of later requests.
+        let mut service =
+            start_gateway_with_lifecycle(upstream_address, format!("{upstream_address}"), 1).await;
+
+        let (mut sender, driver) = client_sender(service.address).await;
+        let response = sender
+            .send_request(request(http::Method::GET, "/slow-response", b""))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let (_, mut body) = response.into_parts();
+        let prefix = read_verified_prefix(&mut body, STREAM_CHUNK_BYTES, TEST_BODY_SEED).await;
+        let task_state = tokio::time::timeout(
+            Duration::from_secs(3),
+            service.http_tasks.wait_for_upstream_http_tasks(1),
+        )
+        .await
+        .expect("upstream HTTP driver was not observed");
+        assert_eq!(task_state.yamux_streams, 1);
+        let forwarding = tokio::time::timeout(
+            Duration::from_secs(3),
+            service.forwarder_tasks.wait_for_active(1),
+        )
+        .await
+        .expect("Agent forwarding task was not observed");
+        assert_eq!(forwarding.active_stream_tasks, 1);
+
+        driver.abort();
+        assert!(driver.await.unwrap_err().is_cancelled());
+        drop(body);
+        drop(sender);
+        tokio::time::timeout(Duration::from_secs(5), service.http_tasks.wait_quiescent())
+            .await
+            .expect("Gateway or upstream Hyper task survived client cancellation");
+        tokio::time::timeout(Duration::from_secs(5), service.forwarder_tasks.wait_idle())
+            .await
+            .expect("Agent forwarding task survived client cancellation");
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            service.forwarder_tasks.wait_for_reported_completions(1),
+        )
+        .await
+        .expect("cancelled forwarding result was not reported");
+        assert_eq!(service.events.capacity(), 0);
+
+        let mut controls = futures_util::stream::FuturesUnordered::new();
+        for id in 0..10 {
+            let address = service.address;
+            controls.push(async move {
+                let path = format!("/cancel-control/{id}");
+                let (status, _, response) = call(
+                    address,
+                    Request::builder()
+                        .method(http::Method::GET)
+                        .uri(&path)
+                        .body(Full::new(Bytes::new()))
+                        .unwrap(),
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK);
+                assert_eq!(response, path);
+            });
+        }
+        use futures_util::StreamExt;
+        while controls.next().await.is_some() {}
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            service.forwarder_tasks.wait_for_reported_completions(11),
+        )
+        .await
+        .expect("control forwarding results were not reported");
+        assert_eq!(
+            service.events.capacity(),
+            0,
+            "the bounded completion-event queue should contain an unconsumed result"
+        );
+        let (status, _, response) = call(
+            service.address,
+            Request::builder()
+                .method(http::Method::GET)
+                .uri("/event-queue-still-progresses")
+                .body(Full::new(Bytes::new()))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(response, "/event-queue-still-progresses");
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            service.forwarder_tasks.wait_for_reported_completions(12),
+        )
+        .await
+        .expect("forwarding loop stopped reporting after its event queue filled");
+        tokio::time::timeout(Duration::from_secs(5), service.http_tasks.wait_quiescent())
+            .await
+            .expect("control request Hyper tasks did not finish");
+        tokio::time::timeout(Duration::from_secs(5), service.forwarder_tasks.wait_idle())
+            .await
+            .expect("control request forwarding tasks did not finish");
+        service.stop_after_requests().await;
+        eprintln!("HTTP-09 cancelled response after {prefix} bytes; 10 control requests passed");
+    })
+    .await
+    .expect("HTTP-09 timed out");
+}
+
+#[tokio::test]
+async fn http_10_client_cancellation_during_upload_releases_resources() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_address = upstream.local_addr().unwrap();
+        let (first_chunk_tx, first_chunk_rx) = oneshot::channel();
+        let (body_ended_tx, body_ended_rx) = oneshot::channel();
+        tokio::spawn(serve_cancel_upload_upstream(
+            upstream,
+            first_chunk_tx,
+            body_ended_tx,
+        ));
+        let mut service =
+            start_gateway_with_lifecycle(upstream_address, format!("{upstream_address}"), 1).await;
+        let (mut sender, driver) = streaming_client_sender(service.address).await;
+        let (release_tx, release_rx) = oneshot::channel();
+        let (generated_tx, mut generated_rx) = oneshot::channel();
+        let request = Request::builder()
+            .method(http::Method::POST)
+            .uri("/cancel-upload")
+            .header("content-length", LARGE_REQUEST_BYTES)
+            .body(gated_pattern_body(
+                LARGE_REQUEST_BYTES,
+                TEST_BODY_SEED,
+                release_rx,
+                generated_tx,
+            ))
+            .unwrap();
+        let send = tokio::spawn(async move { sender.send_request(request).await });
+
+        tokio::time::timeout(Duration::from_secs(5), first_chunk_rx)
+            .await
+            .expect("upstream did not receive upload data")
+            .unwrap();
+        assert!(matches!(
+            generated_rx.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        let task_state = tokio::time::timeout(
+            Duration::from_secs(3),
+            service.http_tasks.wait_for_upstream_http_tasks(1),
+        )
+        .await
+        .expect("upstream Hyper request task was not observed");
+        assert_eq!(task_state.yamux_streams, 1);
+        assert_eq!(
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                service.forwarder_tasks.wait_for_active(1)
+            )
+            .await
+            .unwrap()
+            .active_stream_tasks,
+            1
+        );
+
+        driver.abort();
+        assert!(driver.await.unwrap_err().is_cancelled());
+        drop(release_tx);
+        let send_result = tokio::time::timeout(Duration::from_secs(3), send)
+            .await
+            .expect("pending HTTP upload did not terminate after client disconnect")
+            .expect("HTTP send task panicked");
+        assert!(
+            send_result.is_err(),
+            "cancelled upload unexpectedly succeeded"
+        );
+        tokio::time::timeout(Duration::from_secs(5), body_ended_rx)
+            .await
+            .expect("upstream request reader did not observe client disconnect")
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), service.http_tasks.wait_quiescent())
+            .await
+            .expect("HTTP request processing tasks survived upload cancellation");
+        tokio::time::timeout(Duration::from_secs(5), service.forwarder_tasks.wait_idle())
+            .await
+            .expect("Agent forwarding task survived upload cancellation");
+
+        let (status, _, body) = call(
+            service.address,
+            Request::builder()
+                .method(http::Method::GET)
+                .uri("/after-upload-cancel")
+                .body(Full::new(Bytes::new()))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, "/after-upload-cancel");
+        service.stop_after_requests().await;
+        eprintln!("HTTP-10 cancelled upload before the {LARGE_REQUEST_BYTES}-byte body completed");
+    })
+    .await
+    .expect("HTTP-10 timed out");
+}
+
+#[tokio::test]
+async fn http_11_upstream_disconnect_keeps_committed_status_and_reports_truncation() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_address = upstream.local_addr().unwrap();
+        let (initial_written_tx, initial_written_rx) = oneshot::channel();
+        let (close_tx, close_rx) = oneshot::channel();
+        tokio::spawn(serve_partial_http_upstream(
+            upstream,
+            initial_written_tx,
+            close_rx,
+        ));
+        let mut service =
+            start_gateway_with_lifecycle(upstream_address, format!("{upstream_address}"), 8).await;
+        let (mut sender, driver) = client_sender(service.address).await;
+        let response = sender
+            .send_request(request(http::Method::GET, "/truncated", b""))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["content-length"], "1048576");
+        let (_, mut body) = response.into_parts();
+        let prefix = read_verified_prefix(&mut body, STREAM_CHUNK_BYTES, TEST_BODY_SEED).await;
+        tokio::time::timeout(Duration::from_secs(3), initial_written_rx)
+            .await
+            .expect("upstream did not write the initial response fragment")
+            .unwrap();
+        close_tx.send(()).unwrap();
+
+        let (received, body_error) = tokio::time::timeout(
+            Duration::from_secs(5),
+            drain_after_tunnel_failure(&mut body, prefix, TEST_BODY_SEED),
+        )
+        .await
+        .expect("truncated upstream body remained pending");
+        assert!(received < 1024 * 1024);
+        assert!(
+            body_error || received < 1024 * 1024,
+            "truncated response was reported as a complete successful body"
+        );
+        drop(sender);
+        let _client_connection_result = tokio::time::timeout(Duration::from_secs(3), driver)
+            .await
+            .expect("client HTTP connection task did not terminate")
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), service.http_tasks.wait_quiescent())
+            .await
+            .expect("Hyper tasks survived upstream disconnect");
+        tokio::time::timeout(Duration::from_secs(5), service.forwarder_tasks.wait_idle())
+            .await
+            .expect("Agent forwarding task survived upstream disconnect");
+
+        let (status, _, response) = call(
+            service.address,
+            Request::builder()
+                .method(http::Method::GET)
+                .uri("/after-upstream-disconnect")
+                .body(Full::new(Bytes::new()))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(response, "/after-upstream-disconnect");
+        service.stop_after_requests().await;
+        eprintln!("HTTP-11 kept committed 200 status and observed {received} of 1048576 bytes");
+    })
+    .await
+    .expect("HTTP-11 timed out");
+}
+
+#[tokio::test]
+async fn http_12_physical_tunnel_loss_terminates_http_streams_and_rejects_new_requests() {
+    tokio::time::timeout(Duration::from_secs(35), async {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_address = upstream.local_addr().unwrap();
+        let (progress_tx, _) = watch::channel(BodyProgress::default());
+        tokio::spawn(serve_progress_upstream(upstream, progress_tx));
+        let mut service = start_gateway_with_tunnel_proxy(
+            upstream_address,
+            format!("{upstream_address}"),
+            8,
+        )
+        .await;
+
+        let (mut sender_a, driver_a) = client_sender(service.address).await;
+        let response_a = sender_a
+            .send_request(request(http::Method::GET, "/slow-response", b""))
+            .await
+            .unwrap();
+        assert_eq!(response_a.status(), StatusCode::OK);
+        let (_, mut body_a) = response_a.into_parts();
+        let prefix_a = read_verified_prefix(&mut body_a, STREAM_CHUNK_BYTES, TEST_BODY_SEED).await;
+
+        let (mut sender_b, driver_b) = client_sender(service.address).await;
+        let response_b = sender_b
+            .send_request(request(http::Method::GET, "/slow-response", b""))
+            .await
+            .unwrap();
+        assert_eq!(response_b.status(), StatusCode::OK);
+        let (_, mut body_b) = response_b.into_parts();
+        let prefix_b = read_verified_prefix(&mut body_b, STREAM_CHUNK_BYTES, TEST_BODY_SEED).await;
+
+        tokio::time::timeout(
+            Duration::from_secs(4),
+            service.http_tasks.wait_for_upstream_http_tasks(2),
+        )
+        .await
+        .expect("both upstream Hyper tasks were not observed");
+        tokio::time::timeout(
+            Duration::from_secs(4),
+            service.http_tasks.wait_for_yamux_streams(2),
+        )
+        .await
+        .expect("both active Yamux streams were not observed");
+        tokio::time::timeout(Duration::from_secs(4), service.forwarder_tasks.wait_for_active(2))
+            .await
+            .expect("both Agent forwarding tasks were not observed");
+
+        service
+            .tunnel_proxy
+            .take()
+            .expect("HTTP-12 tunnel proxy missing")
+            .abort_and_wait()
+            .await;
+        let ((received_a, error_a), (received_b, error_b)) = tokio::time::timeout(
+            Duration::from_secs(8),
+            async {
+                tokio::join!(
+                    drain_after_tunnel_failure(&mut body_a, prefix_a, TEST_BODY_SEED),
+                    drain_after_tunnel_failure(&mut body_b, prefix_b, TEST_BODY_SEED),
+                )
+            },
+        )
+        .await
+        .expect("HTTP bodies remained pending after physical tunnel loss");
+        assert!(received_a < LARGE_RESPONSE_BYTES);
+        assert!(received_b < LARGE_RESPONSE_BYTES);
+        assert!(error_a || received_a < LARGE_RESPONSE_BYTES);
+        assert!(error_b || received_b < LARGE_RESPONSE_BYTES);
+        drop(sender_a);
+        drop(sender_b);
+        let _ = tokio::time::timeout(Duration::from_secs(3), driver_a)
+            .await
+            .expect("first client Hyper task did not terminate")
+            .unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(3), driver_b)
+            .await
+            .expect("second client Hyper task did not terminate")
+            .unwrap();
+
+        let (agent_session, gateway_session) = service.session_observers.as_mut().unwrap();
+        for observer in [agent_session, gateway_session] {
+            tokio::time::timeout(Duration::from_secs(4), observer.wait_terminated())
+                .await
+                .expect("Yamux session driver did not terminate after tunnel loss");
+        }
+        if let Some((agent, gateway)) = &mut service.ws_pumps {
+            tokio::time::timeout(Duration::from_secs(4), agent.clone().wait_terminated())
+                .await
+                .expect("Agent WebSocket pumps did not terminate");
+            tokio::time::timeout(Duration::from_secs(4), gateway.clone().wait_terminated())
+                .await
+                .expect("Gateway WebSocket pumps did not terminate");
+        }
+        tokio::time::timeout(Duration::from_secs(4), service.forwarder_tasks.wait_stopped())
+            .await
+            .expect("Agent forwarding loop did not terminate after session loss");
+        tokio::time::timeout(Duration::from_secs(4), service.http_tasks.wait_quiescent())
+            .await
+            .expect("HTTP/Hyper tasks or Yamux stream permits remained after tunnel loss");
+
+        let (status, _, body) = tokio::time::timeout(
+            Duration::from_secs(2),
+            call(
+                service.address,
+                Request::builder()
+                    .method(http::Method::GET)
+                    .uri("/after-tunnel-loss")
+                    .body(Full::new(Bytes::new()))
+                    .unwrap(),
+            ),
+        )
+        .await
+        .expect("request to terminated tunnel did not fail promptly");
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(body, "gateway tunnel unavailable\n");
+        service.stop_after_requests().await;
+        eprintln!(
+            "HTTP-12 terminated streams after {} and {} buffered bytes; subsequent request returned 502",
+            received_a, received_b
+        );
+    })
+    .await
+    .expect("HTTP-12 timed out");
 }

@@ -60,6 +60,19 @@ pub struct YamuxSession {
     driver_terminated: watch::Receiver<bool>,
 }
 
+#[derive(Clone)]
+pub struct YamuxSessionObserver(watch::Receiver<bool>);
+
+impl YamuxSessionObserver {
+    pub async fn wait_terminated(&mut self) {
+        while !*self.0.borrow() {
+            if self.0.changed().await.is_err() {
+                break;
+            }
+        }
+    }
+}
+
 impl YamuxSession {
     pub fn new<T>(io: T, mode: Mode) -> Self
     where
@@ -190,12 +203,11 @@ impl YamuxSession {
     }
 
     pub async fn wait_terminated(&self) {
-        let mut terminated = self.driver_terminated.clone();
-        while !*terminated.borrow() {
-            if terminated.changed().await.is_err() {
-                break;
-            }
-        }
+        self.observer().wait_terminated().await;
+    }
+
+    pub fn observer(&self) -> YamuxSessionObserver {
+        YamuxSessionObserver(self.driver_terminated.clone())
     }
 
     pub fn available_stream_permits(&self) -> usize {

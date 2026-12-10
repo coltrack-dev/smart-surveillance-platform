@@ -9,7 +9,7 @@ use hyper_util::rt::TokioIo;
 use std::{collections::HashSet, convert::Infallible, error::Error, sync::Arc, time::Duration};
 use tokio::{
     net::TcpListener,
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, watch},
     task::{JoinHandle, JoinSet},
     time::timeout,
 };
@@ -21,6 +21,86 @@ pub const YAMUX_OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 pub const UPSTREAM_RESPONSE_HEADERS_TIMEOUT: Duration = Duration::from_secs(10);
 type BoxError = Box<dyn Error + Send + Sync>;
 type GatewayBody = UnsyncBoxBody<Bytes, BoxError>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HttpTaskState {
+    pub gateway_connections: usize,
+    pub upstream_http_tasks: usize,
+    pub yamux_streams: usize,
+}
+
+#[derive(Clone)]
+pub struct HttpTaskObserver(watch::Receiver<HttpTaskState>);
+
+impl HttpTaskObserver {
+    pub async fn wait_for_upstream_http_tasks(&mut self, min_count: usize) -> HttpTaskState {
+        self.wait_for(|state| state.upstream_http_tasks >= min_count)
+            .await
+    }
+
+    pub async fn wait_for_yamux_streams(&mut self, min_count: usize) -> HttpTaskState {
+        self.wait_for(|state| state.yamux_streams >= min_count)
+            .await
+    }
+
+    pub async fn wait_quiescent(&mut self) -> HttpTaskState {
+        self.wait_for(|state| {
+            state.gateway_connections == 0
+                && state.upstream_http_tasks == 0
+                && state.yamux_streams == 0
+        })
+        .await
+    }
+
+    async fn wait_for(&mut self, predicate: impl Fn(HttpTaskState) -> bool) -> HttpTaskState {
+        loop {
+            let state = *self.0.borrow_and_update();
+            if predicate(state) {
+                return state;
+            }
+            self.0.changed().await.expect("HTTP task observer closed");
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum HttpTaskKind {
+    GatewayConnection,
+    UpstreamHttp,
+    YamuxStream,
+}
+
+struct HttpTaskGuard {
+    state: watch::Sender<HttpTaskState>,
+    kind: HttpTaskKind,
+}
+
+impl HttpTaskGuard {
+    fn new(state: watch::Sender<HttpTaskState>, kind: HttpTaskKind) -> Self {
+        state.send_modify(|counts| adjust_http_task_count(counts, kind, true));
+        Self { state, kind }
+    }
+}
+
+impl Drop for HttpTaskGuard {
+    fn drop(&mut self) {
+        self.state
+            .send_modify(|counts| adjust_http_task_count(counts, self.kind, false));
+    }
+}
+
+fn adjust_http_task_count(state: &mut HttpTaskState, kind: HttpTaskKind, add: bool) {
+    let count = match kind {
+        HttpTaskKind::GatewayConnection => &mut state.gateway_connections,
+        HttpTaskKind::UpstreamHttp => &mut state.upstream_http_tasks,
+        HttpTaskKind::YamuxStream => &mut state.yamux_streams,
+    };
+    if add {
+        *count += 1;
+    } else {
+        *count -= 1;
+    }
+}
 
 struct StreamRequest(oneshot::Sender<Result<ManagedStream, &'static str>>);
 
@@ -42,15 +122,22 @@ impl StreamBroker {
 /// task which retains exclusive ownership of the non-Sync YamuxSession.
 pub struct HttpGateway {
     upstream_host: HeaderValue,
+    task_state: watch::Sender<HttpTaskState>,
 }
 
 impl HttpGateway {
     /// `upstream_host` is configured by the operator and replaces every client
     /// supplied Host header. It must be an HTTP authority, without a scheme.
     pub fn new(upstream_host: impl AsRef<str>) -> Result<Self, http::header::InvalidHeaderValue> {
+        let (task_state, _) = watch::channel(HttpTaskState::default());
         Ok(Self {
             upstream_host: HeaderValue::from_str(upstream_host.as_ref())?,
+            task_state,
         })
+    }
+
+    pub fn task_observer(&self) -> HttpTaskObserver {
+        HttpTaskObserver(self.task_state.subscribe())
     }
 
     /// Serve HTTP only on a loopback listener. The session is retained by this
@@ -67,6 +154,7 @@ impl HttpGateway {
         let (stream_tx, mut stream_rx) = mpsc::channel::<StreamRequest>(MAX_PENDING_HTTP_STREAMS);
         let broker = StreamBroker(stream_tx);
         let upstream_host = Arc::new(self.upstream_host);
+        let task_state = self.task_state;
         let mut clients = JoinSet::new();
 
         loop {
@@ -75,9 +163,11 @@ impl HttpGateway {
                     let (socket, _) = accepted?;
                     let broker = broker.clone();
                     let upstream_host = upstream_host.clone();
+                    let task_state = task_state.clone();
                     clients.spawn(async move {
+                        let _connection_guard = HttpTaskGuard::new(task_state.clone(), HttpTaskKind::GatewayConnection);
                         let service = service_fn(move |request| {
-                            proxy_request(request, broker.clone(), upstream_host.clone())
+                            proxy_request(request, broker.clone(), upstream_host.clone(), task_state.clone())
                         });
                         let connection = hyper::server::conn::http1::Builder::new()
                             .serve_connection(TokioIo::new(socket), service);
@@ -108,6 +198,7 @@ async fn proxy_request(
     mut request: Request<Incoming>,
     broker: StreamBroker,
     upstream_host: Arc<HeaderValue>,
+    task_state: watch::Sender<HttpTaskState>,
 ) -> Result<Response<GatewayBody>, Infallible> {
     if reject_request(&request) {
         return Ok(error_response(
@@ -146,7 +237,7 @@ async fn proxy_request(
             ));
         }
     };
-    match upstream_request(stream, request).await {
+    match upstream_request(stream, request, task_state).await {
         Ok(response) => Ok(response),
         Err(()) => Ok(error_response(
             StatusCode::BAD_GATEWAY,
@@ -203,7 +294,9 @@ fn filter_hop_by_hop(headers: &mut HeaderMap) {
 async fn upstream_request(
     stream: ManagedStream,
     request: Request<Incoming>,
+    task_state: watch::Sender<HttpTaskState>,
 ) -> Result<Response<GatewayBody>, ()> {
+    let stream_guard = HttpTaskGuard::new(task_state.clone(), HttpTaskKind::YamuxStream);
     let io = TokioIo::new(stream.compat());
     let (mut sender, connection) = timeout(
         UPSTREAM_RESPONSE_HEADERS_TIMEOUT,
@@ -212,7 +305,10 @@ async fn upstream_request(
     .await
     .map_err(|_| ())?
     .map_err(|_| ())?;
+    let upstream_guard = HttpTaskGuard::new(task_state, HttpTaskKind::UpstreamHttp);
     let driver = DriverGuard(Some(tokio::spawn(async move {
+        let _upstream_guard = upstream_guard;
+        let _stream_guard = stream_guard;
         let _ = connection.await;
     })));
     let response = timeout(

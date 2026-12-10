@@ -1,3 +1,6 @@
+mod common;
+
+use common::abortable_tcp_proxy::AbortableTcpProxy;
 use external_gateway_transport_prototype::{
     ws_stream::{websocket_config, WsByteStream, DEFAULT_BUFFER_CAPACITY},
     yamux_session::{ManagedStream, YamuxSession},
@@ -18,58 +21,9 @@ use std::{
     task::Poll,
     time::Duration,
 };
-use tokio::{
-    io::copy_bidirectional,
-    net::{TcpListener, TcpStream},
-    sync::oneshot,
-    task::{JoinHandle, JoinSet},
-};
+use tokio::{net::TcpListener, sync::oneshot, task::JoinSet};
 use tokio_tungstenite::{accept_async_with_config, connect_async_with_config};
 use yamux::Mode;
-
-struct AbortableTcpProxy {
-    abort: Option<oneshot::Sender<()>>,
-    task: JoinHandle<()>,
-}
-
-impl AbortableTcpProxy {
-    async fn start(target: std::net::SocketAddr) -> (std::net::SocketAddr, Self) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let (abort, mut aborted) = oneshot::channel();
-        let task = tokio::spawn(async move {
-            let (mut downstream, _) = tokio::select! {
-                result = listener.accept() => match result { Ok(value) => value, Err(_) => return },
-                _ = &mut aborted => return,
-            };
-            let mut upstream = tokio::select! {
-                result = TcpStream::connect(target) => match result { Ok(value) => value, Err(_) => return },
-                _ = &mut aborted => return,
-            };
-            tokio::select! {
-                _ = &mut aborted => {}
-                _ = copy_bidirectional(&mut downstream, &mut upstream) => {}
-            }
-            // Both owned TCP sockets are dropped here; no WebSocket close frame
-            // or Yamux shutdown is sent by the proxy.
-        });
-        (
-            address,
-            Self {
-                abort: Some(abort),
-                task,
-            },
-        )
-    }
-
-    async fn abort_and_wait(mut self) {
-        let _ = self.abort.take().unwrap().send(());
-        tokio::time::timeout(Duration::from_secs(2), self.task)
-            .await
-            .expect("TCP proxy forwarding task did not terminate")
-            .expect("TCP proxy task panicked");
-    }
-}
 
 async fn pair_through_abortable_proxy() -> (
     YamuxSession,
