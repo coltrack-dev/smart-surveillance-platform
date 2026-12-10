@@ -166,6 +166,14 @@ The first in-sandbox full test invocation was blocked by loopback socket permiss
 
 This acceptance establishes the prototype mTLS-to-registry-to-WebSocket registration boundary only. It does not create authorized Yamux sessions, publish tunnel ownership, perform installation-specific routing, or provide reconnect/generation fencing. Production certificate enrollment/rotation/revocation, public listener/deployment security, and real external network behavior remain NOT RUN. No platform service or Compose deployment was changed.
 
+## Phase 4.2A.1.5c.3b.4 — Authorized Yamux session regression
+
+The authorized Yamux session checkpoints AUTH-YAMUX-01 through AUTH-YAMUX-04 are **PASS / CLOSED** for the prototype integration scope. Full verification from the prototype Cargo workspace: `cargo fmt --all -- --check` PASS; `cargo check --locked --all-targets` PASS; `cargo test --locked` PASS with 12 unit tests, 84 integration tests and 5 compile-fail doctests (101 passed, 0 failed); `git diff --check` PASS. Cargo retains the existing unused `h2` dependency warning. The first sandbox test attempt could not bind loopback sockets; the complete repeated run with loopback permission passed.
+
+AUTH-YAMUX-01 verified authenticated registration, authorized session conversion and bidirectional stream bytes. AUTH-YAMUX-02 passed all five compile-fail API boundary doctests. AUTH-YAMUX-03 verified distinct installation/tenant/fingerprint contexts on concurrent independently registered transports and isolation after closing A. AUTH-YAMUX-04 exhausted all 64 application permits, observed rejection without tunnel termination, verified an active stream, capacity recovery and replacement payload integrity. The Agent WebSocket pump tasks were directly observed terminating via `WsTaskObserver`; both Yamux drivers terminated through their observers. Gateway-side pump termination is inferred from the driver dropping its owned `WsByteStream`, not independently observed.
+
+This closure does not implement tunnel ownership publication, active tunnel registry, request routing, reconnect/generation fencing, production certificate revocation, production listeners, or deployment security. These remain later acceptance work.
+
 ## Phase 4.2A.1.4 — Experimental TLS/mTLS acceptance
 
 The transport prototype now composes `TCP -> TLS -> WebSocket -> WsByteStream -> Yamux -> HTTP forwarding`. It uses the existing locked dependencies: `rustls 0.23.48`, `tokio-rustls 0.26.6`, `tokio-tungstenite 0.28.0`, and `rustls-pemfile 2.2.0`; ephemeral test identities use `rcgen 0.14.12`. No TLS dependency version changed. All Rustls builders select the AWS-LC crypto provider explicitly and allow TLS 1.2 and 1.3 only.

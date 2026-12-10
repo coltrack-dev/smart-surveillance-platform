@@ -81,6 +81,16 @@ impl fmt::Debug for CertificateFingerprint {
 
 /// An Agent identity whose leaf certificate was supplied by Rustls after a
 /// successfully completed and verified TLS server handshake.
+///
+/// ```compile_fail
+/// use external_gateway_transport_prototype::certificate_identity::{
+///     AuthenticatedAgentIdentity, CertificateFingerprint,
+/// };
+///
+/// let identity = AuthenticatedAgentIdentity {
+///     fingerprint: CertificateFingerprint::from_der(b"unverified certificate"),
+/// };
+/// ```
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct AuthenticatedAgentIdentity {
     fingerprint: CertificateFingerprint,

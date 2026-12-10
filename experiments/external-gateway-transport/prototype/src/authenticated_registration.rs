@@ -7,6 +7,8 @@ use crate::{
     },
     registration_handshake::{register_agent, register_gateway, RegistrationHandshakeError},
     tls::{connect_verified, AgentMtlsAcceptor},
+    ws_stream::{WsByteStream, DEFAULT_BUFFER_CAPACITY},
+    yamux_session::{ManagedStream, YamuxSession, YamuxSessionObserver},
 };
 use std::{fmt, sync::Arc, time::Duration};
 use tokio::net::TcpStream;
@@ -15,6 +17,7 @@ use tokio_tungstenite::{
     client_async_with_config, tungstenite::client::IntoClientRequest, WebSocketStream,
 };
 use uuid::Uuid;
+use yamux::Mode;
 
 pub const WEBSOCKET_UPGRADE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -37,6 +40,23 @@ impl fmt::Display for AuthenticatedRegistrationError {
 impl std::error::Error for AuthenticatedRegistrationError {}
 
 /// The connection and its trusted authorization data remain bound in one value.
+///
+/// External callers cannot create this value from a WebSocket:
+///
+/// ```compile_fail
+/// use external_gateway_transport_prototype::{
+///     authenticated_registration::RegisteredGatewayConnection,
+///     certificate_identity::CertificateFingerprint,
+///     installation_registry::AuthorizedInstallationContext,
+/// };
+/// use tokio_tungstenite::WebSocketStream;
+///
+/// let connection = RegisteredGatewayConnection::<tokio::net::TcpStream> {
+///     websocket: todo!(),
+///     installation: todo!(),
+///     fingerprint: todo!(),
+/// };
+/// ```
 pub struct RegisteredGatewayConnection<S> {
     websocket: WebSocketStream<S>,
     installation: AuthorizedInstallationContext,
@@ -54,6 +74,100 @@ impl<S> RegisteredGatewayConnection<S> {
 
     pub fn certificate_fingerprint(&self) -> CertificateFingerprint {
         self.fingerprint
+    }
+
+    /// Consumes this successfully registered transport and binds its trusted
+    /// installation context to the resulting Gateway-side Yamux session.
+    ///
+    /// This uses the prototype's established WebSocket buffer limits and
+    /// Gateway/server Yamux role. Raw `YamuxSession` construction remains
+    /// available for transport experiments, but cannot produce this type.
+    pub fn into_authorized_yamux_session(self) -> AuthorizedGatewayYamuxSession
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        let RegisteredGatewayConnection {
+            websocket,
+            installation,
+            fingerprint,
+        } = self;
+        let byte_stream = WsByteStream::new(websocket, DEFAULT_BUFFER_CAPACITY);
+        let session = YamuxSession::new(byte_stream, Mode::Server);
+        AuthorizedGatewayYamuxSession {
+            session,
+            installation,
+            fingerprint,
+        }
+    }
+}
+
+/// A Gateway Yamux session created only by consuming a registered connection.
+///
+/// The private fields prevent callers from attaching an independently
+/// supplied installation context to a raw transport or Yamux session.
+///
+/// ```compile_fail
+/// use external_gateway_transport_prototype::{
+///     authenticated_registration::AuthorizedGatewayYamuxSession,
+///     certificate_identity::CertificateFingerprint,
+///     installation_registry::AuthorizedInstallationContext,
+///     yamux_session::YamuxSession,
+/// };
+///
+/// let authorized = AuthorizedGatewayYamuxSession {
+///     session: todo!(),
+///     installation: todo!(),
+///     fingerprint: todo!(),
+/// };
+/// ```
+///
+/// Conversion consumes the registered connection, so it cannot be reused:
+///
+/// ```compile_fail
+/// use external_gateway_transport_prototype::authenticated_registration::RegisteredGatewayConnection;
+/// use tokio::io::{AsyncRead, AsyncWrite};
+///
+/// fn convert<S>(registered: RegisteredGatewayConnection<S>)
+/// where
+///     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+/// {
+///     let _authorized = registered.into_authorized_yamux_session();
+///     let _reused = registered;
+/// }
+/// ```
+pub struct AuthorizedGatewayYamuxSession {
+    session: YamuxSession,
+    installation: AuthorizedInstallationContext,
+    fingerprint: CertificateFingerprint,
+}
+
+impl AuthorizedGatewayYamuxSession {
+    pub fn installation(&self) -> &AuthorizedInstallationContext {
+        &self.installation
+    }
+
+    pub fn certificate_fingerprint(&self) -> CertificateFingerprint {
+        self.fingerprint
+    }
+
+    pub async fn open_stream(&self) -> Result<ManagedStream, &'static str> {
+        self.session.open_stream().await
+    }
+
+    pub async fn accept_stream(&mut self) -> Option<ManagedStream> {
+        self.session.accept_stream().await
+    }
+
+    pub async fn wait_terminated(&self) {
+        self.session.wait_terminated().await;
+    }
+
+    pub fn observer(&self) -> YamuxSessionObserver {
+        self.session.observer()
+    }
+
+    pub fn available_stream_permits(&self) -> usize {
+        self.session.available_stream_permits()
     }
 }
 

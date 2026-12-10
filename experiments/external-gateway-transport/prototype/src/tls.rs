@@ -26,6 +26,21 @@ use tokio_rustls::{client::TlsStream as ClientTlsStream, server::TlsStream as Se
 pub struct AgentMtlsAcceptor(tokio_rustls::TlsAcceptor);
 
 /// A completed connection accepted by `AgentMtlsAcceptor`, paired with its identity.
+///
+/// External callers cannot construct this value without passing through the
+/// mandatory-mTLS acceptor:
+///
+/// ```compile_fail
+/// use external_gateway_transport_prototype::{
+///     certificate_identity::AuthenticatedAgentIdentity,
+///     tls::VerifiedAgentTls,
+/// };
+///
+/// let verified = VerifiedAgentTls::<tokio::net::TcpStream> {
+///     stream: todo!(),
+///     identity: todo!(),
+/// };
+/// ```
 pub struct VerifiedAgentTls<IO> {
     stream: ServerTlsStream<IO>,
     identity: crate::certificate_identity::AuthenticatedAgentIdentity,
