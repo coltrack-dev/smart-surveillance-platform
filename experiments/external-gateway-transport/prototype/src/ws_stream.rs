@@ -5,7 +5,7 @@
 //! message larger than that buffer is forwarded incrementally with backpressure.
 
 use futures_util::{io::*, SinkExt, StreamExt};
-use tokio::{io as tokio_io, task::JoinHandle};
+use tokio::{io as tokio_io, sync::watch, task::JoinHandle};
 use tokio_tungstenite::{
     tungstenite::{protocol::WebSocketConfig, Message},
     WebSocketStream,
@@ -34,6 +34,20 @@ pub struct WsByteStream {
     io: Compat<tokio_io::DuplexStream>,
     reader_task: JoinHandle<()>,
     writer_task: JoinHandle<()>,
+    tasks_remaining: watch::Receiver<usize>,
+}
+
+#[derive(Clone)]
+pub struct WsTaskObserver(watch::Receiver<usize>);
+
+impl WsTaskObserver {
+    pub async fn wait_terminated(mut self) {
+        while *self.0.borrow() != 0 {
+            if self.0.changed().await.is_err() {
+                break;
+            }
+        }
+    }
 }
 
 impl WsByteStream {
@@ -46,7 +60,9 @@ impl WsByteStream {
         let (mut ws_sink, mut ws_source) = websocket.split();
         let (app_io, pump_io) = tokio_io::duplex(capacity);
         let (mut pump_read, mut pump_write) = tokio_io::split(pump_io);
+        let (task_tx, tasks_remaining) = watch::channel(2usize);
 
+        let reader_tx = task_tx.clone();
         let reader_task = tokio::spawn(async move {
             loop {
                 match ws_source.next().await {
@@ -67,8 +83,10 @@ impl WsByteStream {
                 }
             }
             let _ = tokio_io::AsyncWriteExt::shutdown(&mut pump_write).await;
+            reader_tx.send_modify(|remaining| *remaining -= 1);
         });
 
+        let writer_tx = task_tx;
         let writer_task = tokio::spawn(async move {
             let mut buffer = vec![0_u8; capacity.min(MAX_OUTBOUND_BINARY_CHUNK)];
             loop {
@@ -86,13 +104,19 @@ impl WsByteStream {
                 }
             }
             let _ = ws_sink.send(Message::Close(None)).await;
+            writer_tx.send_modify(|remaining| *remaining -= 1);
         });
 
         Self {
             io: app_io.compat(),
             reader_task,
             writer_task,
+            tasks_remaining,
         }
+    }
+
+    pub fn task_observer(&self) -> WsTaskObserver {
+        WsTaskObserver(self.tasks_remaining.clone())
     }
 
     /// Abort both pumps when the stream owner is canceled or dropped.

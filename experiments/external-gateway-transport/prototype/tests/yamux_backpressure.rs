@@ -4,11 +4,12 @@ use external_gateway_transport_prototype::{
 };
 use futures_util::{
     future::poll_fn,
-    io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     stream::FuturesUnordered,
     StreamExt,
 };
 use std::{
+    future::Future,
     pin::Pin,
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -17,16 +18,112 @@ use std::{
     task::Poll,
     time::Duration,
 };
-use tokio::net::TcpListener;
-use tokio::task::JoinSet;
+use tokio::{
+    io::copy_bidirectional,
+    net::{TcpListener, TcpStream},
+    sync::oneshot,
+    task::{JoinHandle, JoinSet},
+};
 use tokio_tungstenite::{accept_async_with_config, connect_async_with_config};
 use yamux::Mode;
+
+struct AbortableTcpProxy {
+    abort: Option<oneshot::Sender<()>>,
+    task: JoinHandle<()>,
+}
+
+impl AbortableTcpProxy {
+    async fn start(target: std::net::SocketAddr) -> (std::net::SocketAddr, Self) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (abort, mut aborted) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            let (mut downstream, _) = tokio::select! {
+                result = listener.accept() => match result { Ok(value) => value, Err(_) => return },
+                _ = &mut aborted => return,
+            };
+            let mut upstream = tokio::select! {
+                result = TcpStream::connect(target) => match result { Ok(value) => value, Err(_) => return },
+                _ = &mut aborted => return,
+            };
+            tokio::select! {
+                _ = &mut aborted => {}
+                _ = copy_bidirectional(&mut downstream, &mut upstream) => {}
+            }
+            // Both owned TCP sockets are dropped here; no WebSocket close frame
+            // or Yamux shutdown is sent by the proxy.
+        });
+        (
+            address,
+            Self {
+                abort: Some(abort),
+                task,
+            },
+        )
+    }
+
+    async fn abort_and_wait(mut self) {
+        let _ = self.abort.take().unwrap().send(());
+        tokio::time::timeout(Duration::from_secs(2), self.task)
+            .await
+            .expect("TCP proxy forwarding task did not terminate")
+            .expect("TCP proxy task panicked");
+    }
+}
+
+async fn pair_through_abortable_proxy() -> (
+    YamuxSession,
+    YamuxSession,
+    AbortableTcpProxy,
+    external_gateway_transport_prototype::ws_stream::WsTaskObserver,
+    external_gateway_transport_prototype::ws_stream::WsTaskObserver,
+) {
+    let backend_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let backend_address = backend_listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (socket, _) = backend_listener.accept().await.unwrap();
+        WsByteStream::new(
+            accept_async_with_config(socket, Some(websocket_config()))
+                .await
+                .unwrap(),
+            DEFAULT_BUFFER_CAPACITY,
+        )
+    });
+    let (proxy_address, proxy) = AbortableTcpProxy::start(backend_address).await;
+    let (socket, _) = connect_async_with_config(
+        format!("ws://{proxy_address}"),
+        Some(websocket_config()),
+        false,
+    )
+    .await
+    .unwrap();
+    let peer = server.await.unwrap();
+    let client_ws = WsByteStream::new(socket, DEFAULT_BUFFER_CAPACITY);
+    let server_ws = peer;
+    let client_observer = client_ws.task_observer();
+    let server_observer = server_ws.task_observer();
+    (
+        YamuxSession::new(client_ws, Mode::Client),
+        YamuxSession::new(server_ws, Mode::Server),
+        proxy,
+        client_observer,
+        server_observer,
+    )
+}
 
 async fn pair_with_capacity(capacity: usize) -> (YamuxSession, YamuxSession) {
     pair_with_limits(capacity, 16).await
 }
 
 async fn pair_with_limits(capacity: usize, stream_limit: usize) -> (YamuxSession, YamuxSession) {
+    pair_with_asymmetric_limits(capacity, stream_limit, stream_limit).await
+}
+
+async fn pair_with_asymmetric_limits(
+    capacity: usize,
+    client_limit: usize,
+    server_limit: usize,
+) -> (YamuxSession, YamuxSession) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
@@ -47,10 +144,10 @@ async fn pair_with_limits(capacity: usize, stream_limit: usize) -> (YamuxSession
         YamuxSession::with_limits(
             WsByteStream::new(socket, DEFAULT_BUFFER_CAPACITY),
             Mode::Client,
-            stream_limit,
+            client_limit,
             capacity,
         ),
-        YamuxSession::with_limits(peer, Mode::Server, stream_limit, capacity),
+        YamuxSession::with_limits(peer, Mode::Server, server_limit, capacity),
     )
 }
 
@@ -169,6 +266,551 @@ async fn initiate_control_streams(session: &YamuxSession, count: usize) {
         });
     }
     while work.next().await.is_some() {}
+}
+
+async fn initiate_churn_round(session: &YamuxSession, round: usize, count: usize) {
+    let mut work = FuturesUnordered::new();
+    for id in 0..count {
+        let session = session;
+        work.push(async move {
+            let request = format!("churn:{round}:{id}").into_bytes();
+            let mut stream = session.open_stream().await.unwrap();
+            stream.write_all(&[request.len() as u8]).await.unwrap();
+            stream.write_all(&request).await.unwrap();
+            let mut size = [0; 2];
+            stream.read_exact(&mut size).await.unwrap();
+            let mut response = vec![0; u16::from_be_bytes(size) as usize];
+            stream.read_exact(&mut response).await.unwrap();
+            assert_eq!(response, [b"ack:".as_slice(), &request].concat());
+            stream.close().await.unwrap();
+        });
+    }
+    while work.next().await.is_some() {}
+}
+
+async fn serve_churn_round(session: &mut YamuxSession, count: usize) {
+    let mut work = JoinSet::new();
+    for _ in 0..count {
+        let mut stream = session.accept_stream().await.expect("session closed");
+        work.spawn(async move {
+            let mut length = [0];
+            stream.read_exact(&mut length).await.unwrap();
+            let mut request = vec![0; length[0] as usize];
+            stream.read_exact(&mut request).await.unwrap();
+            let response = [b"ack:".as_slice(), &request].concat();
+            stream
+                .write_all(&(response.len() as u16).to_be_bytes())
+                .await
+                .unwrap();
+            stream.write_all(&response).await.unwrap();
+            let mut eof = [0];
+            assert_eq!(stream.read(&mut eof).await.unwrap(), 0);
+            stream.close().await.unwrap();
+            drop(stream);
+            request
+        });
+    }
+    while let Some(result) = work.join_next().await {
+        assert!(String::from_utf8(result.unwrap())
+            .unwrap()
+            .starts_with("churn:"));
+    }
+}
+
+#[tokio::test]
+async fn resource_05_sequential_and_concurrent_stream_churn_recovers_capacity() {
+    const CHURN_COUNT: usize = 1_000;
+    const ROUND_COUNT: usize = 50;
+    const STREAMS_PER_ROUND: usize = 20;
+
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let (client, mut server) = pair_with_limits(32, 64).await;
+
+        // Sequential churn over one physical connection. Both ends perform a
+        // FIN/EOF close handshake before dropping each managed stream.
+        for id in 0..CHURN_COUNT {
+            let request = format!("sequential:{id}").into_bytes();
+            let mut local = client.open_stream().await.unwrap();
+            local.write_all(&[request.len() as u8]).await.unwrap();
+            local.write_all(&request).await.unwrap();
+            let mut remote = server.accept_stream().await.unwrap();
+            let mut length = [0];
+            remote.read_exact(&mut length).await.unwrap();
+            let mut received = vec![0; length[0] as usize];
+            remote.read_exact(&mut received).await.unwrap();
+            assert_eq!(received, request);
+            let response = [b"ack:".as_slice(), &request].concat();
+            remote.write_all(&(response.len() as u16).to_be_bytes()).await.unwrap();
+            remote.write_all(&response).await.unwrap();
+            let mut response_size = [0; 2];
+            local.read_exact(&mut response_size).await.unwrap();
+            let mut actual = vec![0; u16::from_be_bytes(response_size) as usize];
+            local.read_exact(&mut actual).await.unwrap();
+            assert_eq!(actual, response);
+            local.close().await.unwrap();
+            let mut eof = [0];
+            assert_eq!(remote.read(&mut eof).await.unwrap(), 0);
+            remote.close().await.unwrap();
+            drop(local);
+            drop(remote);
+        }
+        eprintln!("RESOURCE-05A completed {CHURN_COUNT} sequential request-response close cycles");
+
+        // A long-lived stream remains active while 1,000 short-lived streams
+        // are created and fully closed in concurrent batches on this session.
+        let mut long_lived = client.open_stream().await.unwrap();
+        long_lived.write_all(b"long-lived").await.unwrap();
+        let mut long_remote = server.accept_stream().await.unwrap();
+        let mut initial = [0; 10];
+        long_remote.read_exact(&mut initial).await.unwrap();
+        assert_eq!(&initial, b"long-lived");
+
+        for round in 0..ROUND_COUNT {
+            let server_round = tokio::spawn(async move {
+                serve_churn_round(&mut server, STREAMS_PER_ROUND).await;
+                server
+            });
+            initiate_churn_round(&client, round, STREAMS_PER_ROUND).await;
+            server = server_round.await.unwrap();
+
+            let ping = format!("round-progress-{round}").into_bytes();
+            long_lived.write_all(&(ping.len() as u8).to_be_bytes()).await.unwrap();
+            long_lived.write_all(&ping).await.unwrap();
+            let mut size = [0];
+            long_remote.read_exact(&mut size).await.unwrap();
+            let mut received = vec![0; size[0] as usize];
+            long_remote.read_exact(&mut received).await.unwrap();
+            assert_eq!(received, ping);
+            long_remote.write_all(&ping).await.unwrap();
+            let mut echo = vec![0; ping.len()];
+            long_lived.read_exact(&mut echo).await.unwrap();
+            assert_eq!(echo, ping);
+        }
+        eprintln!("RESOURCE-05B completed {ROUND_COUNT} rounds of {STREAMS_PER_ROUND} concurrent streams; long-lived stream progressed in every round");
+
+        long_lived.close().await.unwrap();
+        let mut eof = [0];
+        assert_eq!(long_remote.read(&mut eof).await.unwrap(), 0);
+        long_remote.close().await.unwrap();
+        drop(long_lived);
+        drop(long_remote);
+
+        let mut recovered = client.open_stream().await.unwrap();
+        send_initial(&mut recovered, b"capacity-recovered").await;
+        let mut recovered_remote = server.accept_stream().await.unwrap();
+        assert_eq!(read_initial(&mut recovered_remote).await, b"capacity-recovered");
+        recovered_remote.write_all(b"usable").await.unwrap();
+        let mut response = [0; 6];
+        recovered.read_exact(&mut response).await.unwrap();
+        assert_eq!(&response, b"usable");
+    })
+    .await
+    .expect("RESOURCE-05 churn timed out");
+}
+
+#[tokio::test]
+async fn resource_05c_cancelled_opens_and_rejected_inbound_release_admission() {
+    tokio::time::timeout(Duration::from_secs(12), async {
+        let (client, mut server) = pair_with_limits(8, 4).await;
+
+        // Poll open_stream exactly until it has enqueued its request and is
+        // waiting for the driver reply, then cancel that pending caller.
+        let mut cancelled_open = Box::pin(client.open_stream());
+        let completed_immediately = poll_fn(|cx| match cancelled_open.as_mut().poll(cx) {
+            Poll::Pending => Poll::Ready(false),
+            Poll::Ready(result) => {
+                drop(result);
+                Poll::Ready(true)
+            }
+        })
+        .await;
+        assert!(
+            !completed_immediately,
+            "open request was not pending for cancellation"
+        );
+        drop(cancelled_open);
+        eprintln!("RESOURCE-05C cancelled outbound open while awaiting driver reply");
+
+        // If cancellation leaked its application permit, all four opens could
+        // not be admitted here. The first write initializes each lazy SYN.
+        let mut locals = Vec::new();
+        for id in 0..4 {
+            eprintln!("RESOURCE-05C requesting replacement outbound slot {id}");
+            let mut local = client.open_stream().await.unwrap();
+            eprintln!("RESOURCE-05C opened outbound stream {id} after cancelled request");
+            send_initial(&mut local, format!("after-cancel-{id}").as_bytes()).await;
+            eprintln!("RESOURCE-05C initialized outbound stream {id}");
+            locals.push(local);
+        }
+        let mut remotes = Vec::new();
+        for id in 0..4 {
+            let mut remote = server.accept_stream().await.unwrap();
+            let expected = format!("after-cancel-{id}");
+            let payload = read_initial(&mut remote).await;
+            assert!(payload.starts_with(b"after-cancel-"));
+            remote.write_all(b"ok").await.unwrap();
+            let mut response = [0; 2];
+            locals[id].read_exact(&mut response).await.unwrap();
+            assert_eq!(&response, b"ok");
+            assert_eq!(payload, expected.as_bytes());
+            remotes.push(remote);
+        }
+        for (local, remote) in locals.iter_mut().zip(remotes.iter_mut()) {
+            local.close().await.unwrap();
+            let mut eof = [0];
+            assert_eq!(remote.read(&mut eof).await.unwrap(), 0);
+            remote.close().await.unwrap();
+        }
+        drop(locals);
+        drop(remotes);
+        eprintln!(
+            "RESOURCE-05C all four client permits recovered after cancelled open and normal close"
+        );
+
+        // Fill this endpoint's application admission with outbound streams;
+        // an additional peer-initiated stream must be rejected without taking
+        // a permit or disturbing the already active streams.
+        let (mut client, server) = pair_with_asymmetric_limits(8, 4, 2).await;
+        let mut server_locals = Vec::new();
+        let mut client_remotes = Vec::new();
+        for id in 0..2 {
+            let mut local = server.open_stream().await.unwrap();
+            send_initial(&mut local, format!("server-active-{id}").as_bytes()).await;
+            let mut remote = client.accept_stream().await.unwrap();
+            assert_eq!(
+                read_initial(&mut remote).await,
+                format!("server-active-{id}").as_bytes()
+            );
+            server_locals.push(local);
+            client_remotes.push(remote);
+        }
+        eprintln!("RESOURCE-05C receiver admission saturated with two outbound streams");
+
+        let mut rejected = client.open_stream().await.unwrap();
+        send_initial(&mut rejected, b"inbound-over-admission-limit").await;
+        let mut probe = [0];
+        let rejection = tokio::time::timeout(Duration::from_secs(2), rejected.read(&mut probe))
+            .await
+            .expect("rejected inbound stream did not terminate");
+        assert!(rejection.is_err() || rejection.unwrap() == 0);
+        eprintln!("RESOURCE-05C peer observed rejected inbound stream termination");
+
+        for (local, remote) in server_locals.iter_mut().zip(client_remotes.iter_mut()) {
+            remote.write_all(b"still-active").await.unwrap();
+            let mut bytes = [0; 12];
+            local.read_exact(&mut bytes).await.unwrap();
+            assert_eq!(&bytes, b"still-active");
+            local.close().await.unwrap();
+            let mut eof = [0];
+            assert_eq!(remote.read(&mut eof).await.unwrap(), 0);
+            remote.close().await.unwrap();
+        }
+        drop(server_locals);
+        drop(client_remotes);
+        eprintln!("RESOURCE-05C saturated permits released after active streams closed");
+
+        let mut replacement = server.open_stream().await.unwrap();
+        send_initial(&mut replacement, b"inbound-capacity-recovered").await;
+        let mut replacement_remote = client.accept_stream().await.unwrap();
+        assert_eq!(
+            read_initial(&mut replacement_remote).await,
+            b"inbound-capacity-recovered"
+        );
+        replacement_remote.write_all(b"recovered").await.unwrap();
+        let mut response = [0; 9];
+        replacement.read_exact(&mut response).await.unwrap();
+        assert_eq!(&response, b"recovered");
+        eprintln!("RESOURCE-05C replacement inbound stream completed");
+
+        // Fill the receiver queue after permits have been acquired for two
+        // accepted streams. Further inbound streams acquire permits before
+        // try_send rejects them; dropping those managed streams must return
+        // their permits as well.
+        let (client, mut server) = pair_with_limits(2, 4).await;
+        let mut queued_senders = Vec::new();
+        for id in 0..2 {
+            let mut sender = client.open_stream().await.unwrap();
+            let request = format!("queue-full-{id}");
+            send_initial(&mut sender, request.as_bytes()).await;
+            queued_senders.push((id, sender));
+        }
+        // With two SYN-bearing streams already sent in order, the next
+        // stream is the single overflow probe. open_stream succeeds locally,
+        // proving client admission is available; its first write sends SYN.
+        let mut overflow_sender = client.open_stream().await.unwrap();
+        send_initial(&mut overflow_sender, b"queue-overflow-id-2").await;
+        let mut probe = [0];
+        let result = tokio::time::timeout(Duration::from_secs(2), overflow_sender.read(&mut probe))
+            .await
+            .expect("identified queue-overflow stream did not terminate");
+        assert!(result.is_err() || result.unwrap() == 0);
+        eprintln!("RESOURCE-05C stream id 2 was reset/closed by full inbound queue");
+
+        // Drain and identify both queued streams; the overflow permit must
+        // already have been returned when that rejected ManagedStream dropped.
+        for (expected_id, sender) in &queued_senders {
+            let mut accepted = server.accept_stream().await.unwrap();
+            assert_eq!(
+                read_initial(&mut accepted).await,
+                format!("queue-full-{expected_id}").as_bytes()
+            );
+            drop(accepted);
+            let _ = sender;
+        }
+        drop(queued_senders);
+        drop(overflow_sender);
+
+        for id in 0..4 {
+            let mut sender = client.open_stream().await.unwrap();
+            send_initial(&mut sender, format!("queue-recovered-{id}").as_bytes()).await;
+            let mut accepted = server.accept_stream().await.unwrap();
+            assert_eq!(
+                read_initial(&mut accepted).await,
+                format!("queue-recovered-{id}").as_bytes()
+            );
+            accepted.write_all(b"ok").await.unwrap();
+            let mut reply = [0; 2];
+            sender.read_exact(&mut reply).await.unwrap();
+            assert_eq!(&reply, b"ok");
+            drop(sender);
+            drop(accepted);
+        }
+        eprintln!("RESOURCE-05C recovered all four permits after inbound queue overflow");
+    })
+    .await
+    .expect("RESOURCE-05C timed out");
+}
+
+#[tokio::test]
+async fn resource_06_abortable_proxy_terminates_physical_session() {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let (client, mut server, proxy, _, _) = pair_through_abortable_proxy().await;
+        let mut local = client.open_stream().await.unwrap();
+        send_initial(&mut local, b"proxy-request").await;
+        let mut remote = server.accept_stream().await.unwrap();
+        assert_eq!(read_initial(&mut remote).await, b"proxy-request");
+        remote.write_all(b"proxy-response").await.unwrap();
+        let mut response = [0; 14];
+        local.read_exact(&mut response).await.unwrap();
+        assert_eq!(&response, b"proxy-response");
+
+        proxy.abort_and_wait().await;
+        let mut probe = [0; 1];
+        let read_result = tokio::time::timeout(Duration::from_secs(2), local.read(&mut probe))
+            .await
+            .expect("logical stream read remained pending after physical abort");
+        assert!(read_result.is_err() || read_result.unwrap() == 0);
+
+        let open_result = tokio::time::timeout(Duration::from_secs(2), client.open_stream())
+            .await
+            .expect("open_stream remained pending after physical abort");
+        assert!(
+            open_result.is_err(),
+            "session accepted a stream after abort"
+        );
+    })
+    .await
+    .expect("RESOURCE-06 proxy abort test timed out");
+}
+
+#[tokio::test]
+async fn resource_06_pending_stream_operations_terminate_on_physical_loss() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (client, mut server, proxy, _, _) = pair_through_abortable_proxy().await;
+
+        let mut read_sender = client.open_stream().await.unwrap();
+        send_initial(&mut read_sender, b"pending-read").await;
+        let mut pending_reader = server.accept_stream().await.unwrap();
+        assert_eq!(read_initial(&mut pending_reader).await, b"pending-read");
+        let (read_pending_tx, read_pending_rx) = oneshot::channel();
+        let pending_read = tokio::spawn(async move {
+            let mut sent = Some(read_pending_tx);
+            poll_fn(
+                |cx| match Pin::new(&mut pending_reader).poll_read(cx, &mut [0; 1]) {
+                    Poll::Pending => {
+                        if let Some(tx) = sent.take() {
+                            let _ = tx.send(());
+                        }
+                        Poll::Pending
+                    }
+                    Poll::Ready(result) => Poll::Ready(result),
+                },
+            )
+            .await
+        });
+        tokio::time::timeout(Duration::from_secs(2), read_pending_rx)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let mut slow_sender = client.open_stream().await.unwrap();
+        send_initial(&mut slow_sender, b"pending-write").await;
+        let mut slow_receiver = server.accept_stream().await.unwrap();
+        assert_eq!(read_initial(&mut slow_receiver).await, b"pending-write");
+        let (write_pending_tx, write_pending_rx) = oneshot::channel();
+        let pending_write = tokio::spawn(async move {
+            let mut signal = Some(write_pending_tx);
+            let mut offset = 0usize;
+            let chunk = [0x5a; 16 * 1024];
+            while offset < 2 * 1024 * 1024 {
+                let count = (2 * 1024 * 1024 - offset).min(chunk.len());
+                let mut written = 0;
+                while written < count {
+                    let n = poll_fn(|cx| {
+                        match Pin::new(&mut slow_sender).poll_write(cx, &chunk[written..count]) {
+                            Poll::Pending => {
+                                if let Some(tx) = signal.take() {
+                                    let _ = tx.send(());
+                                }
+                                Poll::Pending
+                            }
+                            result => result,
+                        }
+                    })
+                    .await?;
+                    if n == 0 {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::WriteZero,
+                            "zero write",
+                        ));
+                    }
+                    written += n;
+                    offset += n;
+                }
+            }
+            Ok::<_, std::io::Error>(())
+        });
+        tokio::time::timeout(Duration::from_secs(3), write_pending_rx)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let mut open_future = Box::pin(client.open_stream());
+        let was_pending = poll_fn(|cx| match open_future.as_mut().poll(cx) {
+            Poll::Pending => Poll::Ready(true),
+            Poll::Ready(result) => {
+                drop(result);
+                Poll::Ready(false)
+            }
+        })
+        .await;
+        assert!(
+            was_pending,
+            "outbound open was not pending before physical abort"
+        );
+
+        proxy.abort_and_wait().await;
+        let read_result = tokio::time::timeout(Duration::from_secs(2), pending_read)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(read_result.is_err() || read_result.unwrap() == 0);
+        let write_result = tokio::time::timeout(Duration::from_secs(2), pending_write)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            write_result.is_err(),
+            "blocked writer completed after physical abort"
+        );
+        let open_result = tokio::time::timeout(Duration::from_secs(2), open_future)
+            .await
+            .unwrap();
+        // Yamux 0.13.10 creates outbound handles locally; SYN is emitted by
+        // the first nonempty write. The open can therefore win the race with
+        // the driver's observation of the TCP failure. A handle is not proof
+        // that the peer established the logical stream.
+        let mut late_handle = match open_result {
+            Err(error) => {
+                eprintln!("pending outbound open returned terminal error: {error}");
+                None
+            }
+            Ok(stream) => {
+                eprintln!(
+                    "pending outbound open returned local Yamux handle before driver failure"
+                );
+                Some(stream)
+            }
+        };
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), client.open_stream())
+                .await
+                .unwrap()
+                .is_err()
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), server.accept_stream())
+                .await
+                .expect("server session did not terminate after transport loss")
+                .is_none(),
+            "server Yamux session remained active after physical abort"
+        );
+        if let Some(stream) = late_handle.as_mut() {
+            let mut byte = [0];
+            let read = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut byte))
+                .await
+                .expect("late local handle read remained pending after session termination");
+            assert!(read.is_err() || read.unwrap() == 0);
+        }
+        drop(read_sender);
+        drop(slow_receiver);
+    })
+    .await
+    .expect("RESOURCE-06 pending operations timed out");
+}
+
+#[tokio::test]
+async fn resource_06c_physical_loss_releases_owned_tasks_and_resources() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (client, mut server, proxy, client_pumps, server_pumps) =
+            pair_through_abortable_proxy().await;
+        let mut local = client.open_stream().await.unwrap();
+        send_initial(&mut local, b"lifecycle").await;
+        let mut remote = server.accept_stream().await.unwrap();
+        assert_eq!(read_initial(&mut remote).await, b"lifecycle");
+
+        // Queue an additional inbound stream so its ManagedStream is owned by
+        // the session receiver when the physical connection is lost.
+        let mut queued_sender = client.open_stream().await.unwrap();
+        send_initial(&mut queued_sender, b"queued-before-loss").await;
+
+        proxy.abort_and_wait().await;
+        tokio::time::timeout(Duration::from_secs(2), client.wait_terminated())
+            .await
+            .expect("client Yamux driver did not terminate");
+        tokio::time::timeout(Duration::from_secs(2), server.wait_terminated())
+            .await
+            .expect("server Yamux driver did not terminate");
+        tokio::time::timeout(Duration::from_secs(2), client_pumps.wait_terminated())
+            .await
+            .expect("client WebSocket pumps did not terminate");
+        tokio::time::timeout(Duration::from_secs(2), server_pumps.wait_terminated())
+            .await
+            .expect("server WebSocket pumps did not terminate");
+
+        // Drop session-owned queued streams, then user-owned handles, and
+        // observe all client admission permits return to the semaphore.
+        drop(server);
+        drop(local);
+        drop(remote);
+        drop(queued_sender);
+        assert_eq!(client.available_stream_permits(), 64);
+        assert!(client.open_stream().await.is_err());
+
+        // Cleanup of one failed physical session does not poison independent
+        // sessions created afterward.
+        let (fresh_client, mut fresh_server) = pair_with_limits(8, 4).await;
+        let mut fresh = fresh_client.open_stream().await.unwrap();
+        send_initial(&mut fresh, b"fresh-session").await;
+        let mut fresh_peer = fresh_server.accept_stream().await.unwrap();
+        assert_eq!(read_initial(&mut fresh_peer).await, b"fresh-session");
+        fresh_peer.write_all(b"fresh-ok").await.unwrap();
+        let mut reply = [0; 8];
+        fresh.read_exact(&mut reply).await.unwrap();
+        assert_eq!(&reply, b"fresh-ok");
+    })
+    .await
+    .expect("RESOURCE-06c cleanup timed out");
 }
 
 fn synthetic_byte(offset: usize) -> u8 {

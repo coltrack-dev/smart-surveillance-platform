@@ -5,7 +5,7 @@ use std::{
     pin::Pin,
     task::{Context, Poll},
 };
-use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{mpsc, oneshot, watch, OwnedSemaphorePermit, Semaphore};
 use yamux::{Config, Connection, Mode, Stream};
 
 pub const MAX_CONCURRENT_STREAMS: usize = 64;
@@ -57,6 +57,7 @@ pub struct YamuxSession {
     commands: mpsc::Sender<Command>,
     accepted: mpsc::Receiver<ManagedStream>,
     admission: std::sync::Arc<Semaphore>,
+    driver_terminated: watch::Receiver<bool>,
 }
 
 impl YamuxSession {
@@ -92,6 +93,7 @@ impl YamuxSession {
         let driver_admission = admission.clone();
         let (commands, mut command_rx) = mpsc::channel::<Command>(COMMAND_CAPACITY);
         let (accepted_tx, accepted) = mpsc::channel::<ManagedStream>(inbound_capacity);
+        let (terminated_tx, driver_terminated) = watch::channel(false);
 
         tokio::spawn(async move {
             enum Progress {
@@ -101,6 +103,7 @@ impl YamuxSession {
                     OwnedSemaphorePermit,
                 ),
                 OpenRejected,
+                OpenCancelled,
                 Accepted(Stream),
                 Closed,
             }
@@ -118,6 +121,7 @@ impl YamuxSession {
                     progress = poll_fn(|cx| {
                         if pending_open.as_ref().is_some_and(|(reply, _)| reply.is_closed()) {
                             pending_open.take();
+                            return Poll::Ready(Progress::OpenCancelled);
                         }
                         if pending_open.is_some() {
                             match connection.poll_new_outbound(cx) {
@@ -140,6 +144,7 @@ impl YamuxSession {
                             let _ = reply.send(Ok(managed));
                         },
                         Progress::OpenRejected => if let Some((reply, permit)) = pending_open.take() { drop(permit); let _ = reply.send(Err("native Yamux hard limit reached")); },
+                        Progress::OpenCancelled => {},
                         Progress::Accepted(stream) => match driver_admission.clone().try_acquire_owned() {
                             Ok(permit) => match accepted_tx.try_send(ManagedStream { stream, _permit: permit }) {
                             Ok(()) => {}
@@ -152,12 +157,14 @@ impl YamuxSession {
                     }
                 }
             }
+            let _ = terminated_tx.send(true);
         });
 
         Self {
             commands,
             accepted,
             admission,
+            driver_terminated,
         }
     }
 
@@ -180,5 +187,18 @@ impl YamuxSession {
 
     pub async fn accept_stream(&mut self) -> Option<ManagedStream> {
         self.accepted.recv().await
+    }
+
+    pub async fn wait_terminated(&self) {
+        let mut terminated = self.driver_terminated.clone();
+        while !*terminated.borrow() {
+            if terminated.changed().await.is_err() {
+                break;
+            }
+        }
+    }
+
+    pub fn available_stream_permits(&self) -> usize {
+        self.admission.available_permits()
     }
 }
