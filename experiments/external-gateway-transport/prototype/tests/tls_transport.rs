@@ -3,6 +3,9 @@ use external_gateway_transport_prototype::{
     certificate_identity::{AuthenticatedAgentIdentity, CertificateFingerprint},
     forwarding::TcpForwarder,
     http_gateway::HttpGateway,
+    installation_registry::{
+        AuthorizationError, InstallationRegistry, InstallationRegistryEntryConfig,
+    },
     tls::{
         accept_server_tls, agent_client_config, agent_mtls_server_config_from_pem,
         connect_verified, load_certificate_chain, load_private_key, server_auth_client_config,
@@ -597,6 +600,124 @@ fn cert_id_03_reissued_certificate_with_same_key_has_new_fingerprint() {
         CertificateFingerprint::from_der(first.der().as_ref()),
         CertificateFingerprint::from_der(second.der().as_ref())
     );
+}
+
+#[tokio::test]
+async fn registry_01_authenticated_certificate_resolves_trusted_installation_and_tenant() {
+    timeout(TEST_TIMEOUT, async {
+        let server = test_identity("localhost");
+        let client = client_test_identity();
+        let (_gateway, _agent, authenticated_identity, _) =
+            mtls_wss_pair(&server, &client, agent_connector(&server, &client)).await;
+        let registry = InstallationRegistry::new(vec![InstallationRegistryEntryConfig::new(
+            "11111111-1111-4111-8111-111111111111",
+            vec!["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".to_owned()],
+            true,
+            vec![authenticated_identity.fingerprint().to_hex()],
+        )])
+        .unwrap();
+
+        let context = registry.authorize(&authenticated_identity).unwrap();
+        assert_eq!(
+            context.installation_id().to_string(),
+            "11111111-1111-4111-8111-111111111111"
+        );
+        assert_eq!(context.tenant_ids().len(), 1);
+        assert_eq!(
+            context.tenant_ids()[0].to_string(),
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        );
+    })
+    .await
+    .expect("REGISTRY-01 timed out");
+}
+
+#[tokio::test]
+async fn registry_02_unknown_authenticated_fingerprint_is_rejected() {
+    timeout(TEST_TIMEOUT, async {
+        let server = test_identity("localhost");
+        let client = client_test_identity();
+        let (_gateway, _agent, authenticated_identity, _) =
+            mtls_wss_pair(&server, &client, agent_connector(&server, &client)).await;
+        let unrelated = client_test_identity();
+        let unrelated_fingerprint = CertificateFingerprint::from_der(unrelated.leaf.as_ref());
+        let registry = InstallationRegistry::new(vec![InstallationRegistryEntryConfig::new(
+            "11111111-1111-4111-8111-111111111111",
+            vec!["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".to_owned()],
+            true,
+            vec![unrelated_fingerprint.to_hex()],
+        )])
+        .unwrap();
+
+        assert_eq!(
+            registry.authorize(&authenticated_identity),
+            Err(AuthorizationError::AgentNotAuthorized)
+        );
+    })
+    .await
+    .expect("REGISTRY-02 timed out");
+}
+
+#[tokio::test]
+async fn registry_03_disabled_installation_is_rejected() {
+    timeout(TEST_TIMEOUT, async {
+        let server = test_identity("localhost");
+        let client = client_test_identity();
+        let (_gateway, _agent, authenticated_identity, _) =
+            mtls_wss_pair(&server, &client, agent_connector(&server, &client)).await;
+        let registry = InstallationRegistry::new(vec![InstallationRegistryEntryConfig::new(
+            "11111111-1111-4111-8111-111111111111",
+            vec!["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".to_owned()],
+            false,
+            vec![authenticated_identity.fingerprint().to_hex()],
+        )])
+        .unwrap();
+
+        assert_eq!(
+            registry.authorize(&authenticated_identity),
+            Err(AuthorizationError::AgentNotAuthorized)
+        );
+    })
+    .await
+    .expect("REGISTRY-03 timed out");
+}
+
+#[tokio::test]
+async fn registry_07_authenticated_installations_resolve_to_isolated_tenants() {
+    timeout(TEST_TIMEOUT, async {
+        let server_a = test_identity("localhost");
+        let client_a = client_test_identity();
+        let (_gateway_a, _agent_a, identity_a, _) =
+            mtls_wss_pair(&server_a, &client_a, agent_connector(&server_a, &client_a)).await;
+        let server_b = test_identity("localhost");
+        let client_b = client_test_identity();
+        let (_gateway_b, _agent_b, identity_b, _) =
+            mtls_wss_pair(&server_b, &client_b, agent_connector(&server_b, &client_b)).await;
+        let registry = InstallationRegistry::new(vec![
+            InstallationRegistryEntryConfig::new(
+                "11111111-1111-4111-8111-111111111111",
+                vec!["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".to_owned()],
+                true,
+                vec![identity_a.fingerprint().to_hex()],
+            ),
+            InstallationRegistryEntryConfig::new(
+                "22222222-2222-4222-8222-222222222222",
+                vec!["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".to_owned()],
+                true,
+                vec![identity_b.fingerprint().to_hex()],
+            ),
+        ])
+        .unwrap();
+
+        let context_a = registry.authorize(&identity_a).unwrap();
+        let context_b = registry.authorize(&identity_b).unwrap();
+        assert_ne!(context_a.installation_id(), context_b.installation_id());
+        assert_eq!(context_a.tenant_ids().len(), 1);
+        assert_eq!(context_b.tenant_ids().len(), 1);
+        assert_ne!(context_a.tenant_ids()[0], context_b.tenant_ids()[0]);
+    })
+    .await
+    .expect("REGISTRY-07 timed out");
 }
 
 #[tokio::test]
