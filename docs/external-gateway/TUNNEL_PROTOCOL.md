@@ -10,6 +10,16 @@
 
 No custom cipher, key exchange, or authentication protocol. TLS 1.2+ (prefer 1.3) and X.509 mTLS; protocol framing must be versioned and bounded.
 
+## TLS composition and trust boundary
+
+The selected prototype composition is `TCP -> TLS -> WebSocket -> WsByteStream -> Yamux -> HTTP forwarding`, using the lockfile's `rustls 0.23.48`, `tokio-rustls 0.26.6`, and `tokio-tungstenite 0.28.0`. The Agent initiates TLS/WSS outbound on TCP 443. Before the WebSocket upgrade, it validates the Gateway certificate chain and the configured Agent endpoint hostname, and presents its client certificate. The Agent endpoint requires the client certificate; a separate browser HTTPS endpoint on a distinct SNI policy does not. TLS 1.3 is preferred and TLS 1.2 is the minimum. No plaintext fallback is permitted.
+
+The Agent trust store is configured with the authorized Gateway server roots; the Gateway's Agent verifier uses a separate configured Agent CA. Verify validity dates, chain signatures, endpoint SAN on the client side, and client-auth EKU/key usage on the server side. An accepted client certificate does not by itself authorize an installation or any tenant. After TLS and WebSocket establishment, the future application handshake must negotiate the supported tunnel protocol version and bind the authenticated certificate to a registered installation before the session can own that installation's hostname. Tenant authorization remains in existing platform services. Enrollment, production certificate issuance, automated renewal, and revocation infrastructure are outside this phase.
+
+The preferred edge arrangement preserves Agent TLS through the load balancer (TLS passthrough), allowing the Gateway to validate the original client certificate. Terminating Agent TLS at a load balancer and establishing a separate backend mTLS hop authenticates the load balancer, not the original Agent. Such termination remains unsupported until original-certificate validation and an integrity-protected assertion bound to that connection are explicitly designed. Browser TLS termination may follow a separate trusted policy and is inside the user-credential trust boundary.
+
+The prototype now has a server-authenticated TLS transport beneath its WebSocket/Yamux exchange. It does not implement client-certificate authentication, installation authorization, or certificate lifecycle management; the server-only TLS configuration is not the authorized Agent endpoint. The mTLS and installation-identity requirements above remain future work, not claims about current runtime behavior.
+
 ## Lifecycle
 
 1. Agent resolves configured agent endpoint and opens outbound TLS on TCP 443, validates server name and chain, presents its installation client certificate. Agent and browser endpoints are distinct logical listeners/SNI names (e.g. `agent.gateway.example` and `*.access.gateway.example`) even when sharing an IP/port. Agent SNI selects an mTLS-required TLS policy; browser SNI selects standard HTTPS and must never reach the agent protocol handler.

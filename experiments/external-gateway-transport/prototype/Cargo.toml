@@ -19,7 +19,12 @@ tokio-tungstenite.workspace = true
 yamux.workspace = true
 futures-util = { workspace = true, features = ["io"] }
 uuid.workspace = true
-rcgen.workspace = true
 rustls.workspace = true
 rustls-pemfile.workspace = true
 tokio-util.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

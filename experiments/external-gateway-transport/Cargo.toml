@@ -25,3 +25,4 @@ rcgen = "0.14"
 rustls = "0.23"
 rustls-pemfile = "2"
 tokio-util = { version = "0.7", features = ["rt", "compat"] }
+libc = "0.2"
