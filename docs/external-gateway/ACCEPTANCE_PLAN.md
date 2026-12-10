@@ -17,19 +17,19 @@ Use isolated project names, networks, certificates and disposable data. Select f
 
 ## Phase 4.2A.1.4 — TLS/mTLS acceptance matrix
 
-Phase 4.2A.1.4a defined the TLS architecture only. Phase 4.2A.1.4b implemented a server-authenticated TLS transport beneath WebSocket and Yamux, but not mTLS, installation authorization, or the production browser HTTPS endpoint. Use isolated loopback listeners, ephemeral test CAs, and ephemeral leaf certificates; test keys are created in temporary directories and removed by the test harness. The server-only TLS listener is an intermediate prototype and is not an authorized Agent endpoint.
+Phase 4.2A.1.4a defined the TLS architecture. Phase 4.2A.1.4b implemented server-authenticated TLS; Phase 4.2A.1.4c adds a separate mandatory-mTLS Agent TLS configuration and Agent client configuration. Use isolated loopback listeners, ephemeral test CAs, and ephemeral leaf certificates; test keys are created in temporary directories and removed by the test harness. Server-only TLS remains separate for browser policy and isolated tests; it is never used as an Agent endpoint.
 
 | ID | Scenario | Required result | Status |
 | --- | --- | --- | --- |
 | TLS-01 | Trusted server-only TLS handshake, matching hostname, no client certificate | TLS 1.3 and TLS 1.2 handshakes pass. Browser HTTPS application endpoint itself is not implemented, so this row is PARTIAL. | PARTIAL |
-| TLS-02 | Agent WSS with trusted Gateway certificate, matching hostname, and trusted client certificate | TLS mTLS and WebSocket establishment succeed | NOT RUN |
-| TLS-03 | Agent connects without a client certificate | Agent TLS handshake is rejected; no plaintext or browser-policy fallback | NOT RUN |
-| TLS-04 | Agent presents a certificate from an untrusted CA | Agent TLS handshake is rejected | NOT RUN |
+| TLS-02 | Agent WSS with trusted Gateway certificate, matching hostname, and trusted client certificate | TLS 1.3 and TLS 1.2 mTLS handshakes, WSS, peer-chain availability, and Yamux request/response succeed | PASS |
+| TLS-03 | Agent connects without a client certificate | Agent TLS handshake is rejected; no WebSocket/Yamux session or policy fallback | PASS |
+| TLS-04 | Agent presents a certificate from an untrusted CA | Agent TLS handshake is rejected before WebSocket/Yamux | PASS |
 | TLS-05 | Agent does not trust the Gateway server certificate chain | Client rejects the TLS peer; no WSS/Yamux session is established | PASS |
 | TLS-06 | Gateway certificate SAN does not match configured Agent hostname | Client rejects the TLS peer despite its otherwise trusted issuer | PASS |
 | TLS-07 | Expired server certificate | Client rejects the TLS peer despite its otherwise trusted issuer | PASS |
 | TLS-08 | Plaintext HTTP/WebSocket bytes sent to TLS-only listener | Connection is rejected without protocol downgrade | PASS |
-| TLS-09 | HTTP forwarding over a valid mTLS-protected tunnel | Existing HTTP forwarding semantics, streaming and failure behavior remain intact over encrypted transport | NOT RUN |
+| TLS-09 | HTTP forwarding over a valid mTLS-protected tunnel | Multiple HTTP requests use one authenticated physical WSS/Yamux session and preserve response payload integrity | PASS |
 | TLS-10 | Existing transport regression suite after TLS adapter integration | All pre-TLS adapter, Yamux, forwarding, HTTP and resource tests remain passing | PASS |
 
 Supplemental server-authenticated transport results (these do not satisfy the mTLS cases above):
@@ -41,13 +41,13 @@ Supplemental server-authenticated transport results (these do not satisfy the mT
 | TLS-WSS-03 | HTTP reverse forwarding over the encrypted server-authenticated WSS/Yamux tunnel | PASS |
 | TLS-KEY-01 | Private-key loader rejects group/world-readable Unix key file | PASS |
 
-The TLS suite contains nine tests: TLS-01 includes separate TLS 1.3 and TLS 1.2 handshake tests; TLS-05, TLS-06, TLS-07, TLS-08, TLS-WSS-01/02/03, and TLS-KEY-01 are the remaining cases. `TLS-02`, `TLS-03`, `TLS-04`, and mTLS-specific `TLS-09` remain NOT RUN because client certificate authentication and installation authorization are outside this implementation phase.
+The TLS suite adds three mTLS cases: valid client authentication at TLS 1.3 and TLS 1.2 (including peer chain inspection and Yamux exchange), missing client certificate rejection, and untrusted client certificate rejection. The HTTP forwarding case runs over mTLS and sends multiple requests through the same authenticated session. TLS-01 remains PARTIAL because the browser HTTPS application endpoint is not implemented. TLS-10 is updated only after the full workspace suite is executed.
 
 Additional assertions: test TLS 1.3 negotiation and TLS 1.2 minimum compatibility; reject older protocol versions. Verify certificate chain, validity, hostname and client-auth EKU/key usage checks independently. Confirm private test keys are temporary and absent from Git status after test cleanup. A valid mTLS handshake must not be counted as installation or tenant authorization; certificate-to-installation binding is explicitly outside this acceptance phase.
 
-Keep enrollment, production certificate provisioning, certificate rotation/revocation, load-balancer identity assertions, installation authorization, browser OIDC, real HLS, and public-network TLS deployment acceptance as later gates.
+Certificate trust authentication is not installation authorization: this phase does not map peer certificates to installation IDs or tenants. Keep enrollment, production certificate provisioning, certificate rotation/revocation, load-balancer identity assertions, installation authorization, browser OIDC, real HLS, and public-network TLS deployment acceptance as later gates.
 
-### Phase 4.2A.1.4b current validation
+### Phase 4.2A.1.4b historical validation
 
 - `cargo fmt --all` and `cargo fmt --all -- --check` — PASS.
 - `cargo check --locked --all-targets` — PASS; existing unused-dependency warnings remain for `h2` and `uuid`.
@@ -55,4 +55,13 @@ Keep enrollment, production certificate provisioning, certificate rotation/revoc
 - `cargo test --locked` — PASS, 47 integration tests total: the 38 existing tests plus 9 TLS tests.
 - `git diff --check` — PASS.
 
-No production endpoints, services, or deployment profiles were started or changed. TLS listeners used by the test suite bind to loopback only.
+### Phase 4.2A.1.4c current validation
+
+- `cargo fmt --all` — PASS.
+- `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS; existing unused-dependency warnings remain for `h2` and `uuid`.
+- `cargo test --locked --test tls_transport -- --nocapture` — PASS, 12/12 TLS tests, including TLS 1.2/1.3 mTLS, absent/untrusted client rejection, peer chain availability and mTLS HTTP forwarding.
+- `cargo test --locked` — PASS, 50/50 integration tests: 47 previous tests plus 3 new mTLS tests.
+- `git diff --check` — PASS.
+
+Server-only TLS remains usable without a client certificate (TLS-01); the same unauthenticated client is rejected by the dedicated mTLS endpoint (TLS-03). The HTTP case sends two requests through one mTLS-authenticated physical WSS/Yamux session. All test listeners use loopback only; generated keys are temporary and removed by the test harness. No installation or tenant authorization is inferred from successful mTLS.

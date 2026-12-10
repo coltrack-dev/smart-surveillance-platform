@@ -18,7 +18,7 @@ The Agent trust store is configured with the authorized Gateway server roots; th
 
 The preferred edge arrangement preserves Agent TLS through the load balancer (TLS passthrough), allowing the Gateway to validate the original client certificate. Terminating Agent TLS at a load balancer and establishing a separate backend mTLS hop authenticates the load balancer, not the original Agent. Such termination remains unsupported until original-certificate validation and an integrity-protected assertion bound to that connection are explicitly designed. Browser TLS termination may follow a separate trusted policy and is inside the user-credential trust boundary.
 
-The prototype now has a server-authenticated TLS transport beneath its WebSocket/Yamux exchange. It does not implement client-certificate authentication, installation authorization, or certificate lifecycle management; the server-only TLS configuration is not the authorized Agent endpoint. The mTLS and installation-identity requirements above remain future work, not claims about current runtime behavior.
+The prototype now has separate server-only and mandatory-mTLS TLS configurations beneath its WebSocket/Yamux exchange. The Agent mTLS endpoint requires a client certificate chaining to the configured Agent CA, while the Agent verifies the configured Gateway CA and hostname. The server side can expose the authenticated peer certificate chain after handshake. This is certificate peer authentication only; it does not authorize an installation or tenant. Certificate provisioning, rotation, revocation infrastructure and the production listener remain future work.
 
 ## Lifecycle
 

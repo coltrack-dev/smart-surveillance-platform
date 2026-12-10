@@ -3,14 +3,15 @@ use external_gateway_transport_prototype::{
     forwarding::TcpForwarder,
     http_gateway::HttpGateway,
     tls::{
-        accept_server_tls, connect_verified, load_certificate_chain, load_private_key,
-        server_auth_client_config, server_only_config_from_pem, trusted_roots,
+        accept_server_tls, agent_client_config, agent_mtls_server_config_from_pem,
+        connect_verified, load_certificate_chain, load_private_key, server_auth_client_config,
+        server_only_config_from_pem, trusted_roots, verified_peer_certificates,
     },
     ws_stream::{websocket_config, WsByteStream, DEFAULT_BUFFER_CAPACITY},
     yamux_session::YamuxSession,
 };
 use futures_util::io::{AsyncReadExt as FuturesReadExt, AsyncWriteExt as FuturesWriteExt};
-use http::{Request, Uri};
+use http::Request;
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
 use rcgen::{
@@ -46,8 +47,10 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(8);
 struct TestIdentityFiles {
     directory: PathBuf,
     root: CertificateDer<'static>,
+    leaf: CertificateDer<'static>,
     certificate_path: PathBuf,
     private_key_path: PathBuf,
+    root_path: PathBuf,
 }
 
 impl Drop for TestIdentityFiles {
@@ -65,6 +68,18 @@ fn expired_test_identity(hostname: &str) -> TestIdentityFiles {
 }
 
 fn test_identity_with_expiry(hostname: &str, expired: bool) -> TestIdentityFiles {
+    test_identity_with_usage(hostname, expired, ExtendedKeyUsagePurpose::ServerAuth)
+}
+
+fn client_test_identity() -> TestIdentityFiles {
+    test_identity_with_usage("agent-test", false, ExtendedKeyUsagePurpose::ClientAuth)
+}
+
+fn test_identity_with_usage(
+    hostname: &str,
+    expired: bool,
+    usage: ExtendedKeyUsagePurpose,
+) -> TestIdentityFiles {
     let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     ca_params.key_usages = vec![
@@ -79,9 +94,7 @@ fn test_identity_with_expiry(hostname: &str, expired: bool) -> TestIdentityFiles
     let mut server_params = CertificateParams::new(vec![hostname.to_owned()]).unwrap();
     server_params.use_authority_key_identifier_extension = true;
     server_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
-    server_params
-        .extended_key_usages
-        .push(ExtendedKeyUsagePurpose::ServerAuth);
+    server_params.extended_key_usages.push(usage);
     if expired {
         server_params.not_before = rcgen::date_time_ymd(1999, 1, 1);
         server_params.not_after = rcgen::date_time_ymd(2000, 1, 1);
@@ -100,11 +113,13 @@ fn test_identity_with_expiry(hostname: &str, expired: bool) -> TestIdentityFiles
 
     let certificate_path = directory.join("server-chain.pem");
     let private_key_path = directory.join("server-key.pem");
+    let root_path = directory.join("root.pem");
     fs::write(
         &certificate_path,
         format!("{}{}", server_certificate.pem(), ca_certificate.pem()),
     )
     .unwrap();
+    fs::write(&root_path, ca_certificate.pem()).unwrap();
     let mut key_options = OpenOptions::new();
     key_options.write(true).create_new(true);
     #[cfg(unix)]
@@ -120,8 +135,10 @@ fn test_identity_with_expiry(hostname: &str, expired: bool) -> TestIdentityFiles
     TestIdentityFiles {
         directory,
         root: ca_certificate.der().clone(),
+        leaf: server_certificate.der().clone(),
         certificate_path,
         private_key_path,
+        root_path,
     }
 }
 
@@ -191,6 +208,95 @@ async fn wss_pair(identity: &TestIdentityFiles) -> (YamuxSession, YamuxSession) 
     )
 }
 
+async fn mtls_wss_pair(
+    server_identity: &TestIdentityFiles,
+    client_identity: &TestIdentityFiles,
+    connector: TlsConnector,
+) -> (
+    YamuxSession,
+    YamuxSession,
+    Vec<CertificateDer<'static>>,
+    rustls::ProtocolVersion,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let acceptor = TlsAcceptor::from(
+        agent_mtls_server_config_from_pem(
+            &server_identity.certificate_path,
+            &server_identity.private_key_path,
+            &client_identity.root_path,
+        )
+        .unwrap(),
+    );
+    let server_ws = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let tls = accept_server_tls(&acceptor, socket).await?;
+        let chain = verified_peer_certificates(&tls)?.to_vec();
+        let version = tls.get_ref().1.protocol_version().unwrap();
+        let websocket = accept_async_with_config(tls, Some(websocket_config()))
+            .await
+            .unwrap();
+        Ok::<_, anyhow::Error>((
+            WsByteStream::new(websocket, DEFAULT_BUFFER_CAPACITY),
+            chain,
+            version,
+        ))
+    });
+
+    let socket = TcpStream::connect(address).await.unwrap();
+    let tls = connect_verified(&connector, "localhost", socket)
+        .await
+        .unwrap();
+    let request = "wss://localhost/agent-tunnel"
+        .into_client_request()
+        .unwrap();
+    let (websocket, response) = client_async_with_config(request, tls, Some(websocket_config()))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), http::StatusCode::SWITCHING_PROTOCOLS);
+    let (gateway_ws, peer_chain, version) = server_ws.await.unwrap().unwrap();
+    (
+        YamuxSession::new(gateway_ws, Mode::Server),
+        YamuxSession::new(
+            WsByteStream::new(websocket, DEFAULT_BUFFER_CAPACITY),
+            Mode::Client,
+        ),
+        peer_chain,
+        version,
+    )
+}
+
+fn agent_connector(
+    server_identity: &TestIdentityFiles,
+    client_identity: &TestIdentityFiles,
+) -> TlsConnector {
+    TlsConnector::from(
+        agent_client_config(
+            trusted_roots([server_identity.root.clone()]).unwrap(),
+            load_certificate_chain(&client_identity.certificate_path).unwrap(),
+            load_private_key(&client_identity.private_key_path).unwrap(),
+        )
+        .unwrap(),
+    )
+}
+
+fn agent_tls12_connector(
+    server_identity: &TestIdentityFiles,
+    client_identity: &TestIdentityFiles,
+) -> TlsConnector {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS12])
+        .unwrap()
+        .with_root_certificates(trusted_roots([server_identity.root.clone()]).unwrap())
+        .with_client_auth_cert(
+            load_certificate_chain(&client_identity.certificate_path).unwrap(),
+            load_private_key(&client_identity.private_key_path).unwrap(),
+        )
+        .unwrap();
+    TlsConnector::from(Arc::new(config))
+}
+
 #[tokio::test]
 async fn tls_01_trusted_server_handshake_checks_hostname_and_accepts_no_client_cert() {
     timeout(TEST_TIMEOUT, async {
@@ -249,6 +355,120 @@ async fn tls_01_tls12_minimum_version_is_supported() {
     .expect("TLS 1.2 handshake timed out");
 }
 
+async fn assert_mtls_yamux_exchange(
+    server_identity: &TestIdentityFiles,
+    client_identity: &TestIdentityFiles,
+    connector: TlsConnector,
+    expected_version: rustls::ProtocolVersion,
+) {
+    let (gateway, mut agent, peer_chain, negotiated) =
+        mtls_wss_pair(server_identity, client_identity, connector).await;
+    assert_eq!(negotiated, expected_version);
+    assert_eq!(peer_chain.first(), Some(&client_identity.leaf));
+
+    let mut outbound = gateway.open_stream().await.unwrap();
+    outbound
+        .write_all(b"mtls-yamux-request\0\xff")
+        .await
+        .unwrap();
+    outbound.flush().await.unwrap();
+    let mut inbound = agent.accept_stream().await.unwrap();
+    let mut request = vec![0; b"mtls-yamux-request\0\xff".len()];
+    inbound.read_exact(&mut request).await.unwrap();
+    assert_eq!(&request, b"mtls-yamux-request\0\xff");
+    inbound.write_all(b"mtls-yamux-response").await.unwrap();
+    inbound.flush().await.unwrap();
+    let mut response = vec![0; b"mtls-yamux-response".len()];
+    outbound.read_exact(&mut response).await.unwrap();
+    assert_eq!(&response, b"mtls-yamux-response");
+}
+
+#[tokio::test]
+async fn tls_02_trusted_mutual_tls_accepts_tls13_and_tls12_and_exposes_peer_chain() {
+    timeout(TEST_TIMEOUT, async {
+        let server_identity = test_identity("localhost");
+        let client_identity = client_test_identity();
+        assert_mtls_yamux_exchange(
+            &server_identity,
+            &client_identity,
+            agent_connector(&server_identity, &client_identity),
+            rustls::ProtocolVersion::TLSv1_3,
+        )
+        .await;
+        assert_mtls_yamux_exchange(
+            &server_identity,
+            &client_identity,
+            agent_tls12_connector(&server_identity, &client_identity),
+            rustls::ProtocolVersion::TLSv1_2,
+        )
+        .await;
+    })
+    .await
+    .expect("TLS-02 mTLS handshakes or Yamux exchange timed out");
+}
+
+async fn rejected_mtls_connection(server_identity: &TestIdentityFiles, connector: TlsConnector) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let acceptor = TlsAcceptor::from(
+        agent_mtls_server_config_from_pem(
+            &server_identity.certificate_path,
+            &server_identity.private_key_path,
+            &server_identity.root_path,
+        )
+        .unwrap(),
+    );
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let tls = accept_server_tls(&acceptor, socket).await?;
+        let websocket = accept_async_with_config(tls, Some(websocket_config())).await?;
+        Ok::<_, anyhow::Error>(websocket)
+    });
+
+    let socket = TcpStream::connect(address).await.unwrap();
+    let client_result = connect_verified(&connector, "localhost", socket).await;
+    if let Ok(tls) = client_result {
+        let request = "wss://localhost/agent-tunnel"
+            .into_client_request()
+            .unwrap();
+        assert!(
+            client_async_with_config(request, tls, Some(websocket_config()))
+                .await
+                .is_err()
+        );
+    }
+    let server_result = timeout(TEST_TIMEOUT, server).await.unwrap().unwrap();
+    assert!(
+        server_result.is_err(),
+        "mTLS endpoint accepted an unauthenticated client"
+    );
+}
+
+#[tokio::test]
+async fn tls_03_missing_client_certificate_is_rejected_before_wss_or_yamux() {
+    timeout(TEST_TIMEOUT, async {
+        let server_identity = test_identity("localhost");
+        let no_certificate =
+            server_auth_client_config(trusted_roots([server_identity.root.clone()]).unwrap())
+                .unwrap();
+        rejected_mtls_connection(&server_identity, TlsConnector::from(no_certificate)).await;
+    })
+    .await
+    .expect("TLS-03 rejection timed out");
+}
+
+#[tokio::test]
+async fn tls_04_untrusted_client_certificate_is_rejected_before_wss_or_yamux() {
+    timeout(TEST_TIMEOUT, async {
+        let server_identity = test_identity("localhost");
+        let unrelated_client = client_test_identity();
+        let connector = agent_connector(&server_identity, &unrelated_client);
+        rejected_mtls_connection(&server_identity, connector).await;
+    })
+    .await
+    .expect("TLS-04 rejection timed out");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn tls_private_key_loader_rejects_group_or_world_readable_files() {
@@ -293,28 +513,45 @@ async fn tls_wss_yamux_reverse_request_response_succeeds() {
 async fn tls_http_forwarding_uses_the_encrypted_wss_yamux_tunnel() {
     timeout(TEST_TIMEOUT, async {
         let identity = test_identity("localhost");
-        let (gateway_session, agent_session) = wss_pair(&identity).await;
+        let agent_identity = client_test_identity();
+        let (gateway_session, agent_session, peer_chain, _) = mtls_wss_pair(
+            &identity,
+            &agent_identity,
+            agent_connector(&identity, &agent_identity),
+        )
+        .await;
+        assert_eq!(peer_chain.first(), Some(&agent_identity.leaf));
 
         let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let upstream_address = upstream_listener.local_addr().unwrap();
         let upstream = tokio::spawn(async move {
-            let (mut socket, _) = upstream_listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut byte = [0; 1];
-            while request.len() < 8192 && !request.ends_with(b"\r\n\r\n") {
-                socket.read_exact(&mut byte).await.unwrap();
-                request.push(byte[0]);
+            for (path, body) in [
+                (
+                    "/tls-probe?source=wss",
+                    b"mtls-http-response-one".as_slice(),
+                ),
+                (
+                    "/tls-probe?source=wss-two",
+                    b"mtls-http-response-two".as_slice(),
+                ),
+            ] {
+                let (mut socket, _) = upstream_listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut byte = [0; 1];
+                while request.len() < 8192 && !request.ends_with(b"\r\n\r\n") {
+                    socket.read_exact(&mut byte).await.unwrap();
+                    request.push(byte[0]);
+                }
+                let request_text = String::from_utf8(request).unwrap().to_ascii_lowercase();
+                assert!(request_text.starts_with(&format!("get {path} ")));
+                assert!(request_text.contains(&format!("host: {upstream_address}")));
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+                socket.write_all(body).await.unwrap();
             }
-            let request_text = String::from_utf8(request).unwrap().to_ascii_lowercase();
-            assert!(request_text.starts_with("get /tls-probe?source=wss "));
-            assert!(request_text.contains(&format!("host: {upstream_address}")));
-            let body = b"http-forwarded-over-verified-wss";
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            socket.write_all(response.as_bytes()).await.unwrap();
-            socket.write_all(body).await.unwrap();
         });
 
         let (events_tx, _events_rx) = mpsc::channel(4);
@@ -335,16 +572,21 @@ async fn tls_http_forwarding_uses_the_encrypted_wss_yamux_tunnel() {
             .await
             .unwrap();
         let client_task = tokio::spawn(connection);
-        let request = Request::builder()
-            .uri(Uri::from_static("/tls-probe?source=wss"))
-            .body(Full::new(Bytes::new()))
-            .unwrap();
-        let response = sender.send_request(request).await.unwrap();
-        assert_eq!(response.status(), http::StatusCode::OK);
-        assert_eq!(
-            response.into_body().collect().await.unwrap().to_bytes(),
-            "http-forwarded-over-verified-wss"
-        );
+        for (path, expected) in [
+            ("/tls-probe?source=wss", "mtls-http-response-one"),
+            ("/tls-probe?source=wss-two", "mtls-http-response-two"),
+        ] {
+            let request = Request::builder()
+                .uri(path)
+                .body(Full::new(Bytes::new()))
+                .unwrap();
+            let response = sender.send_request(request).await.unwrap();
+            assert_eq!(response.status(), http::StatusCode::OK);
+            assert_eq!(
+                response.into_body().collect().await.unwrap().to_bytes(),
+                expected
+            );
+        }
         timeout(TEST_TIMEOUT, upstream).await.unwrap().unwrap();
         drop(sender);
         gateway_task.abort();

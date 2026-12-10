@@ -1,12 +1,12 @@
-//! Verified, server-only TLS building blocks for the experimental tunnel.
+//! Verified TLS building blocks for the experimental tunnel.
 //!
-//! This module deliberately does not configure client-certificate
-//! authentication. It is an intermediate transport layer, not the eventual
-//! authenticated Agent endpoint.
+//! Server-only TLS is kept separate for browser endpoints and isolated tests.
+//! Agent tunnels must use the dedicated mandatory-mTLS configuration.
 
 use anyhow::{anyhow, ensure, Context, Result};
 use rustls::{
     pki_types::{CertificateDer, PrivateKeyDer, ServerName},
+    server::WebPkiClientVerifier,
     version, ClientConfig, RootCertStore, ServerConfig, SupportedProtocolVersion,
 };
 use std::{
@@ -81,6 +81,32 @@ pub fn server_only_config(
     Ok(Arc::new(config))
 }
 
+/// Creates the dedicated Agent endpoint config. Rustls requires a client
+/// certificate chaining to `client_roots`; anonymous clients are not allowed.
+pub fn agent_mtls_server_config(
+    server_certificate_chain: Vec<CertificateDer<'static>>,
+    server_private_key: PrivateKeyDer<'static>,
+    client_roots: RootCertStore,
+) -> Result<Arc<ServerConfig>> {
+    ensure!(
+        !server_certificate_chain.is_empty(),
+        "TLS server certificate chain must not be empty"
+    );
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let client_verifier =
+        WebPkiClientVerifier::builder_with_provider(Arc::new(client_roots), provider.clone())
+            .build()
+            .context("build mandatory Agent client certificate verifier")?;
+    let mut config = ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(TLS_VERSIONS)
+        .context("configure supported TLS versions")?
+        .with_client_cert_verifier(client_verifier)
+        .with_single_cert(server_certificate_chain, server_private_key)
+        .context("server certificate and private key do not form a valid identity")?;
+    config.alpn_protocols = vec![HTTP_1_1_ALPN.to_vec()];
+    Ok(Arc::new(config))
+}
+
 /// Loads a PEM certificate chain from a regular, non-symlink file.
 pub fn load_certificate_chain(path: impl AsRef<Path>) -> Result<Vec<CertificateDer<'static>>> {
     let path = path.as_ref();
@@ -121,6 +147,68 @@ pub fn server_only_config_from_pem(
         load_certificate_chain(certificate_path)?,
         load_private_key(private_key_path)?,
     )
+}
+
+/// Loads the server identity and mandatory Agent CA roots from PEM files.
+pub fn agent_mtls_server_config_from_pem(
+    server_certificate_path: impl AsRef<Path>,
+    server_private_key_path: impl AsRef<Path>,
+    client_ca_path: impl AsRef<Path>,
+) -> Result<Arc<ServerConfig>> {
+    agent_mtls_server_config(
+        load_certificate_chain(server_certificate_path)?,
+        load_private_key(server_private_key_path)?,
+        trusted_roots(load_certificate_chain(client_ca_path)?)?,
+    )
+}
+
+/// Creates the Agent client config. It verifies the Gateway chain and
+/// hostname and presents the configured client certificate chain.
+pub fn agent_client_config(
+    server_roots: RootCertStore,
+    client_certificate_chain: Vec<CertificateDer<'static>>,
+    client_private_key: PrivateKeyDer<'static>,
+) -> Result<Arc<ClientConfig>> {
+    ensure!(
+        !client_certificate_chain.is_empty(),
+        "Agent client certificate chain must not be empty"
+    );
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut config = ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(TLS_VERSIONS)
+        .context("configure supported TLS versions")?
+        .with_root_certificates(server_roots)
+        .with_client_auth_cert(client_certificate_chain, client_private_key)
+        .context("Agent certificate and private key do not form a valid identity")?;
+    config.alpn_protocols = vec![HTTP_1_1_ALPN.to_vec()];
+    Ok(Arc::new(config))
+}
+
+/// Loads the Agent client certificate and key and builds its verified TLS
+/// client config using the explicitly supplied Gateway CA PEM file.
+pub fn agent_client_config_from_pem(
+    server_ca_path: impl AsRef<Path>,
+    client_certificate_path: impl AsRef<Path>,
+    client_private_key_path: impl AsRef<Path>,
+) -> Result<Arc<ClientConfig>> {
+    agent_client_config(
+        trusted_roots(load_certificate_chain(server_ca_path)?)?,
+        load_certificate_chain(client_certificate_path)?,
+        load_private_key(client_private_key_path)?,
+    )
+}
+
+/// Returns the verified peer certificate chain from a completed server-side
+/// mTLS handshake. This authenticates the certificate key holder only; it does
+/// not authorize an installation or tenant.
+pub fn verified_peer_certificates<IO>(
+    stream: &ServerTlsStream<IO>,
+) -> Result<&[CertificateDer<'static>]> {
+    stream
+        .get_ref()
+        .1
+        .peer_certificates()
+        .context("TLS connection has no authenticated peer certificate")
 }
 
 /// Completes a client TLS handshake with the supplied DNS name and bounded
