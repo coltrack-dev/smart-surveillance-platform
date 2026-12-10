@@ -37,3 +37,97 @@ Inbound delivery is nonblocking. When the bounded accepted queue is full, the dr
 RESOURCE-01–06 loopback tests cover slow-consumer `Poll::Pending`, independent control streams, 1,000 sequential churn cycles, 50 × 20 concurrent churn, physical TCP proxy abort, pending reads/writes/opens, task completion and a fresh independent session. The suite contains 23 integration tests: 8 WebSocket adapter tests, 9 backpressure/resource tests, 1 basic Yamux test and 5 concurrent Yamux tests; WS-LIMIT-01 through WS-LIMIT-03 are included in the adapter suite. Lifecycle observers report completion of both WebSocket pumps and the Yamux driver; they do not abort tasks. A pending open may race and return a local handle before the driver observes TCP loss; the test verifies its terminal behavior after session termination and does not treat it as remotely established.
 
 This acceptance does not establish measured process RSS limits, production throughput, long-duration video streaming capacity, silent network blackhole behavior, automatic reconnect or generation fencing, or TLS/mTLS and installation identity security. These remain later-phase work. Loopback tests are not public-network capacity qualification.
+
+## Phase 4.2A.1.3 reverse forwarding acceptance
+
+This section records the completed loopback reverse-forwarding prototype. It supersedes earlier statements above that the prototype only contained a Yamux exchange and had not yet validated HTTP or lifecycle behavior. The transport decision remains a prototype result; none of these loopback checks establishes public deployment readiness.
+
+### Data path
+
+```mermaid
+flowchart LR
+  Browser[HTTP/1.1 client] -->|loopback HTTP endpoint| Gateway[HttpGateway]
+  Gateway -->|one Yamux stream per request| Session[Gateway YamuxSession]
+  Session <-->|single WebSocket byte stream| AgentSession[Agent YamuxSession]
+  AgentSession --> Forwarder[TcpForwarder]
+  Forwarder -->|one fixed configured TCP address per stream| Upstream[Local HTTP or TCP upstream]
+```
+
+`HttpGateway` terminates an experimental loopback HTTP/1.1 connection, requests a logical stream from its bounded stream broker, and runs Hyper's HTTP/1 client over that stream. On the installation side, `TcpForwarder` accepts the stream and connects only to its configured `SocketAddr`; callers cannot select a destination. The forwarder uses Tokio `copy_bidirectional_with_sizes`, so request and response bytes flow incrementally with half-close propagation. Forwarding tasks are owned by a `JoinSet`; the Gateway owns its HTTP client connection tasks and each response body owns the upstream Hyper connection driver until completion or cancellation.
+
+### HTTP behavior and configured bounds
+
+The prototype preserves the request method and origin-form path/query, forces HTTP/1.1 on the upstream request, and replaces the client `Host` value with the configured upstream authority. It removes standard hop-by-hop headers and every header named by `Connection` on both request and response. It rejects `CONNECT`, requests with a scheme or authority (including absolute-form proxy targets), an `Upgrade` header, and a `Connection` token naming `upgrade` with `400 Bad Request`. Existing tests exercise fixed Host replacement and nominated-header filtering. The request-form rejection paths are verified by source inspection, but do not have dedicated HTTP integration assertions in this phase.
+
+Ordinary upstream HTTP statuses and permitted end-to-end headers are relayed. Failure to open a Yamux stream, establish the HTTP/1 handshake, or obtain upstream response headers before the configured deadline maps to `502 Bad Gateway`. Once response headers have been returned to the client, the status is committed: a truncated upstream or tunnel-failed body surfaces as a body error/incomplete body and is not rewritten to 502.
+
+Current prototype constants:
+
+| Resource | Configured value |
+| --- | ---: |
+| HTTP client connections per Gateway listener | 64 |
+| Pending HTTP-to-Yamux stream requests | 32 |
+| Yamux application active streams per physical session | 64 |
+| Native Yamux hard stream limit | 128 |
+| Pending outbound Yamux stream commands | 32 |
+| Queued accepted inbound Yamux streams | 32 |
+| WebSocket duplex buffer | 64 KiB |
+| WebSocket frame, message and outbound binary chunk | 64 KiB each |
+| WebSocket write buffer / maximum write buffer / read buffer | 32 / 256 / 64 KiB |
+| Per-direction TCP forwarding copy buffer | 16 KiB |
+| Upstream TCP connect timeout | 3 seconds |
+| Yamux open timeout | 5 seconds |
+| HTTP handshake / response-header timeout | 10 seconds |
+| Forwarding tasks | 64 |
+
+These are configured bounds, not measured aggregate RSS or a total-memory proof. HTTP request and response bodies are streamed; the prototype does not intentionally collect arbitrary bodies in full.
+
+### Cancellation, completion events and lifecycle
+
+HTTP-09 and HTTP-10 cancel client work during response streaming and request upload. Dropping the HTTP response body drops its driver guard and aborts the associated Hyper connection driver; stream ownership then unwinds through the Yamux managed stream, and the Agent forwarding task exits. The tests wait on observers for HTTP connection/upstream/Yamux counts and forwarding task counts, verify stream reuse through subsequent requests, and keep unrelated requests working.
+
+`ForwardResult` completion events are informational only. They are not used to own, join, cancel, or release forwarding tasks. The bounded event channel is written with `try_send`; a full or closed channel drops that report and cannot stall the forwarding loop. The observer's completion counter records report attempts, not successful receipt by a consumer. Task ownership and cleanup instead come from the forwarding `JoinSet` and per-task RAII guard.
+
+Lifecycle observers expose task state transitions: WebSocket pump counters decrement as each pump exits, the Yamux observer is signaled when the connection driver exits, HTTP task counters are guarded by the connection/Hyper/Yamux task lifetimes, and forwarding counters are guarded by each owned forwarding task and the `serve` loop. Tests await these state changes with bounded timeouts; EOF alone is not treated as proof that the tasks have terminated. On abrupt physical tunnel loss, active bodies terminate, the two Yamux drivers and WebSocket pumps exit, forwarding and HTTP task counters become quiescent, and subsequent requests fail with 502. The prototype does not automatically reconnect.
+
+### Acceptance matrix
+
+| Coverage | Result in the prototype suite |
+| --- | --- |
+| FORWARD-01 — fixed-upstream bidirectional forwarding | Covered by loopback integration test |
+| FORWARD-02 — ten concurrent streams on one session | Covered by loopback integration test |
+| FORWARD-03 — unavailable upstream and session survival | Covered by loopback integration test |
+| HTTP-01–04 — GET, POST, concurrent requests, upstream statuses/failure | Covered by loopback integration tests |
+| HTTP-05–08 — large incremental response/request, early delivery, slow-client isolation | Covered by loopback integration tests |
+| HTTP-09–10 — cancellation during response and upload | Covered with lifecycle and resource recovery observers |
+| HTTP-11 — upstream disconnect after response commit | Covered; status remains committed and body is observed truncated/erroring |
+| HTTP-12 — physical tunnel loss during HTTP streams | Covered with abortable TCP proxy and task observers |
+| Full experiment workspace suite | 38 integration tests; current rerun result recorded below |
+| HTTP forwarding suite repeated three times | Current rerun results recorded below |
+
+The tests use synthetic loopback upstreams, not the platform's real HLS, Keycloak, camera, or recording services. `TRANSPORT_BENCHMARK_RESULTS.md` contains the separate transport prototype limitations and measurements status.
+
+### Current verification
+
+The implementation-level review above was paired with these Phase 4.2A.1.3e commands:
+
+- `cargo fmt --all -- --check` — passed.
+- `cargo check --locked --all-targets` — passed. Cargo emitted existing unused-dependency warnings for `anyhow`, `h2`, `rcgen`, `rustls-pemfile`, and `uuid`; no compile errors occurred.
+- `cargo test --locked` — passed: 38 integration tests across six integration test binaries (3 forwarding, 12 HTTP, 8 WebSocket adapter, 9 resource/backpressure, 1 basic Yamux, and 5 concurrent Yamux). No unit or doc tests were defined.
+- `cargo test --locked --test http_forwarding -- --nocapture` — passed three consecutive runs, 12/12 each (36 test invocations, no failures).
+- `git diff --check` — passed.
+
+Repeated HTTP output confirmed 64 MiB incremental response verification, 32 MiB incremental upload verification, HTTP-08 producer backpressure after approximately 5.3 MiB, and successful HTTP-09–12 cancellation/failure recovery on each run. Those byte counts describe test payload progress, not process memory measurements. The full suite and repeats used local synthetic services only.
+
+### Remaining limitations
+
+The prototype does not establish:
+
+- TLS/mTLS security or installation identity authentication.
+- Automatic reconnect or connection-generation fencing.
+- Production HTTP security hardening.
+- Real HLS or Keycloak integration, including browser OIDC behavior.
+- Browser WebSocket/STOMP upgrade forwarding.
+- Production throughput, long-duration video capacity, or measured RSS.
+
+The listener is loopback-only and the prototype must not be exposed publicly. Real deployment integration and security acceptance remain later-phase work.
