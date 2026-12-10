@@ -1,6 +1,6 @@
 use external_gateway_transport_prototype::{
     ws_stream::{WsByteStream, DEFAULT_BUFFER_CAPACITY},
-    yamux_session::YamuxSession,
+    yamux_session::{YamuxSession, MAX_CONCURRENT_STREAMS},
 };
 use futures_util::io::{AsyncReadExt, AsyncWriteExt};
 use futures_util::stream::FuturesUnordered;
@@ -20,7 +20,10 @@ async fn pair() -> (YamuxSession, YamuxSession) {
     let (socket, _) = connect_async(format!("ws://{address}")).await.unwrap();
     let agent = accepting.await.unwrap();
     let mut config = Config::default();
-    config.set_max_num_streams(64);
+    config.set_max_num_streams(MAX_CONCURRENT_STREAMS);
+    config.set_max_connection_receive_window(Some(
+        MAX_CONCURRENT_STREAMS * yamux::DEFAULT_CREDIT as usize,
+    ));
     (
         YamuxSession::new(Connection::new(
             WsByteStream::new(socket, DEFAULT_BUFFER_CAPACITY),

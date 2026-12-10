@@ -21,6 +21,7 @@ async fn yamux_stream_over_real_websocket() {
 
         let mut config = Config::default();
         config.set_max_num_streams(16);
+        config.set_max_connection_receive_window(Some(16 * yamux::DEFAULT_CREDIT as usize));
         let mut client =
             YamuxSession::new(Connection::new(client_ws, config.clone(), Mode::Client));
         let server = YamuxSession::new(Connection::new(server_ws, config, Mode::Server));

@@ -5,8 +5,11 @@ use std::task::Poll;
 use tokio::sync::{mpsc, oneshot};
 use yamux::{Connection, Stream};
 
-const COMMAND_CAPACITY: usize = 8;
-const ACCEPTED_STREAM_CAPACITY: usize = 8;
+pub const MAX_CONCURRENT_STREAMS: usize = 64;
+pub const MAX_PENDING_OUTBOUND_STREAMS: usize = 32;
+pub const MAX_QUEUED_INBOUND_STREAMS: usize = 32;
+const COMMAND_CAPACITY: usize = MAX_PENDING_OUTBOUND_STREAMS;
+const ACCEPTED_STREAM_CAPACITY: usize = MAX_QUEUED_INBOUND_STREAMS;
 
 enum Command {
     Open(oneshot::Sender<Stream>),
@@ -19,12 +22,21 @@ pub struct YamuxSession {
 }
 
 impl YamuxSession {
-    pub fn new<T>(mut connection: Connection<T>) -> Self
+    pub fn new<T>(connection: Connection<T>) -> Self
     where
         T: futures_util::io::AsyncRead + futures_util::io::AsyncWrite + Unpin + Send + 'static,
     {
+        Self::with_inbound_capacity(connection, ACCEPTED_STREAM_CAPACITY)
+    }
+
+    /// Construct a session with a bounded accepted-stream queue.
+    pub fn with_inbound_capacity<T>(mut connection: Connection<T>, inbound_capacity: usize) -> Self
+    where
+        T: futures_util::io::AsyncRead + futures_util::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        assert!(inbound_capacity > 0, "inbound capacity must be nonzero");
         let (commands, mut command_rx) = mpsc::channel::<Command>(COMMAND_CAPACITY);
-        let (accepted_tx, accepted) = mpsc::channel::<Stream>(ACCEPTED_STREAM_CAPACITY);
+        let (accepted_tx, accepted) = mpsc::channel::<Stream>(inbound_capacity);
 
         tokio::spawn(async move {
             enum Progress {
@@ -53,7 +65,11 @@ impl YamuxSession {
                         }
                     }) => match progress {
                         Progress::Opened(stream) => if let Some(reply) = pending_open.take() { let _ = reply.send(stream); },
-                        Progress::Accepted(stream) => if accepted_tx.send(stream).await.is_err() { break; },
+                        Progress::Accepted(stream) => match accepted_tx.try_send(stream) {
+                            Ok(()) => {}
+                            Err(mpsc::error::TrySendError::Full(rejected)) => drop(rejected),
+                            Err(mpsc::error::TrySendError::Closed(rejected)) => { drop(rejected); break; }
+                        },
                         Progress::Closed => break,
                     }
                 }
