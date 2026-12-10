@@ -22,6 +22,96 @@ use tokio::{
 };
 use tokio_rustls::{client::TlsStream as ClientTlsStream, server::TlsStream as ServerTlsStream};
 
+/// Acceptor whose configuration is always built with the mandatory Agent verifier.
+pub struct AgentMtlsAcceptor(tokio_rustls::TlsAcceptor);
+
+/// A completed connection accepted by `AgentMtlsAcceptor`, paired with its identity.
+pub struct VerifiedAgentTls<IO> {
+    stream: ServerTlsStream<IO>,
+    identity: crate::certificate_identity::AuthenticatedAgentIdentity,
+}
+
+impl AgentMtlsAcceptor {
+    pub fn new(
+        server_certificate_chain: Vec<CertificateDer<'static>>,
+        server_private_key: PrivateKeyDer<'static>,
+        client_roots: RootCertStore,
+    ) -> Result<Self> {
+        Ok(Self(tokio_rustls::TlsAcceptor::from(
+            agent_mtls_server_config(server_certificate_chain, server_private_key, client_roots)?,
+        )))
+    }
+
+    pub async fn accept<IO>(&self, io: IO) -> Result<VerifiedAgentTls<IO>>
+    where
+        IO: AsyncRead + AsyncWrite + Unpin,
+    {
+        let stream = accept_server_tls(&self.0, io).await?;
+        let identity =
+            crate::certificate_identity::AuthenticatedAgentIdentity::from_verified_peer(&stream)?;
+        Ok(VerifiedAgentTls { stream, identity })
+    }
+}
+
+impl<IO> VerifiedAgentTls<IO> {
+    pub fn protocol_version(&self) -> rustls::ProtocolVersion {
+        self.stream.get_ref().1.protocol_version().unwrap()
+    }
+
+    pub fn identity(&self) -> &crate::certificate_identity::AuthenticatedAgentIdentity {
+        &self.identity
+    }
+
+    pub fn into_parts(
+        self,
+    ) -> (
+        ServerTlsStream<IO>,
+        crate::certificate_identity::AuthenticatedAgentIdentity,
+    ) {
+        (self.stream, self.identity)
+    }
+
+    pub async fn upgrade_websocket(self) -> Result<VerifiedAgentWebSocket<IO>>
+    where
+        IO: AsyncRead + AsyncWrite + Unpin,
+    {
+        let (stream, identity) = self.into_parts();
+        let websocket = tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio_tungstenite::accept_async_with_config(
+                stream,
+                Some(crate::ws_stream::websocket_config()),
+            ),
+        )
+        .await
+        .context("Agent WebSocket upgrade timed out")??;
+        Ok(VerifiedAgentWebSocket {
+            websocket,
+            identity,
+        })
+    }
+}
+
+pub struct VerifiedAgentWebSocket<IO> {
+    websocket: tokio_tungstenite::WebSocketStream<ServerTlsStream<IO>>,
+    identity: crate::certificate_identity::AuthenticatedAgentIdentity,
+}
+
+impl<IO> VerifiedAgentWebSocket<IO> {
+    pub fn identity(&self) -> &crate::certificate_identity::AuthenticatedAgentIdentity {
+        &self.identity
+    }
+
+    pub fn into_parts(
+        self,
+    ) -> (
+        tokio_tungstenite::WebSocketStream<ServerTlsStream<IO>>,
+        crate::certificate_identity::AuthenticatedAgentIdentity,
+    ) {
+        (self.websocket, self.identity)
+    }
+}
+
 pub const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_TLS_MATERIAL_FILE_BYTES: u64 = 1024 * 1024;
 

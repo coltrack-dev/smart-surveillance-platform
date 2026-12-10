@@ -87,7 +87,7 @@ pub struct AuthenticatedAgentIdentity {
 }
 
 impl AuthenticatedAgentIdentity {
-    pub fn from_mtls_server_stream<IO>(stream: &TlsStream<IO>) -> Result<Self> {
+    pub(crate) fn from_verified_peer<IO>(stream: &TlsStream<IO>) -> Result<Self> {
         let chain = crate::tls::verified_peer_certificates(stream)
             .context("cannot derive Agent identity without an authenticated TLS peer")?;
         let leaf = chain

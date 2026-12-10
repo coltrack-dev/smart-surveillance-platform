@@ -9,7 +9,7 @@ use external_gateway_transport_prototype::{
     tls::{
         accept_server_tls, agent_client_config, agent_mtls_server_config_from_pem,
         connect_verified, load_certificate_chain, load_private_key, server_auth_client_config,
-        server_only_config_from_pem, trusted_roots, MAX_TLS_MATERIAL_FILE_BYTES,
+        server_only_config_from_pem, trusted_roots, AgentMtlsAcceptor, MAX_TLS_MATERIAL_FILE_BYTES,
         TLS_HANDSHAKE_TIMEOUT,
     },
     ws_stream::{websocket_config, WsByteStream, DEFAULT_BUFFER_CAPACITY},
@@ -385,22 +385,19 @@ async fn mtls_wss_pair(
 ) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let acceptor = TlsAcceptor::from(
-        agent_mtls_server_config_from_pem(
-            &server_identity.certificate_path,
-            &server_identity.private_key_path,
-            &client_identity.root_path,
-        )
-        .unwrap(),
-    );
+    let acceptor = AgentMtlsAcceptor::new(
+        load_certificate_chain(&server_identity.certificate_path).unwrap(),
+        load_private_key(&server_identity.private_key_path).unwrap(),
+        trusted_roots(load_certificate_chain(&client_identity.root_path).unwrap()).unwrap(),
+    )
+    .unwrap();
     let server_ws = tokio::spawn(async move {
         let (socket, _) = listener.accept().await.unwrap();
-        let tls = accept_server_tls(&acceptor, socket).await?;
-        let identity = AuthenticatedAgentIdentity::from_mtls_server_stream(&tls)?;
-        let version = tls.get_ref().1.protocol_version().unwrap();
-        let websocket = accept_async_with_config(tls, Some(websocket_config()))
-            .await
-            .unwrap();
+        let verified = acceptor.accept(socket).await?;
+        let identity = *verified.identity();
+        let version = verified.protocol_version();
+        let websocket = verified.upgrade_websocket().await?;
+        let (websocket, _) = websocket.into_parts();
         Ok::<_, anyhow::Error>((
             WsByteStream::new(websocket, DEFAULT_BUFFER_CAPACITY),
             identity,
@@ -729,8 +726,7 @@ async fn cert_id_05_server_only_tls_cannot_construct_authenticated_agent_identit
         let acceptor = server_acceptor(&identity);
         let server = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
-            let tls = accept_server_tls(&acceptor, socket).await?;
-            AuthenticatedAgentIdentity::from_mtls_server_stream(&tls)
+            accept_server_tls(&acceptor, socket).await
         });
         let socket = TcpStream::connect(address).await.unwrap();
         let tls = connect_verified(
@@ -741,11 +737,12 @@ async fn cert_id_05_server_only_tls_cannot_construct_authenticated_agent_identit
         .await
         .unwrap();
         drop(tls);
-        let result = timeout(TEST_TIMEOUT, server).await.unwrap().unwrap();
-        assert!(
-            result.is_err(),
-            "server-only TLS produced an Agent identity"
-        );
+        let tls = timeout(TEST_TIMEOUT, server)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(tls.get_ref().1.peer_certificates().is_none());
     })
     .await
     .expect("CERT-ID-05 server-only identity rejection timed out");
