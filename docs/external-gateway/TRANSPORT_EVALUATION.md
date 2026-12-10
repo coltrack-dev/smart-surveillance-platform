@@ -131,3 +131,17 @@ The prototype does not establish:
 - Production throughput, long-duration video capacity, or measured RSS.
 
 The listener is loopback-only and the prototype must not be exposed publicly. Real deployment integration and security acceptance remain later-phase work.
+
+## Phase 4.2A.1.4 — Experimental TLS/mTLS acceptance
+
+The transport prototype now composes `TCP -> TLS -> WebSocket -> WsByteStream -> Yamux -> HTTP forwarding`. It uses the existing locked dependencies: `rustls 0.23.48`, `tokio-rustls 0.26.6`, `tokio-tungstenite 0.28.0`, and `rustls-pemfile 2.2.0`; ephemeral test identities use `rcgen 0.14.12`. No TLS dependency version changed. All Rustls builders select the AWS-LC crypto provider explicitly and allow TLS 1.2 and 1.3 only.
+
+The experimental Agent endpoint has a dedicated Rustls `WebPkiClientVerifier` with mandatory client certificates and an explicit Agent CA trust store. Agent client configuration independently trusts configured Gateway roots, performs standard chain and hostname validation, and presents its client certificate. Server-only TLS remains a separate configuration for isolated tests/browser policy; rejected Agent authentication never falls back to that configuration or plaintext. The verified client certificate chain is available only after successful server-side handshake. It proves certificate peer authentication, not installation or tenant authorization.
+
+Certificate and key loading accepts regular PEM files up to 1 MiB. On Unix, private keys must be owned by the effective process user with mode 0400 or 0600; files are opened with `O_NOFOLLOW`, `O_CLOEXEC`, and `O_NONBLOCK`, checked by opened-descriptor metadata and device/inode, and read with a 1 MiB plus one-byte bound. Non-Unix private-key loading fails closed. Trusted parent directories remain an operational requirement. TLS handshake timeout is 10 seconds. Server resumption storage, TLS 1.3 tickets, early data and half-RTT are disabled; client resumption and early data are disabled.
+
+TLS-01 through TLS-20 are accepted for the experimental Agent tunnel scope, with TLS-01 PARTIAL because the browser HTTPS listener is not implemented. Negative tests cover absent/untrusted/expired/not-yet-valid/wrong-EKU certificates, incomplete chains, wrong endpoint CA, key mismatch, plaintext, symlink/oversized key files, and a stalled handshake. Rejected TLS handshakes do not construct a WebSocket/Yamux session. A valid mTLS WSS/Yamux session carries multiple HTTP requests and works after a rejected peer.
+
+Phase 4.2A.1.4e verification: `cargo fmt --all -- --check`, `cargo check --locked --all-targets`, `cargo test --locked`, and `git diff --check` passed. The TLS integration suite passed 22/22 in three consecutive runs (66 invocations); the full experiment workspace passed 60/60 integration tests. Cargo continues to report existing unused dependency warnings for `h2` and `uuid`.
+
+This closes only experimental Agent-tunnel TLS/mTLS acceptance. Production browser HTTPS ingress, installation identity binding and tenant authorization, certificate issuance/rotation/revocation, handshake admission and DoS protection, trusted directory deployment, reconnect/generation fencing, external load-balancer identity, and production performance/WAN behavior remain unimplemented and unverified. No public listener or platform service was changed.

@@ -76,6 +76,19 @@ Certificate trust authentication is not installation authorization: this phase d
 
 Server-only TLS remains usable without a client certificate (TLS-01); the same unauthenticated client is rejected by the dedicated mTLS endpoint (TLS-03). The HTTP case sends two requests through one mTLS-authenticated physical WSS/Yamux session. All test listeners use loopback only; generated keys are temporary and removed by the test harness. No installation or tenant authorization is inferred from successful mTLS.
 
+### Phase 4.2A.1.4e final experimental TLS acceptance
+
+- TLS-01 through TLS-20: PASS for the experimental Agent tunnel cases, except TLS-01 remains PARTIAL because the browser HTTPS listener is not implemented. TLS-10 is confirmed by the full 60-test workspace run.
+- `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS; existing unused dependency warnings remain for `h2` and `uuid`.
+- `cargo test --locked --test tls_transport -- --nocapture` — PASS, 22/22 on each of three consecutive runs (66 invocations, no failures).
+- `cargo test --locked` — PASS, 60/60 integration tests.
+- `git diff --check` — PASS.
+
+Coverage includes TLS 1.2/1.3, normal server name and chain validation, mandatory Agent client authentication, distinct Gateway and Agent trust roots, validity and EKU checks, incomplete chains, key/certificate mismatch, plaintext rejection, 10-second idle-handshake timeout, authenticated peer chain access, bounded file loading, disabled resumption/tickets/early data/half-RTT, and HTTP forwarding over mTLS. Rejected handshakes return before WebSocket/Yamux creation; an authenticated session remains functional after a rejected peer. These results close only the experimental Agent tunnel acceptance.
+
+Explicitly deferred: production browser HTTPS ingress; installation or tenant authorization from certificates; installation identity binding; production certificate issuance, rotation, revocation and active-session eviction; production handshake admission/DoS controls; reconnect and generation fencing; trusted-directory deployment validation; and production performance, WAN, or silent-network-failure behavior. Do not infer these from loopback tests.
+
 ### Phase 4.2A.1.4d security audit validation
 
 - `cargo fmt --all` — PASS.
