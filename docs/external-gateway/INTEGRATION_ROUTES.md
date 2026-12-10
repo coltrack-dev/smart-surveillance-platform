@@ -1,0 +1,23 @@
+# External route inventory
+
+This is the candidate public surface for the dedicated local ingress. `gateway-agent` forwards one fixed origin to that ingress; it does not implement these routes. Route source: `gateway/camera-gateway/src/main/resources/application.yaml`, `deploy/nginx/streaming-edge.conf.example`, Vue router and API clients, Keycloak realm import. The public allowlist below intentionally differs from the broad private Java Gateway route table.
+
+| External path | Local upstream | Methods | User authentication / policy | Streaming / upgrade | Public? |
+|---|---|---|---|---|---|
+| `/`, `/assets/**`, `/favicon*`, SPA paths incl. `/watch/**` | frontend static Nginx (Vue SPA) | GET, HEAD | SPA; API actions authenticate separately | static | Yes |
+| `/api/v1/cameras/**`, `/api/v1/streams/**`, `/api/v1/broadcasts/**`, `/api/v1/identity/**`, `/api/v1/organizations[/**]`, `/api/v1/invitations/accept` | Java Gateway → existing services | Exact service methods; gateway proxy preserves method | OIDC bearer except explicitly anonymous invitation acceptance; tenant/role policy in services | ordinary HTTP | Only intended UI API routes; method and auth policy remain enforced by Gateway |
+| `/api/v1/recordings/**` | Java Gateway → Recording Service | GET/POST/PATCH as controller methods define | OIDC and tenant authorization | JSON; bounded responses | Yes only approved user-facing methods; exclude storage/cleanup/admin endpoints |
+| `/api/recordings/{recordingId}/{fileName}` | Java Gateway → Recording Service | GET, HEAD if implemented upstream | OIDC/recording authorization | file streaming; Range support must be confirmed from exact controller/storage response | Yes after Range verification |
+| `/recordings/playback/{recordingId}/{fileName}` | Java Gateway → Recording Service resource controller | GET | existing authorization policy | playback resource; Range must be confirmed | No until exact security/method contract is verified |
+| `/api/playback/{publicId}/token` | Java Gateway → Stream Service | GET | anonymous admission endpoint; existing PUBLIC/PRIVATE policy and short-lived grant apply | JSON | Yes, exact path only |
+| `/api/playback/{publicId}/session` | Java Gateway → Stream Service | POST, DELETE, OPTIONS | existing session admission/release, grant/quota checks | JSON | Yes, exact path/method only |
+| `/broadcast-play/{publicId}/{fileName}` | Java Gateway → Stream Service protected HLS proxy | GET, OPTIONS | existing short-lived grant, Broadcast visibility and quota policy | streamed HLS bytes | Yes, exact validated media file path only |
+| `/ws/**` (STOMP endpoint `/ws`) | Java Gateway WebSocket route → WebSocket Service | GET Upgrade | authenticated STOMP CONNECT and tenant authorization | bidirectional WebSocket; preserve Upgrade | Yes only after Gateway WS route/security review; never bypass STOMP interceptor |
+| `/realms/streaming/**`, `/.well-known/openid-configuration` (if emitted under realm path) | local Keycloak via local ingress | OIDC-defined GET/POST methods | Keycloak protocol | form/JSON, redirects | Yes for public issuer hostname, subject to protocol path allowlist |
+| `/resources/**` | local Keycloak static resources | GET, HEAD | public assets | static | Yes only from canonical Keycloak hostname |
+
+Local ingress may expose a few distinct local hostnames while Agent still targets one fixed ingress listener and forwards original Host/SNI only after validation. External Gateway maps one installation hostname to that fixed tunnel; the local ingress selects frontend/API/identity vhosts. If product insists on one browser hostname, prefix routing and compiled `VITE_API_URL`/issuer changes are required and need separate acceptance; no such assumption is made here.
+
+**Never public:** `/internal/**`, `/actuator/**`, `/metrics/**`, `/prometheus/**`, `/acceptance/**`, `/v3/**`, Keycloak `/admin/**`, `/health/**`, `/metrics/**`, MediaMTX ports/control, direct `/hls/**` or `/media-hls/**`, arbitrary Java Gateway fallthrough, Recording storage/cleanup/reconciliation operations, and insecure demo routes. The existing production edge denies WebSocket and all API routes except two playback patterns; thus it is not evidence that general user/admin routes are publicly enabled. Build a method-level route table from controllers/security config before 4.5.
+
+Range: Java Gateway must stream and preserve `Range`, `If-Range`, `206`, `Content-Range`, `Accept-Ranges`, and `Content-Disposition`; no body buffering. Source-level verification remains an explicit 4.3/4.5 gate. Nginx SPA fallback must not capture API, OIDC or WebSocket paths.

@@ -4,7 +4,8 @@ Sequence is provisional pending transport prototype and route/OIDC audit.
 
 | Phase | Scope | Exit evidence |
 |---|---|---|
-| 4.2 | Rust workspace; mTLS authenticated tunnel; version negotiation, ownership, generation fencing, bounded multiplexing, health/reconnect | Transport comparison prototype, isolation and cancellation tests |
+| 4.2A | Isolated comparison prototype: WebSocket+Yamux vs HTTP/2 reverse tunnel | Flow control, cancellation, ownership, slow consumer, limits, negotiation and repeatable resource measurements; see [transport plan](TRANSPORT_EVALUATION.md) |
+| 4.2B | Rust workspace; selected mTLS authenticated tunnel foundation; version negotiation, ownership, generation fencing, bounded multiplexing, health/reconnect | Architecture decision record from 4.2A, isolation and cancellation tests |
 | 4.3 | HTTP, WebSocket and HLS byte forwarding | Route policy, Range/streaming, WS lifecycle and protected grant preservation |
 | 4.4 | Installation enrollment and certificate renewal/revocation | Secure bootstrap, rotation, revoke/eviction and recovery evidence |
 | 4.5 | Platform public origin and OIDC compatibility | Local/public issuer, redirect, cookie and tenant acceptance |

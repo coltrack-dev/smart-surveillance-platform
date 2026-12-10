@@ -12,9 +12,9 @@ No custom cipher, key exchange, or authentication protocol. TLS 1.2+ (prefer 1.3
 
 ## Lifecycle
 
-1. Agent resolves configured Gateway and opens outbound TLS on TCP 443, validates server name and chain, presents its installation client certificate.
+1. Agent resolves configured agent endpoint and opens outbound TLS on TCP 443, validates server name and chain, presents its installation client certificate. Agent and browser endpoints are distinct logical listeners/SNI names (e.g. `agent.gateway.example` and `*.access.gateway.example`) even when sharing an IP/port. Agent SNI selects an mTLS-required TLS policy; browser SNI selects standard HTTPS and must never reach the agent protocol handler.
 2. Gateway validates certificate chain, EKU, validity, revocation state and installation binding. Agent sends protocol version range and opaque installation ID; Gateway returns negotiated version, session generation and limits or closes.
-3. Gateway atomically registers the authenticated tunnel as current owner for that installation. New generation fences old session; old streams are canceled. Hostname mapping comes only from Gateway registry/config, never agent-supplied Host.
+3. Gateway atomically registers the authenticated tunnel as current owner for that installation. New generation fences old session; old streams are canceled. Browser SNI/Host maps only through registry to that installation's tunnel; the agent hostname has no browser route. Hostname mapping comes only from Gateway registry/config, never agent-supplied Host.
 4. Each accepted browser request creates a logical stream with bounded metadata and body frames. Gateway sends request method, validated path/query, normalized headers, body length/streaming indication and request ID. Agent accepts only configured local API Gateway origin.
 5. Agent forwards upstream status, normalized response headers, and bounded/streamed body. Flow control propagates through every layer; slow consumers pause reads and enforce deadlines.
 6. WebSocket Upgrade is represented as a bidirectional stream after HTTP handshake; data frames, close code/reason and ping/pong are forwarded with frame/message limits.

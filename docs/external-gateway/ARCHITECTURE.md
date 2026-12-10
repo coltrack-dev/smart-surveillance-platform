@@ -2,7 +2,7 @@
 
 ## Decision
 
-Add two separately built Rust programs: a public `external-gateway` and an optional per-installation `gateway-agent`. The Agent initiates mutually authenticated TLS to the Gateway over TCP 443. Gateway terminates the agent tunnel, accepts browser HTTPS at an installation hostname, and forwards only HTTP requests over logical tunnel streams to a fixed local platform entry point (the existing API Gateway). It neither becomes an application gateway nor has access to internal service addresses. Each tunnel is owned by one authenticated installation ID; tenant IDs remain application authorization data and one installation may contain many tenants.
+Add two separately built Rust programs: a public `external-gateway` and an optional per-installation `gateway-agent`. The Agent initiates mutually authenticated TLS to the Gateway over TCP 443. Gateway terminates the agent tunnel, accepts browser HTTPS at an installation hostname, and forwards only HTTP requests over logical tunnel streams to one fixed local HTTP ingress. Source audit disproved Java API Gateway as a complete upstream: production has separate player, API and Keycloak hostnames, while the player serves static SPA and Keycloak publishes an issuer origin. The local ingress is a separately deployed Nginx/reverse-proxy component; it routes to existing frontend, broadcast player, Keycloak and Java Gateway without duplicating authorization. The Agent remains application-independent and knows only its fixed ingress origin.
 
 WebSocket plus Yamux over WebSocket/TLS is the MVP candidate because it fits outbound TCP 443 and offers multiplexed bidirectional streams in the Rust ecosystem. This is provisional: HTTP/2 CONNECT/extended CONNECT has standardized framing and flow control but proxy/intermediary support and Rust integration need a prototype; QUIC offers multiplexing and cancellation but UDP reachability violates the compatibility baseline. Compare all three in Phase 4.2 before freezing the wire protocol. Avoid custom cryptography.
 
@@ -23,6 +23,8 @@ TLS terminates at the External Gateway for browser HTTPS and at the Gateway/Agen
 
 ## Integration boundary
 
-Initial upstream is one configured local HTTP origin at the API Gateway, not caller-selected destinations. Preserve paths and query strings; no arbitrary TCP. Public HTTPS origin and OIDC issuer must be consistent: preferred design uses a canonical public Keycloak issuer reachable from both public browsers and the local services, with local DNS/split-horizon routing as needed. A single issuer cannot safely vary by access path. If this cannot be achieved, separate public/local origins will need explicit OIDC client and redirect design before rollout.
+Initial upstream is one configured local HTTP origin at the dedicated ingress, not caller-selected destinations. Preserve validated paths and query strings; no arbitrary TCP. Public HTTPS and OIDC issuer strategy is detailed in [OIDC_ORIGIN_DESIGN.md](OIDC_ORIGIN_DESIGN.md). Local and remote clients use one canonical HTTPS issuer; local DNS resolves it to local Keycloak/ingress, preserving operation offline.
+
+The local ingress has separate logical vhosts/routes for SPA, API, playback and canonical identity host. Public path/method policy is in [INTEGRATION_ROUTES.md](INTEGRATION_ROUTES.md); it is deliberately narrow. No blanket exposure of the Java Gateway route table.
 
 No WebRTC, HLS cache, QUIC production transport, direct MediaMTX access, or demonstration-only unauthenticated route exposure in MVP.
