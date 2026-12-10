@@ -12,6 +12,9 @@ anyhow = "1"
 bytes = "1"
 h2 = "0.4"
 http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "server", "http1"] }
+hyper-util = { version = "0.1", features = ["client", "server", "http1", "tokio"] }
 tokio = { version = "1", features = ["full"] }
 tokio-rustls = "0.26"
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
