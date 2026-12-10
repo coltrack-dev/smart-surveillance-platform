@@ -1,3 +1,4 @@
+pub mod active_tunnel_registry;
 pub mod authenticated_registration;
 pub mod certificate_identity;
 pub mod forwarding;

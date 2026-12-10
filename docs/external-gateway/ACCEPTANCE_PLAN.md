@@ -1,5 +1,77 @@
 # Acceptance plan
 
+## Phase 4.2A.1.5c.3c.3c.2 — Active tunnel lookup
+
+- `cargo fmt --all` and `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS; existing unused `h2` dependency warning remains.
+- `cargo test --locked --test active_tunnel_registry -- --nocapture` — PASS, 5/5 tests (ACTIVE-TUNNEL-01 through ACTIVE-TUNNEL-05).
+- `git diff --check` — PASS.
+- ACTIVE-TUNNEL-05 verified unknown lookup returns no handle; lookup of two independently authenticated installations preserved each trusted installation/tenant/fingerprint context and routed distinct bidirectional binary payloads only to the corresponding Agent. Both sessions remained operational through their lookup handles.
+- ACTIVE-TUNNEL-02 and ACTIVE-TUNNEL-03 additionally verified that duplicate/capacity rejection leaves the original lookup entry and metadata intact, the rejected capacity installation remains absent, and deterministic bidirectional payload exchange through the original tunnel still succeeds. Rejected session driver termination assertions remain passing.
+- Retargeted `cargo test --locked --test active_tunnel_registry -- --nocapture` after these assertions — PASS, 5/5 tests.
+- The sandbox's first loopback attempt was denied; the targeted suite passed after loopback permission was granted. No full regression suite was run.
+
+## Phase 4.2A.1.5c.3d.2a — ACTIVE-TUNNEL-06 removal and invalidation
+
+- `cargo fmt --all` and `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS; existing unused `h2` dependency warning remains.
+- `cargo test --locked --test active_tunnel_registry -- --nocapture` — PASS, 6/6 tests (ACTIVE-TUNNEL-01 through ACTIVE-TUNNEL-06).
+- `git diff --check` — PASS.
+- ACTIVE-TUNNEL-06 verified pre-removal stream exchange, successful conditional removal, absent subsequent lookup, rejection through the original/clone/lookup handles, repeated removal returning false, and direct termination observation for both Yamux drivers while all handles remained alive. WebSocket pump termination was not directly observed.
+- Initial sandbox loopback attempt was denied; targeted suite passed after permission was granted. Full regression was not run.
+
+## Phase 4.2A.1.5c.3d.2b — ACTIVE-TUNNEL-07 republication and stale handles
+
+- `cargo fmt --all` and `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS; existing unused `h2` dependency warning remains.
+- `cargo test --locked --test active_tunnel_registry -- --nocapture` — PASS, 7/7 tests (ACTIVE-TUNNEL-01 through ACTIVE-TUNNEL-07).
+- `git diff --check` — PASS.
+- ACTIVE-TUNNEL-07 verified capacity recovery after removal, successful publication of a new independently authenticated session for the same installation, false results for both stale removal attempts, stale-handle stream rejection, and successful binary request/reply through the new handle. Both old and new Gateway/Agent Yamux driver terminations were directly observed; WebSocket pump cleanup was not separately observed.
+- Targeted tests required loopback permission. Full regression was not run.
+
+## Phase 4.2A.1.5c.4a — ACTIVE-TUNNEL-08 concurrent duplicate publication
+
+- `cargo fmt --all` and `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS; existing unused `h2` dependency warning remains.
+- `cargo test --locked --test active_tunnel_registry -- --nocapture` — PASS, 8/8 tests (ACTIVE-TUNNEL-01 through ACTIVE-TUNNEL-08).
+- ACTIVE-TUNNEL-08 repeated independently five times — PASS, 1/1 on each run.
+- `git diff --check` — PASS.
+- Two barrier-synchronized publication attempts for the same installation produced exactly one winner and one `DuplicateInstallation`. The winning handle was selected from actual results, looked up, and exchanged exact binary request/reply payloads with its corresponding Agent. Both rejected-session Yamux drivers and the removed winner's drivers were directly observed terminating.
+- Loopback access was permitted for the targeted runs. Full regression was not run.
+
+## Phase 4.2A.1.5c.4a.2 — ACTIVE-TUNNEL-09 concurrent capacity enforcement
+
+- `cargo fmt --all` and `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS; existing unused `h2` dependency warning remains.
+- `cargo test --locked --test active_tunnel_registry -- --nocapture` — PASS, 9/9 tests (ACTIVE-TUNNEL-01 through ACTIVE-TUNNEL-09).
+- ACTIVE-TUNNEL-09 repeated independently five times — PASS, 1/1 on each run.
+- `git diff --check` — PASS.
+- Two barrier-synchronized sessions for different installations yielded exactly one publication and one `CapacityExceeded` (never duplicate). Lookup returned only the winner; its binary exchange with the matching Agent passed exact request/reply checks. Both rejected Yamux drivers and both winner drivers after removal were directly observed terminating.
+- Loopback permission was used for targeted verification. Full regression was not run.
+
+## Phase 4.2A.1.5c.4b — ACTIVE-TUNNEL-10 concurrent open/removal lifecycle
+
+- `cargo fmt --all` and `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS; existing unused `h2` dependency warning remains.
+- `cargo test --locked --test active_tunnel_registry -- --nocapture` — PASS, 10/10 tests (ACTIVE-TUNNEL-01 through ACTIVE-TUNNEL-10A).
+- ACTIVE-TUNNEL-10A repeated independently five times — PASS, 1/1 each run.
+- Internal `removal_does_not_wait_for_entry_lock_and_pending_open_is_rejected` test repeated five times — PASS, 1/1 each run.
+- `git diff --check` — PASS.
+- 10B explicitly polled an open future to `Pending` while holding the entry mutex, synchronously removed/invalidated its entry without acquiring that mutex, then released the guard and observed `TunnelInactive`; a later open was also rejected. 10A exercised real loopback mTLS/Yamux handles and concurrent open/removal, bounded completion, post-removal rejection and direct termination observation for both Yamux drivers while handles remained retained. WebSocket pump tasks were not directly observed.
+- Loopback permission was used. Full regression and cancellation-specific acceptance were not run.
+
+## Phase 4.2A.1.5c.4c — ACTIVE-TUNNEL-11 cancellation safety
+
+- `cargo fmt --all`, `cargo fmt --all -- --check`, `cargo check --locked --all-targets` — PASS; existing unused `h2` warning remains.
+- `cargo test --locked --test active_tunnel_registry -- --nocapture` — PASS, 11/11 (ACTIVE-TUNNEL-01 through ACTIVE-TUNNEL-10A and ACTIVE-TUNNEL-11C).
+- ACTIVE-TUNNEL-11C repeated five times — PASS, 1/1 each run. Existing `resource_05c_cancelled_opens_and_rejected_inbound_release_admission` — PASS, 1/1.
+- ACTIVE-TUNNEL-10B deterministic admission-boundary internal test repeated five times — PASS, 1/1 each run; `git diff --check` — PASS.
+- 11C poll reached the Yamux reply wait with entry mutex uncontended; cancellation released the operation, all 64 application permits were subsequently obtainable, the 65th open was rejected at the existing limit, and a later data exchange succeeded. Yamux session remained operational; both drivers terminated after normal test removal.
+- 11A publication cancellation while waiting for the private global map mutex — NOT VERIFIED at runtime. The implementation has no suspension after mutex acquisition before map insertion, but the internal test cannot construct a valid authorized session without exposing test-only production hooks.
+- ACTIVE-TUNNEL-11B internal test `open_waiting_for_entry_mutex_can_be_cancelled_without_poisoning_session` — PASS, repeated five times (1/1 each run). A real authenticated mTLS/Yamux session was published; the private entry mutex was held, `open_stream` was explicitly polled to `Pending`, then dropped. After releasing the lock, lookup succeeded, a new stream exchanged exact bidirectional payloads, normal removal completed, and both Yamux drivers terminated.
+- 11D cancellation while remove waits for the private global mutex — NOT VERIFIED at runtime. Source inspection confirms there is no asynchronous suspension between invalidation and map removal after lock acquisition; cancellation before acquisition leaves the map untouched, but this runtime path was not exercised.
+- Full regression was not run. Loopback permission was used for targeted mTLS testing.
+
 No acceptance tests were run in Phase 4.1. This plan is for later isolated environments; never use production/Surveillance data or existing deployments.
 
 ## Gates
