@@ -2,9 +2,23 @@ use external_gateway_transport_prototype::{
     ws_stream::{websocket_config, WsByteStream, DEFAULT_BUFFER_CAPACITY},
     yamux_session::{ManagedStream, YamuxSession},
 };
-use futures_util::io::{AsyncReadExt, AsyncWriteExt};
-use std::time::Duration;
+use futures_util::{
+    future::poll_fn,
+    io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    stream::FuturesUnordered,
+    StreamExt,
+};
+use std::{
+    pin::Pin,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    task::Poll,
+    time::Duration,
+};
 use tokio::net::TcpListener;
+use tokio::task::JoinSet;
 use tokio_tungstenite::{accept_async_with_config, connect_async_with_config};
 use yamux::Mode;
 
@@ -105,6 +119,191 @@ async fn read_initial(stream: &mut ManagedStream) -> Vec<u8> {
     let mut bytes = vec![0; length[0] as usize];
     stream.read_exact(&mut bytes).await.unwrap();
     bytes
+}
+
+fn concurrent_payload(id: usize) -> Vec<u8> {
+    format!("control-request-{id}-distinct").into_bytes()
+}
+
+async fn serve_control_streams(session: &mut YamuxSession, count: usize) {
+    let mut work = JoinSet::new();
+    for _ in 0..count {
+        let mut stream = session.accept_stream().await.expect("session closed");
+        work.spawn(async move {
+            let mut length = [0; 1];
+            stream.read_exact(&mut length).await.unwrap();
+            let mut request = vec![0; length[0] as usize];
+            stream.read_exact(&mut request).await.unwrap();
+            let response = [b"control-ack:".as_slice(), &request].concat();
+            stream
+                .write_all(&(response.len() as u16).to_be_bytes())
+                .await
+                .unwrap();
+            stream.write_all(&response).await.unwrap();
+            (request, response)
+        });
+    }
+    while let Some(result) = work.join_next().await {
+        let (request, response) = result.unwrap();
+        assert_eq!(response, [b"control-ack:".as_slice(), &request].concat());
+    }
+}
+
+async fn initiate_control_streams(session: &YamuxSession, count: usize) {
+    let mut work = FuturesUnordered::new();
+    for id in 0..count {
+        let session = session;
+        work.push(async move {
+            let request = concurrent_payload(id);
+            assert!(request.len() < 256);
+            let mut stream = session.open_stream().await.unwrap();
+            // The first nonempty write emits Yamux 0.13.10's lazy SYN.
+            stream.write_all(&[request.len() as u8]).await.unwrap();
+            stream.write_all(&request).await.unwrap();
+            let mut response_size = [0; 2];
+            stream.read_exact(&mut response_size).await.unwrap();
+            let mut response = vec![0; u16::from_be_bytes(response_size) as usize];
+            stream.read_exact(&mut response).await.unwrap();
+            assert_eq!(request, concurrent_payload(id));
+            assert_eq!(response, [b"control-ack:".as_slice(), &request].concat());
+        });
+    }
+    while work.next().await.is_some() {}
+}
+
+fn synthetic_byte(offset: usize) -> u8 {
+    ((offset.wrapping_mul(31).wrapping_add(7)) % 251) as u8
+}
+
+#[tokio::test]
+async fn resource_02_slow_consumer_does_not_block_independent_streams() {
+    const RECEIVE_WINDOW_BYTES: usize = yamux::DEFAULT_CREDIT as usize;
+    const SYNTHETIC_BYTES: usize = 2 * 1024 * 1024;
+    const CHUNK_BYTES: usize = 16 * 1024;
+    const CONTROL_STREAMS: usize = 10;
+
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let (client, mut server) = pair_with_limits(32, 64).await;
+
+        let mut slow_writer = client.open_stream().await.unwrap();
+        send_initial(&mut slow_writer, b"slow-consumer-start").await;
+        let mut slow_reader = server.accept_stream().await.unwrap();
+        assert_eq!(read_initial(&mut slow_reader).await, b"slow-consumer-start");
+        // Leave slow_reader unread while the sender fills Yamux's per-stream
+        // receive window. The default stream credit is 256 KiB; the configured
+        // aggregate connection window is 128 * 256 KiB = 32 MiB.
+
+        let written = Arc::new(AtomicUsize::new(0));
+        let writer_progress = written.clone();
+        let (pending_tx, pending_rx) = tokio::sync::oneshot::channel();
+        let writer = tokio::spawn(async move {
+            let mut pending_tx = Some(pending_tx);
+            let mut offset = 0usize;
+            let mut chunk = vec![0; CHUNK_BYTES];
+            while offset < SYNTHETIC_BYTES {
+                let count = (SYNTHETIC_BYTES - offset).min(CHUNK_BYTES);
+                for (index, byte) in chunk[..count].iter_mut().enumerate() {
+                    *byte = synthetic_byte(offset + index);
+                }
+                let mut chunk_offset = 0usize;
+                while chunk_offset < count {
+                    let result = poll_fn(|cx| {
+                        match Pin::new(&mut slow_writer).poll_write(cx, &chunk[chunk_offset..count])
+                        {
+                            Poll::Pending => {
+                                if let Some(sender) = pending_tx.take() {
+                                    let _ = sender.send(());
+                                }
+                                Poll::Pending
+                            }
+                            ready => ready,
+                        }
+                    })
+                    .await?;
+                    if result == 0 {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::WriteZero,
+                            "slow-consumer stream accepted zero bytes",
+                        ));
+                    }
+                    chunk_offset += result;
+                    offset += result;
+                    writer_progress.store(offset, Ordering::Release);
+                }
+            }
+            slow_writer.flush().await?;
+            Ok::<usize, std::io::Error>(offset)
+        });
+
+        tokio::time::timeout(Duration::from_secs(3), pending_rx)
+            .await
+            .expect("slow stream never reached observable Poll::Pending")
+            .expect("slow writer task ended before reporting backpressure");
+        let blocked_at = written.load(Ordering::Acquire);
+        assert!(
+            blocked_at >= RECEIVE_WINDOW_BYTES - CHUNK_BYTES,
+            "writer blocked at {blocked_at} bytes, below the expected receive-window boundary"
+        );
+        assert!(blocked_at < SYNTHETIC_BYTES);
+        eprintln!(
+            "RESOURCE-02 observed stream write Poll::Pending after {blocked_at} synthetic bytes (Yamux initial credit: {RECEIVE_WINDOW_BYTES} bytes)"
+        );
+
+        // The slow writer is parked on the Yamux stream's registered waker.
+        // Independent streams use the same physical WebSocket and session.
+        let server_work = tokio::spawn(async move {
+            serve_control_streams(&mut server, CONTROL_STREAMS).await;
+            server
+        });
+        initiate_control_streams(&client, CONTROL_STREAMS).await;
+        let mut server = server_work.await.unwrap();
+        assert_eq!(
+            written.load(Ordering::Acquire),
+            blocked_at,
+            "slow-consumer writer progressed while its receive window was not being read"
+        );
+        assert!(!writer.is_finished());
+        eprintln!("RESOURCE-02 ten unrelated request-response streams completed while the slow writer remained pending");
+
+        // Resume consumption in a fixed-size buffer and validate the generated
+        // payload incrementally; the complete 2 MiB body is never allocated.
+        let mut received = 0usize;
+        let mut read_buffer = [0u8; CHUNK_BYTES];
+        while received < SYNTHETIC_BYTES {
+            let count = (SYNTHETIC_BYTES - received).min(read_buffer.len());
+            slow_reader
+                .read_exact(&mut read_buffer[..count])
+                .await
+                .unwrap();
+            for (index, actual) in read_buffer[..count].iter().enumerate() {
+                assert_eq!(*actual, synthetic_byte(received + index));
+            }
+            received += count;
+        }
+        let written_total = tokio::time::timeout(Duration::from_secs(3), writer)
+            .await
+            .expect("slow writer did not resume after reads restarted")
+            .unwrap()
+            .unwrap();
+        assert_eq!(written_total, SYNTHETIC_BYTES);
+        assert_eq!(received, SYNTHETIC_BYTES);
+        eprintln!("RESOURCE-02 slow writer resumed; verified all {received} synthetic bytes");
+
+        // The session remains usable after the slow stream finishes.
+        let mut final_stream = client.open_stream().await.unwrap();
+        send_initial(&mut final_stream, b"after-slow-consumer").await;
+        let mut final_remote = server.accept_stream().await.unwrap();
+        assert_eq!(
+            read_initial(&mut final_remote).await,
+            b"after-slow-consumer"
+        );
+        final_remote.write_all(b"session-alive").await.unwrap();
+        let mut final_response = [0; 13];
+        final_stream.read_exact(&mut final_response).await.unwrap();
+        assert_eq!(&final_response, b"session-alive");
+    })
+    .await
+    .expect("RESOURCE-02 timed out");
 }
 
 #[tokio::test]
