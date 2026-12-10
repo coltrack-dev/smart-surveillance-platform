@@ -560,6 +560,8 @@ async fn resource_05c_cancelled_opens_and_rejected_inbound_release_admission() {
         drop(queued_senders);
         drop(overflow_sender);
 
+        let mut recovered_senders = Vec::new();
+        let mut recovered_receivers = Vec::new();
         for id in 0..4 {
             let mut sender = client.open_stream().await.unwrap();
             send_initial(&mut sender, format!("queue-recovered-{id}").as_bytes()).await;
@@ -572,10 +574,15 @@ async fn resource_05c_cancelled_opens_and_rejected_inbound_release_admission() {
             let mut reply = [0; 2];
             sender.read_exact(&mut reply).await.unwrap();
             assert_eq!(&reply, b"ok");
-            drop(sender);
-            drop(accepted);
+            recovered_senders.push(sender);
+            recovered_receivers.push(accepted);
         }
-        eprintln!("RESOURCE-05C recovered all four permits after inbound queue overflow");
+        assert!(matches!(client.open_stream().await, Err("application stream limit reached")));
+        assert_eq!(recovered_senders.len(), 4);
+        assert_eq!(recovered_receivers.len(), 4);
+        drop(recovered_senders);
+        drop(recovered_receivers);
+        eprintln!("RESOURCE-05C recovered and simultaneously held all four permits after inbound queue overflow");
     })
     .await
     .expect("RESOURCE-05C timed out");

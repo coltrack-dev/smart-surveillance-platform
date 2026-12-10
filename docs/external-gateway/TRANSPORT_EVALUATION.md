@@ -25,3 +25,15 @@ Choose based on TCP 443 interoperability, Rust library maturity, bounded backpre
 ## Dependency resolution snapshot
 
 Experimental workspace resolved Tokio 1.54.1, `tokio-tungstenite` 0.28.0, `yamux` 0.13.10, `h2` 0.4.21, `tokio-rustls` 0.26.6, `rustls` 0.23.48, `tokio-util` 0.7.20 and `bytes` 1.12.2 in its lockfile. `cargo check --locked` and `cargo test --locked` pass; the test suite includes five actual loopback WebSocket adapter tests and one Yamux-over-WebSocket exchange. No TLS, mTLS, resource benchmark, TCP isolation test, session lifecycle test, or HTTP/2 prototype has been run.
+
+## Phase 4.2A.1.2d resource acceptance
+
+The experimental implementation configures a 64-stream application admission limit per session, a separate native Yamux hard limit of 128 streams, a 32-entry pending outbound command queue, and a default 32-entry accepted inbound queue (tests use smaller capacities). Yamux initial stream credit is 256 KiB; the configured connection receive-window cap is 128 × 256 KiB = 32 MiB. These are protocol/configuration limits, not measured process RSS bounds.
+
+The WebSocket adapter uses a 64 KiB duplex buffer, maximum frame/message/outbound binary chunk of 64 KiB, 32 KiB write buffer, 256 KiB maximum write buffer and 64 KiB read buffer. Larger byte streams use multiple bounded binary messages. Yamux 0.13.10 creates outbound handles locally and emits SYN on the first nonempty write; a returned handle does not prove peer acceptance.
+
+Inbound delivery is nonblocking. When the bounded accepted queue is full, the driver drops the newly accepted managed stream, terminating/resetting it and releasing its application permit while continuing to poll the connection. Application admission remains separate from the higher Yamux hard limit. Canceling a pending open is handled as a driver event so the command queue is polled again; RAII releases its permit. RESOURCE-05C verifies close/drop, canceled open, application admission rejection, queue overflow and reuse of all four test slots simultaneously.
+
+RESOURCE-01–06 loopback tests cover slow-consumer `Poll::Pending`, independent control streams, 1,000 sequential churn cycles, 50 × 20 concurrent churn, physical TCP proxy abort, pending reads/writes/opens, task completion and a fresh independent session. The suite contains 23 integration tests: 8 WebSocket adapter tests, 9 backpressure/resource tests, 1 basic Yamux test and 5 concurrent Yamux tests; WS-LIMIT-01 through WS-LIMIT-03 are included in the adapter suite. Lifecycle observers report completion of both WebSocket pumps and the Yamux driver; they do not abort tasks. A pending open may race and return a local handle before the driver observes TCP loss; the test verifies its terminal behavior after session termination and does not treat it as remotely established.
+
+This acceptance does not establish measured process RSS limits, production throughput, long-duration video streaming capacity, silent network blackhole behavior, automatic reconnect or generation fencing, or TLS/mTLS and installation identity security. These remain later-phase work. Loopback tests are not public-network capacity qualification.
