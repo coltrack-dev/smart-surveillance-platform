@@ -26,3 +26,4 @@ rustls = "0.23"
 rustls-pemfile = "2"
 tokio-util = { version = "0.7", features = ["rt", "compat"] }
 libc = "0.2"
+aws-lc-rs = "1.19.0"

@@ -1,12 +1,13 @@
 use bytes::Bytes;
 use external_gateway_transport_prototype::{
+    certificate_identity::{AuthenticatedAgentIdentity, CertificateFingerprint},
     forwarding::TcpForwarder,
     http_gateway::HttpGateway,
     tls::{
         accept_server_tls, agent_client_config, agent_mtls_server_config_from_pem,
         connect_verified, load_certificate_chain, load_private_key, server_auth_client_config,
-        server_only_config_from_pem, trusted_roots, verified_peer_certificates,
-        MAX_TLS_MATERIAL_FILE_BYTES, TLS_HANDSHAKE_TIMEOUT,
+        server_only_config_from_pem, trusted_roots, MAX_TLS_MATERIAL_FILE_BYTES,
+        TLS_HANDSHAKE_TIMEOUT,
     },
     ws_stream::{websocket_config, WsByteStream, DEFAULT_BUFFER_CAPACITY},
     yamux_session::YamuxSession,
@@ -376,7 +377,7 @@ async fn mtls_wss_pair(
 ) -> (
     YamuxSession,
     YamuxSession,
-    Vec<CertificateDer<'static>>,
+    AuthenticatedAgentIdentity,
     rustls::ProtocolVersion,
 ) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -392,14 +393,14 @@ async fn mtls_wss_pair(
     let server_ws = tokio::spawn(async move {
         let (socket, _) = listener.accept().await.unwrap();
         let tls = accept_server_tls(&acceptor, socket).await?;
-        let chain = verified_peer_certificates(&tls)?.to_vec();
+        let identity = AuthenticatedAgentIdentity::from_mtls_server_stream(&tls)?;
         let version = tls.get_ref().1.protocol_version().unwrap();
         let websocket = accept_async_with_config(tls, Some(websocket_config()))
             .await
             .unwrap();
         Ok::<_, anyhow::Error>((
             WsByteStream::new(websocket, DEFAULT_BUFFER_CAPACITY),
-            chain,
+            identity,
             version,
         ))
     });
@@ -415,14 +416,14 @@ async fn mtls_wss_pair(
         .await
         .unwrap();
     assert_eq!(response.status(), http::StatusCode::SWITCHING_PROTOCOLS);
-    let (gateway_ws, peer_chain, version) = server_ws.await.unwrap().unwrap();
+    let (gateway_ws, identity, version) = server_ws.await.unwrap().unwrap();
     (
         YamuxSession::new(gateway_ws, Mode::Server),
         YamuxSession::new(
             WsByteStream::new(websocket, DEFAULT_BUFFER_CAPACITY),
             Mode::Client,
         ),
-        peer_chain,
+        identity,
         version,
     )
 }
@@ -522,10 +523,17 @@ async fn assert_mtls_yamux_exchange(
     connector: TlsConnector,
     expected_version: rustls::ProtocolVersion,
 ) {
-    let (gateway, mut agent, peer_chain, negotiated) =
+    let (gateway, mut agent, identity, negotiated) =
         mtls_wss_pair(server_identity, client_identity, connector).await;
     assert_eq!(negotiated, expected_version);
-    assert_eq!(peer_chain.first(), Some(&client_identity.leaf));
+    assert_eq!(
+        identity.fingerprint(),
+        CertificateFingerprint::from_der(client_identity.leaf.as_ref())
+    );
+    assert_ne!(
+        identity.fingerprint(),
+        CertificateFingerprint::from_der(client_identity.root.as_ref())
+    );
 
     let mut outbound = gateway.open_stream().await.unwrap();
     outbound
@@ -566,6 +574,60 @@ async fn tls_02_trusted_mutual_tls_accepts_tls13_and_tls12_and_exposes_peer_chai
     })
     .await
     .expect("TLS-02 mTLS handshakes or Yamux exchange timed out");
+}
+
+#[test]
+fn cert_id_02_distinct_certificates_have_distinct_fingerprints() {
+    let first = client_test_identity();
+    let second = client_test_identity();
+    assert_ne!(
+        CertificateFingerprint::from_der(first.leaf.as_ref()),
+        CertificateFingerprint::from_der(second.leaf.as_ref())
+    );
+}
+
+#[test]
+fn cert_id_03_reissued_certificate_with_same_key_has_new_fingerprint() {
+    let key = KeyPair::generate().unwrap();
+    let first_params = CertificateParams::new(vec!["agent-one".to_owned()]).unwrap();
+    let first = first_params.self_signed(&key).unwrap();
+    let second_params = CertificateParams::new(vec!["agent-two".to_owned()]).unwrap();
+    let second = second_params.self_signed(&key).unwrap();
+    assert_ne!(
+        CertificateFingerprint::from_der(first.der().as_ref()),
+        CertificateFingerprint::from_der(second.der().as_ref())
+    );
+}
+
+#[tokio::test]
+async fn cert_id_05_server_only_tls_cannot_construct_authenticated_agent_identity() {
+    timeout(TEST_TIMEOUT, async {
+        let identity = test_identity("localhost");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let acceptor = server_acceptor(&identity);
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let tls = accept_server_tls(&acceptor, socket).await?;
+            AuthenticatedAgentIdentity::from_mtls_server_stream(&tls)
+        });
+        let socket = TcpStream::connect(address).await.unwrap();
+        let tls = connect_verified(
+            &client_connector(identity.root.clone()),
+            "localhost",
+            socket,
+        )
+        .await
+        .unwrap();
+        drop(tls);
+        let result = timeout(TEST_TIMEOUT, server).await.unwrap().unwrap();
+        assert!(
+            result.is_err(),
+            "server-only TLS produced an Agent identity"
+        );
+    })
+    .await
+    .expect("CERT-ID-05 server-only identity rejection timed out");
 }
 
 async fn rejected_mtls_connection(server_identity: &TestIdentityFiles, connector: TlsConnector) {
@@ -890,13 +952,16 @@ async fn tls_http_forwarding_uses_the_encrypted_wss_yamux_tunnel() {
     timeout(TEST_TIMEOUT, async {
         let identity = test_identity("localhost");
         let agent_identity = client_test_identity();
-        let (gateway_session, agent_session, peer_chain, _) = mtls_wss_pair(
+        let (gateway_session, agent_session, identity, _) = mtls_wss_pair(
             &identity,
             &agent_identity,
             agent_connector(&identity, &agent_identity),
         )
         .await;
-        assert_eq!(peer_chain.first(), Some(&agent_identity.leaf));
+        assert_eq!(
+            identity.fingerprint(),
+            CertificateFingerprint::from_der(agent_identity.leaf.as_ref())
+        );
 
         let upstream_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let upstream_address = upstream_listener.local_addr().unwrap();
