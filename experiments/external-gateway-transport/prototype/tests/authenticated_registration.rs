@@ -4,7 +4,7 @@ use external_gateway_transport_prototype::{
     },
     certificate_identity::CertificateFingerprint,
     installation_registry::{InstallationRegistry, InstallationRegistryEntryConfig},
-    tls::{agent_client_config, trusted_roots, AgentMtlsAcceptor},
+    tls::{agent_client_config, connect_verified, trusted_roots, AgentMtlsAcceptor},
 };
 use futures_util::{SinkExt, StreamExt};
 use rcgen::{
@@ -356,6 +356,79 @@ async fn auth_reg_06_registered_websocket_preserves_application_transport() {
     })
     .await
     .expect("AUTH-REG-06 timed out");
+}
+
+#[tokio::test]
+async fn auth_reg_websocket_upgrade_times_out_for_authenticated_idle_peer() {
+    timeout(TEST_TIMEOUT, async {
+        let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+        ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        ca_params.key_usages = vec![
+            KeyUsagePurpose::DigitalSignature,
+            KeyUsagePurpose::KeyCertSign,
+            KeyUsagePurpose::CrlSign,
+        ];
+        let ca_key = KeyPair::generate().unwrap();
+        let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+        let issuer = Issuer::new(ca_params, ca_key);
+        let gateway = issue_certificate(
+            &issuer,
+            vec!["localhost".into()],
+            ExtendedKeyUsagePurpose::ServerAuth,
+        );
+        let agent = issue_certificate(
+            &issuer,
+            vec!["agent-test".into()],
+            ExtendedKeyUsagePurpose::ClientAuth,
+        );
+        let ca_der = ca_cert.der().clone();
+        let fingerprint = CertificateFingerprint::from_der(agent.der.as_ref());
+        let registry = InstallationRegistry::new(vec![InstallationRegistryEntryConfig::new(
+            INSTALLATION.to_string(),
+            vec![TENANT_A.to_string()],
+            true,
+            vec![fingerprint.to_hex()],
+        )])
+        .unwrap();
+        let acceptor = AgentMtlsAcceptor::new(
+            vec![gateway.der, ca_der.clone()],
+            gateway.key,
+            trusted_roots([ca_der.clone()]).unwrap(),
+        )
+        .unwrap();
+        let connector = tokio_rustls::TlsConnector::from(
+            agent_client_config(trusted_roots([ca_der]).unwrap(), vec![agent.der], agent.key)
+                .unwrap(),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let gateway_task = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            register_gateway_connection(socket, &acceptor, &registry).await
+        });
+        let socket = tokio::net::TcpStream::connect(address).await.unwrap();
+        let authenticated_tls = connect_verified(&connector, "localhost", socket)
+            .await
+            .expect("mTLS should succeed before the stalled WebSocket upgrade");
+        let started = tokio::time::Instant::now();
+        let gateway_result = tokio::time::timeout(TEST_TIMEOUT, gateway_task)
+            .await
+            .expect("Gateway upgrade task should obey its deadline")
+            .expect("Gateway upgrade task should not panic");
+        let elapsed = started.elapsed();
+        drop(authenticated_tls);
+        match gateway_result {
+            Err(AuthenticatedRegistrationError::Tls(error)) => {
+                assert!(error.to_string().contains("WebSocket upgrade timed out"));
+            }
+            Err(other) => panic!("expected bounded WebSocket upgrade timeout, got {other}"),
+            Ok(_) => panic!("idle peer unexpectedly completed WebSocket registration"),
+        }
+        assert!(elapsed >= Duration::from_secs(4));
+        assert!(elapsed < TEST_TIMEOUT);
+    })
+    .await
+    .expect("WebSocket upgrade deadline test timed out");
 }
 
 #[tokio::test]

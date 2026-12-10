@@ -102,7 +102,7 @@ Source inspection confirmed Rustls's default TLS 1.3 early-data allowance is zer
 
 ## Phase 4.2A.1.5a — Installation identity binding architecture acceptance
 
-This phase defines the scheme only. All REG-01 through REG-10 are **NOT RUN**; no registry, authorization gate, registration preface or forwarding gate was implemented. Existing TLS-02 proves certificate authentication only; existing TLS-09 proves HTTP forwarding over an mTLS tunnel without installation authorization and must not be counted as REG-10.
+Historical architecture checkpoint: at that time REG-01 through REG-10 were **NOT RUN** and no registry, authorization gate, or registration preface was implemented. The later Phase 4.2A.1.5c implementation and its current evidence are recorded in the acceptance section below. The historical TLS-02 and TLS-09 results remain TLS-only evidence and are not substituted for registration acceptance.
 
 | ID | Scenario | Required result | Status |
 | --- | --- | --- | --- |
@@ -117,4 +117,25 @@ This phase defines the scheme only. All REG-01 through REG-10 are **NOT RUN**; n
 | REG-09 | Rejected registration attempts forwarding | No Yamux driver, registered tunnel, route ownership, or upstream forwarding becomes operational | NOT RUN |
 | REG-10 | Authorized installation carries HTTP request | Complete HTTP forwarding only after registry authorization and registration acceptance | NOT RUN |
 
-The implementation plan and authorization sequence are documented in `ARCHITECTURE.md`, `SECURITY_MODEL.md`, and `TUNNEL_PROTOCOL.md`. Retain TLS-01 PARTIAL and all prior TLS results as historical; they do not establish installation authorization. Registry validation, identity lookup, preface parsing, denial behavior, and authorized HTTP forwarding must be implemented and tested in a later phase.
+The architecture and security documents retain the broader design and later integration work. The prototype registration acceptance below does not establish production deployment, authorized Yamux sessions, tunnel ownership, browser routing, or HTTP forwarding.
+
+## Phase 4.2A.1.5c.2d — Registration protocol acceptance
+
+The authenticated registration checkpoint is commit `aa5a494` (`feat(experiments): integrate authenticated agent registration`). It follows the already committed codec/handshake checkpoint `156b539`. Current full-regression evidence is from the `prototype` Cargo workspace and synthetic loopback peers only.
+
+| PREFACE criterion | Evidence | Result |
+| --- | --- | --- |
+| Supported protocol version (v1) | `registration_codec::registration_request_round_trip`; `registration_request_codec_is_sent_as_a_single_binary_message`; AUTH-REG-01 | PASS |
+| Unsupported protocol version rejected | `registration_codec::rejects_unsupported_protocol_version` | PASS |
+| Malformed registration rejected | `registration_codec::rejects_truncated_message`, `registration_codec::rejects_invalid_message_type`; `registration_handshake::malformed_request_is_rejected` | PASS |
+| Oversized registration rejected | `registration_codec::rejects_oversized_message` (exact request length is enforced) | PASS |
+| Registration deadline | `registration_handshake::registration_times_out_after_five_seconds` observes `Timeout` after the configured five-second deadline | PASS |
+| Claimed installation UUID mismatch rejected | `registration_handshake::uuid_mismatch_is_rejected_and_connection_fails`; AUTH-REG-04 distinguishes `InstallationMismatch` from TLS and registry errors | PASS |
+| Registry authorization occurs before WebSocket upgrade | AUTH-REG-02/03 receive the generic `Unauthorized(AgentNotAuthorized)` Gateway result after successful mTLS; implementation order is registry `authorize` before `upgrade_websocket` | PASS |
+| Successful registration preserves transport and authorized context | AUTH-REG-01/06; exact binary payloads in both directions; AUTH-REG-06 verifies the context and fingerprint on the same Gateway WebSocket | PASS |
+| Rejection closes the registration path and tasks terminate | malformed request and UUID mismatch handshake tests; AUTH-REG-02/05 Gateway task termination; AUTH-REG-06 close completion | PASS |
+| WebSocket upgrade deadline | `auth_reg_websocket_upgrade_times_out_for_authenticated_idle_peer`: valid mTLS, no HTTP upgrade request, Gateway returns its bounded five-second upgrade timeout | PASS |
+
+Current validation: `cargo fmt --all -- --check` PASS; `cargo check --locked --all-targets` PASS; `cargo test --locked` PASS (12 unit, 81 integration, 0 doc tests; 93 total passed, 0 failed); `git diff --check` PASS. The full suite required loopback permission outside the sandbox. Cargo reports the existing unused `h2` dependency warning; the dependency remains unchanged.
+
+Acceptance is limited to the experimental registration protocol. Authorized Yamux/session creation, ownership publication, routing, reconnect/generation fencing, production certificate lifecycle, production listeners, and deployment security remain NOT RUN / deferred.

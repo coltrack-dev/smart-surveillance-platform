@@ -1,5 +1,7 @@
 # Phase 4.2A transport comparison
 
+> Historical comparison evidence below is retained as recorded at its checkpoint. Registration protocol acceptance and the current full-suite results are appended at the end of this document.
+
 The experimental workspace now includes a bounded WebSocket binary-message byte-stream adapter and a minimal Yamux 0.13.10 exchange test over a real loopback WebSocket connection. Five adapter tests and the Yamux request/response test pass. This validates only a local transport slice; it is not a reusable authenticated tunnel, the shared comparison harness, or a benchmark. The transport decision remains provisional; see `TRANSPORT_BENCHMARK_RESULTS.md` and `TRANSPORT_DECISION.md`.
 
 ## Rust candidates to validate
@@ -131,6 +133,38 @@ The prototype does not establish:
 - Production throughput, long-duration video capacity, or measured RSS.
 
 The listener is loopback-only and the prototype must not be exposed publicly. Real deployment integration and security acceptance remain later-phase work.
+
+## Phase 4.2A.1.5c.2d — Authenticated registration protocol acceptance
+
+The authenticated registration implementation is committed as `aa5a494`; the codec and WebSocket handshake were committed in `156b539`. The protocol is a bounded binary WebSocket message: type `0x01`, version `1`, and a 16-byte installation UUID (18 bytes total). Acknowledgement and rejection are two-byte type/version messages. The installation UUID is only a consistency claim; authorization comes from the verified leaf certificate fingerprint mapped to an enabled registry entry before WebSocket upgrade.
+
+| Acceptance item | Existing test evidence | Result |
+| --- | --- | --- |
+| Protocol version 1 accepted | Codec round-trip, single binary request framing, AUTH-REG-01 | PASS |
+| Unsupported version rejected | Codec unit test for unsupported version | PASS |
+| Malformed/truncated message rejected | Codec tests and registration handshake malformed request/ACK tests | PASS |
+| Oversized request rejected | Codec unit test rejects any request other than the exact 18-byte length | PASS |
+| Registration timeout | Handshake test observes `RegistrationHandshakeError::Timeout` at the five-second deadline | PASS |
+| Installation claim mismatch | Handshake UUID mismatch test and AUTH-REG-04 (`InstallationMismatch`; Agent receives rejection) | PASS |
+| Registry lookup before WebSocket upgrade | AUTH-REG-02/03; Gateway reports authorization rejection after mandatory mTLS; source order confirms lookup precedes upgrade | PASS |
+| Transport continuity, no preface leakage | AUTH-REG-06 sends first application bytes immediately after ACK, checks both binary payloads exactly, and verifies context/fingerprint association | PASS |
+| Rejection cleanup | Malformed and mismatch handshake task outcomes; AUTH-REG-02/05 task termination; AUTH-REG-06 orderly close and task completion | PASS |
+| Bounded WebSocket upgrade | `auth_reg_websocket_upgrade_times_out_for_authenticated_idle_peer` authenticates mTLS then stalls before HTTP upgrade; Gateway times out at five seconds | PASS |
+
+### Current full regression
+
+For the authenticated registration checkpoint, the following commands passed:
+
+- `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS; one warning remains for the intentionally retained unused `h2` dependency.
+- `cargo test --locked` — PASS: 12 unit tests and 81 integration tests passed; 0 failed. The test binaries reported 0 doc tests. Total executed cases: 93 passed.
+- `git diff --check` — PASS.
+
+The first in-sandbox full test invocation was blocked by loopback socket permissions. Repeating the same full regression with loopback permission passed. AUTH-REG-01 through AUTH-REG-06 are all included in the successful run.
+
+### Scope and remaining limitations
+
+This acceptance establishes the prototype mTLS-to-registry-to-WebSocket registration boundary only. It does not create authorized Yamux sessions, publish tunnel ownership, perform installation-specific routing, or provide reconnect/generation fencing. Production certificate enrollment/rotation/revocation, public listener/deployment security, and real external network behavior remain NOT RUN. No platform service or Compose deployment was changed.
 
 ## Phase 4.2A.1.4 — Experimental TLS/mTLS acceptance
 
