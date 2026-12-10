@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = ["prototype"]
+
+[workspace.package]
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+bytes = "1"
+h2 = "0.4"
+http = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-rustls = "0.26"
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
+yamux = "0.13"
+futures-util = "0.3"
+uuid = { version = "1", features = ["v4"] }
+rcgen = "0.14"
+rustls = "0.23"
+rustls-pemfile = "2"
+tokio-util = { version = "0.7", features = ["rt", "compat"] }
