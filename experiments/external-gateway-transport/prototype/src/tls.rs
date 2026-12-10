@@ -56,6 +56,8 @@ pub fn server_auth_client_config(roots: RootCertStore) -> Result<Arc<ClientConfi
         .context("configure supported TLS versions")?
         .with_root_certificates(roots)
         .with_no_client_auth();
+    config.resumption = rustls::client::Resumption::disabled();
+    config.enable_early_data = false;
     config.alpn_protocols = vec![HTTP_1_1_ALPN.to_vec()];
     Ok(Arc::new(config))
 }
@@ -77,6 +79,7 @@ pub fn server_only_config(
         .with_no_client_auth()
         .with_single_cert(certificate_chain, private_key)
         .context("server certificate and private key do not form a valid identity")?;
+    disable_resumption_and_early_data(&mut config);
     config.alpn_protocols = vec![HTTP_1_1_ALPN.to_vec()];
     Ok(Arc::new(config))
 }
@@ -103,6 +106,7 @@ pub fn agent_mtls_server_config(
         .with_client_cert_verifier(client_verifier)
         .with_single_cert(server_certificate_chain, server_private_key)
         .context("server certificate and private key do not form a valid identity")?;
+    disable_resumption_and_early_data(&mut config);
     config.alpn_protocols = vec![HTTP_1_1_ALPN.to_vec()];
     Ok(Arc::new(config))
 }
@@ -180,6 +184,8 @@ pub fn agent_client_config(
         .with_root_certificates(server_roots)
         .with_client_auth_cert(client_certificate_chain, client_private_key)
         .context("Agent certificate and private key do not form a valid identity")?;
+    config.resumption = rustls::client::Resumption::disabled();
+    config.enable_early_data = false;
     config.alpn_protocols = vec![HTTP_1_1_ALPN.to_vec()];
     Ok(Arc::new(config))
 }
@@ -255,8 +261,14 @@ fn read_regular_file(path: &Path, private: bool) -> Result<Vec<u8>> {
         validate_private_file_mode(&before_open, path)?;
     }
 
-    let file = OpenOptions::new()
-        .read(true)
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK);
+    }
+    let file = options
         .open(path)
         .with_context(|| format!("open TLS material at {}", path.display()))?;
     let opened = file
@@ -288,6 +300,16 @@ fn read_regular_file(path: &Path, private: bool) -> Result<Vec<u8>> {
         path.display()
     );
     Ok(bytes)
+}
+
+fn disable_resumption_and_early_data(config: &mut ServerConfig) {
+    // Keep TLS endpoint policies independent and require a full certificate
+    // authentication handshake for every Agent connection. No 0-RTT is used.
+    config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+    config.send_tls13_tickets = 0;
+    config.max_tls13_tickets = 0;
+    config.max_early_data_size = 0;
+    config.send_half_rtt_data = false;
 }
 
 #[cfg(unix)]

@@ -31,6 +31,16 @@ Phase 4.2A.1.4a defined the TLS architecture. Phase 4.2A.1.4b implemented server
 | TLS-08 | Plaintext HTTP/WebSocket bytes sent to TLS-only listener | Connection is rejected without protocol downgrade | PASS |
 | TLS-09 | HTTP forwarding over a valid mTLS-protected tunnel | Multiple HTTP requests use one authenticated physical WSS/Yamux session and preserve response payload integrity | PASS |
 | TLS-10 | Existing transport regression suite after TLS adapter integration | All pre-TLS adapter, Yamux, forwarding, HTTP and resource tests remain passing | PASS |
+| TLS-11 | Expired client certificate | Mandatory mTLS verifier rejects the Agent before WebSocket/Yamux | PASS |
+| TLS-12 | Not-yet-valid client certificate | Mandatory mTLS verifier rejects the Agent before WebSocket/Yamux | PASS |
+| TLS-13 | Client certificate has server-only EKU | Mandatory mTLS verifier rejects the certificate | PASS |
+| TLS-14 | Server certificate has client-only EKU | Agent's standard server verifier rejects the Gateway | PASS |
+| TLS-15 | Client chain omits a required intermediate | Gateway rejects the incomplete chain | PASS |
+| TLS-16 | Certificate/private-key pair mismatch | Rustls configuration builder rejects the pair before listening/connecting | PASS |
+| TLS-17 | Client certificate chains only to the Gateway/server CA, while Agent verifier trusts its separate Agent CA | Agent endpoint rejects the certificate | PASS |
+| TLS-18 | Unix key loader receives a symlink or material over 1 MiB | Loader rejects both inputs without parsing key material | PASS |
+| TLS-19 | Peer opens TCP and sends no TLS handshake | Handshake times out at 10 seconds and accept task terminates | PASS |
+| TLS-20 | Resumption and early-data policy | Source/config assertions confirm disabled session storage/tickets/0-RTT; valid mTLS still works | PASS |
 
 Supplemental server-authenticated transport results (these do not satisfy the mTLS cases above):
 
@@ -41,7 +51,7 @@ Supplemental server-authenticated transport results (these do not satisfy the mT
 | TLS-WSS-03 | HTTP reverse forwarding over the encrypted server-authenticated WSS/Yamux tunnel | PASS |
 | TLS-KEY-01 | Private-key loader rejects group/world-readable Unix key file | PASS |
 
-The TLS suite adds three mTLS cases: valid client authentication at TLS 1.3 and TLS 1.2 (including peer chain inspection and Yamux exchange), missing client certificate rejection, and untrusted client certificate rejection. The HTTP forwarding case runs over mTLS and sends multiple requests through the same authenticated session. TLS-01 remains PARTIAL because the browser HTTPS application endpoint is not implemented. TLS-10 is updated only after the full workspace suite is executed.
+TLS-01 remains PARTIAL because the browser HTTPS application endpoint is not implemented. Certificate trust authentication is not installation authorization: this phase does not map peer certificates to installation IDs or tenants. The negative certificate cases use isolated ephemeral roots and verify that the server does not construct WebSocket/Yamux on failed TLS acceptance. TLS-19 uses the common handshake helper and confirms its owning task completes after timeout.
 
 Additional assertions: test TLS 1.3 negotiation and TLS 1.2 minimum compatibility; reject older protocol versions. Verify certificate chain, validity, hostname and client-auth EKU/key usage checks independently. Confirm private test keys are temporary and absent from Git status after test cleanup. A valid mTLS handshake must not be counted as installation or tenant authorization; certificate-to-installation binding is explicitly outside this acceptance phase.
 
@@ -65,3 +75,14 @@ Certificate trust authentication is not installation authorization: this phase d
 - `git diff --check` — PASS.
 
 Server-only TLS remains usable without a client certificate (TLS-01); the same unauthenticated client is rejected by the dedicated mTLS endpoint (TLS-03). The HTTP case sends two requests through one mTLS-authenticated physical WSS/Yamux session. All test listeners use loopback only; generated keys are temporary and removed by the test harness. No installation or tenant authorization is inferred from successful mTLS.
+
+### Phase 4.2A.1.4d security audit validation
+
+- `cargo fmt --all` — PASS.
+- `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS; existing unused-dependency warnings remain for `h2` and `uuid`.
+- `cargo test --locked --test tls_transport -- --nocapture` — PASS, 22/22 TLS integration tests; includes the TLS-11 through TLS-20 cases above.
+- `cargo test --locked` — PASS, 60/60 integration tests: 50 previous tests plus 10 audit tests.
+- `git diff --check` — PASS.
+
+Source inspection confirmed Rustls's default TLS 1.3 early-data allowance is zero, but server builders send TLS 1.3 tickets by default and maintain a TLS 1.2 session store. This implementation now disables session resumption on both client and server configs, disables TLS 1.3 tickets, keeps early data at zero, and disables half-RTT server data. Unix file opening now includes `O_NOFOLLOW`, `O_CLOEXEC`, and `O_NONBLOCK`; opened-fd metadata and same-inode checks remain, and reads are bounded to 1 MiB plus one detection byte. The implementation still assumes trusted parent directories and does not provide production CA lifecycle, revocation, installation authorization, or DoS admission controls. Test results establish behavior for the listed cases, not production security readiness.

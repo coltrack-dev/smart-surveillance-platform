@@ -6,6 +6,7 @@ use external_gateway_transport_prototype::{
         accept_server_tls, agent_client_config, agent_mtls_server_config_from_pem,
         connect_verified, load_certificate_chain, load_private_key, server_auth_client_config,
         server_only_config_from_pem, trusted_roots, verified_peer_certificates,
+        MAX_TLS_MATERIAL_FILE_BYTES, TLS_HANDSHAKE_TIMEOUT,
     },
     ws_stream::{websocket_config, WsByteStream, DEFAULT_BUFFER_CAPACITY},
     yamux_session::YamuxSession,
@@ -32,7 +33,7 @@ use std::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::mpsc,
+    sync::{mpsc, oneshot},
     time::timeout,
 };
 use tokio_rustls::{TlsAcceptor, TlsConnector};
@@ -47,6 +48,7 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(8);
 struct TestIdentityFiles {
     directory: PathBuf,
     root: CertificateDer<'static>,
+    root_key_pem: String,
     leaf: CertificateDer<'static>,
     certificate_path: PathBuf,
     private_key_path: PathBuf,
@@ -68,16 +70,40 @@ fn expired_test_identity(hostname: &str) -> TestIdentityFiles {
 }
 
 fn test_identity_with_expiry(hostname: &str, expired: bool) -> TestIdentityFiles {
-    test_identity_with_usage(hostname, expired, ExtendedKeyUsagePurpose::ServerAuth)
+    test_identity_with_validity(
+        hostname,
+        expired,
+        false,
+        ExtendedKeyUsagePurpose::ServerAuth,
+    )
 }
 
 fn client_test_identity() -> TestIdentityFiles {
-    test_identity_with_usage("agent-test", false, ExtendedKeyUsagePurpose::ClientAuth)
+    test_identity_with_validity(
+        "agent-test",
+        false,
+        false,
+        ExtendedKeyUsagePurpose::ClientAuth,
+    )
 }
 
-fn test_identity_with_usage(
+fn client_identity_with_validity(expired: bool, not_yet_valid: bool) -> TestIdentityFiles {
+    test_identity_with_validity(
+        "agent-test",
+        expired,
+        not_yet_valid,
+        ExtendedKeyUsagePurpose::ClientAuth,
+    )
+}
+
+fn test_identity_with_usage(hostname: &str, usage: ExtendedKeyUsagePurpose) -> TestIdentityFiles {
+    test_identity_with_validity(hostname, false, false, usage)
+}
+
+fn test_identity_with_validity(
     hostname: &str,
     expired: bool,
+    not_yet_valid: bool,
     usage: ExtendedKeyUsagePurpose,
 ) -> TestIdentityFiles {
     let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
@@ -88,6 +114,7 @@ fn test_identity_with_usage(
         KeyUsagePurpose::CrlSign,
     ];
     let ca_key = KeyPair::generate().unwrap();
+    let root_key_pem = ca_key.serialize_pem();
     let ca_certificate = ca_params.self_signed(&ca_key).unwrap();
     let issuer = Issuer::new(ca_params, ca_key);
 
@@ -98,6 +125,9 @@ fn test_identity_with_usage(
     if expired {
         server_params.not_before = rcgen::date_time_ymd(1999, 1, 1);
         server_params.not_after = rcgen::date_time_ymd(2000, 1, 1);
+    } else if not_yet_valid {
+        server_params.not_before = rcgen::date_time_ymd(2099, 1, 1);
+        server_params.not_after = rcgen::date_time_ymd(2100, 1, 1);
     }
     let server_key = KeyPair::generate().unwrap();
     let server_certificate = server_params.signed_by(&server_key, &issuer).unwrap();
@@ -135,7 +165,138 @@ fn test_identity_with_usage(
     TestIdentityFiles {
         directory,
         root: ca_certificate.der().clone(),
+        root_key_pem,
         leaf: server_certificate.der().clone(),
+        certificate_path,
+        private_key_path,
+        root_path,
+    }
+}
+
+fn client_identity_signed_by(
+    issuer_identity: &TestIdentityFiles,
+    usage: ExtendedKeyUsagePurpose,
+) -> TestIdentityFiles {
+    let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca_params.key_usages = vec![
+        KeyUsagePurpose::DigitalSignature,
+        KeyUsagePurpose::KeyCertSign,
+        KeyUsagePurpose::CrlSign,
+    ];
+    let issuer_key = KeyPair::from_pem(&issuer_identity.root_key_pem).unwrap();
+    let issuer = Issuer::new(ca_params, issuer_key);
+
+    let mut leaf_params = CertificateParams::new(vec!["agent-test".to_owned()]).unwrap();
+    leaf_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    leaf_params.extended_key_usages.push(usage);
+    leaf_params.use_authority_key_identifier_extension = true;
+    let leaf_key = KeyPair::generate().unwrap();
+    let leaf = leaf_params.signed_by(&leaf_key, &issuer).unwrap();
+
+    let id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
+    let directory = std::env::temp_dir().join(format!("gateway-tls-{}-{id}", std::process::id()));
+    fs::create_dir(&directory).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let certificate_path = directory.join("client-chain.pem");
+    let private_key_path = directory.join("client-key.pem");
+    let root_path = directory.join("root.pem");
+    let root_pem = fs::read_to_string(&issuer_identity.root_path).unwrap();
+    fs::write(&certificate_path, format!("{}{}", leaf.pem(), root_pem)).unwrap();
+    fs::write(&root_path, root_pem).unwrap();
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut key_file = options.open(&private_key_path).unwrap();
+    key_file
+        .write_all(leaf_key.serialize_pem().as_bytes())
+        .unwrap();
+
+    TestIdentityFiles {
+        directory,
+        root: issuer_identity.root.clone(),
+        root_key_pem: issuer_identity.root_key_pem.clone(),
+        leaf: leaf.der().clone(),
+        certificate_path,
+        private_key_path,
+        root_path,
+    }
+}
+
+fn incomplete_client_identity() -> TestIdentityFiles {
+    let mut root_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    root_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    root_params.key_usages = vec![
+        KeyUsagePurpose::DigitalSignature,
+        KeyUsagePurpose::KeyCertSign,
+    ];
+    let root_key = KeyPair::generate().unwrap();
+    let root_key_pem = root_key.serialize_pem();
+    let root_certificate = root_params.self_signed(&root_key).unwrap();
+    let root_issuer = Issuer::new(root_params, root_key);
+
+    let mut intermediate_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    intermediate_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    intermediate_params.key_usages = vec![
+        KeyUsagePurpose::DigitalSignature,
+        KeyUsagePurpose::KeyCertSign,
+    ];
+    intermediate_params.use_authority_key_identifier_extension = true;
+    let intermediate_key = KeyPair::generate().unwrap();
+    let _intermediate_certificate = intermediate_params
+        .signed_by(&intermediate_key, &root_issuer)
+        .unwrap();
+    let intermediate_issuer = Issuer::new(intermediate_params, intermediate_key);
+
+    let mut leaf_params = CertificateParams::new(vec!["agent-test".to_owned()]).unwrap();
+    leaf_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    leaf_params
+        .extended_key_usages
+        .push(ExtendedKeyUsagePurpose::ClientAuth);
+    leaf_params.use_authority_key_identifier_extension = true;
+    let leaf_key = KeyPair::generate().unwrap();
+    let leaf_certificate = leaf_params
+        .signed_by(&leaf_key, &intermediate_issuer)
+        .unwrap();
+
+    let id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
+    let directory = std::env::temp_dir().join(format!("gateway-tls-{}-{id}", std::process::id()));
+    fs::create_dir(&directory).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let certificate_path = directory.join("incomplete-client-chain.pem");
+    let private_key_path = directory.join("client-key.pem");
+    let root_path = directory.join("root.pem");
+    fs::write(&certificate_path, leaf_certificate.pem()).unwrap();
+    fs::write(&root_path, root_certificate.pem()).unwrap();
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut key_file = options.open(&private_key_path).unwrap();
+    key_file
+        .write_all(leaf_key.serialize_pem().as_bytes())
+        .unwrap();
+
+    TestIdentityFiles {
+        directory,
+        root: root_certificate.der().clone(),
+        root_key_pem,
+        leaf: leaf_certificate.der().clone(),
         certificate_path,
         private_key_path,
         root_path,
@@ -408,13 +569,22 @@ async fn tls_02_trusted_mutual_tls_accepts_tls13_and_tls12_and_exposes_peer_chai
 }
 
 async fn rejected_mtls_connection(server_identity: &TestIdentityFiles, connector: TlsConnector) {
+    rejected_mtls_connection_with_client_ca(server_identity, &server_identity.root_path, connector)
+        .await;
+}
+
+async fn rejected_mtls_connection_with_client_ca(
+    server_identity: &TestIdentityFiles,
+    client_ca_path: &std::path::Path,
+    connector: TlsConnector,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let acceptor = TlsAcceptor::from(
         agent_mtls_server_config_from_pem(
             &server_identity.certificate_path,
             &server_identity.private_key_path,
-            &server_identity.root_path,
+            client_ca_path,
         )
         .unwrap(),
     );
@@ -464,9 +634,215 @@ async fn tls_04_untrusted_client_certificate_is_rejected_before_wss_or_yamux() {
         let unrelated_client = client_test_identity();
         let connector = agent_connector(&server_identity, &unrelated_client);
         rejected_mtls_connection(&server_identity, connector).await;
+
+        // A failed client must not affect a later, valid authenticated session.
+        let trusted_client = client_test_identity();
+        assert_mtls_yamux_exchange(
+            &server_identity,
+            &trusted_client,
+            agent_connector(&server_identity, &trusted_client),
+            rustls::ProtocolVersion::TLSv1_3,
+        )
+        .await;
     })
     .await
     .expect("TLS-04 rejection timed out");
+}
+
+#[tokio::test]
+async fn tls_11_expired_client_certificate_is_rejected() {
+    timeout(TEST_TIMEOUT, async {
+        let server_identity = test_identity("localhost");
+        let expired_client = client_identity_with_validity(true, false);
+        let connector = agent_connector(&server_identity, &expired_client);
+        rejected_mtls_connection_with_client_ca(
+            &server_identity,
+            &expired_client.root_path,
+            connector,
+        )
+        .await;
+    })
+    .await
+    .expect("expired client certificate rejection timed out");
+}
+
+#[tokio::test]
+async fn tls_12_not_yet_valid_client_certificate_is_rejected() {
+    timeout(TEST_TIMEOUT, async {
+        let server_identity = test_identity("localhost");
+        let future_client = client_identity_with_validity(false, true);
+        let connector = agent_connector(&server_identity, &future_client);
+        rejected_mtls_connection_with_client_ca(
+            &server_identity,
+            &future_client.root_path,
+            connector,
+        )
+        .await;
+    })
+    .await
+    .expect("not-yet-valid client certificate rejection timed out");
+}
+
+#[tokio::test]
+async fn tls_13_client_certificate_with_server_only_eku_is_rejected() {
+    timeout(TEST_TIMEOUT, async {
+        let server_identity = test_identity("localhost");
+        let wrong_eku = test_identity_with_usage("agent-test", ExtendedKeyUsagePurpose::ServerAuth);
+        let connector = agent_connector(&server_identity, &wrong_eku);
+        rejected_mtls_connection_with_client_ca(&server_identity, &wrong_eku.root_path, connector)
+            .await;
+    })
+    .await
+    .expect("incompatible client EKU rejection timed out");
+}
+
+#[tokio::test]
+async fn tls_14_server_certificate_with_client_only_eku_is_rejected() {
+    timeout(TEST_TIMEOUT, async {
+        let wrong_eku_server =
+            test_identity_with_usage("localhost", ExtendedKeyUsagePurpose::ClientAuth);
+        let trusted_root = wrong_eku_server.root.clone();
+        let result = tls_client_result(wrong_eku_server, trusted_root, "localhost").await;
+        assert!(
+            result.is_err(),
+            "server certificate with client-only EKU was accepted"
+        );
+    })
+    .await
+    .expect("incompatible server EKU rejection timed out");
+}
+
+#[tokio::test]
+async fn tls_15_incomplete_client_certificate_chain_is_rejected() {
+    timeout(TEST_TIMEOUT, async {
+        let server_identity = test_identity("localhost");
+        let incomplete_client = incomplete_client_identity();
+        let connector = agent_connector(&server_identity, &incomplete_client);
+        rejected_mtls_connection_with_client_ca(
+            &server_identity,
+            &incomplete_client.root_path,
+            connector,
+        )
+        .await;
+    })
+    .await
+    .expect("incomplete certificate chain rejection timed out");
+}
+
+#[tokio::test]
+async fn tls_16_certificate_private_key_mismatch_is_rejected_at_configuration() {
+    let identity = test_identity("localhost");
+    let other_identity = test_identity("other");
+    let client_config = agent_client_config(
+        trusted_roots([identity.root.clone()]).unwrap(),
+        load_certificate_chain(&identity.certificate_path).unwrap(),
+        load_private_key(&other_identity.private_key_path).unwrap(),
+    );
+    assert!(client_config.is_err(), "mismatched Agent key was accepted");
+
+    let server_config = external_gateway_transport_prototype::tls::server_only_config(
+        load_certificate_chain(&identity.certificate_path).unwrap(),
+        load_private_key(&other_identity.private_key_path).unwrap(),
+    );
+    assert!(
+        server_config.is_err(),
+        "mismatched Gateway key was accepted"
+    );
+}
+
+#[tokio::test]
+async fn tls_17_client_certificate_trusted_only_by_wrong_endpoint_ca_is_rejected() {
+    timeout(TEST_TIMEOUT, async {
+        let server_identity = test_identity("localhost");
+        let agent_ca_identity = client_test_identity();
+        // The peer chain is valid under the Gateway server CA, but the Agent
+        // endpoint is configured with a distinct Agent CA trust store.
+        let client_certificate =
+            client_identity_signed_by(&server_identity, ExtendedKeyUsagePurpose::ClientAuth);
+        let connector = agent_connector(&server_identity, &client_certificate);
+        rejected_mtls_connection_with_client_ca(
+            &server_identity,
+            &agent_ca_identity.root_path,
+            connector,
+        )
+        .await;
+    })
+    .await
+    .expect("wrong-endpoint trust rejection timed out");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn tls_key_loader_rejects_symlink_and_oversized_material() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let identity = test_identity("localhost");
+    let symlink_path = identity.directory.join("key-link.pem");
+    symlink(&identity.private_key_path, &symlink_path).unwrap();
+    assert!(load_private_key(&symlink_path).is_err());
+
+    let oversized_path = identity.directory.join("oversized-key.pem");
+    fs::write(&oversized_path, b"x").unwrap();
+    fs::set_permissions(&oversized_path, fs::Permissions::from_mode(0o600)).unwrap();
+    OpenOptions::new()
+        .write(true)
+        .open(&oversized_path)
+        .unwrap()
+        .set_len(MAX_TLS_MATERIAL_FILE_BYTES + 1)
+        .unwrap();
+    assert!(load_private_key(&oversized_path).is_err());
+}
+
+#[tokio::test]
+async fn tls_idle_peer_handshake_times_out_and_server_task_terminates() {
+    timeout(TLS_HANDSHAKE_TIMEOUT + Duration::from_secs(2), async {
+        let identity = test_identity("localhost");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let acceptor = server_acceptor(&identity);
+        let (accepted_tx, accepted_rx) = oneshot::channel();
+        let server_task = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let _ = accepted_tx.send(());
+            accept_server_tls(&acceptor, socket).await
+        });
+        let idle_peer = TcpStream::connect(address).await.unwrap();
+        accepted_rx.await.unwrap();
+        let result = timeout(TLS_HANDSHAKE_TIMEOUT + Duration::from_secs(1), server_task)
+            .await
+            .expect("TLS handshake task remained pending past its timeout")
+            .unwrap();
+        let error = result.expect_err("idle TCP peer unexpectedly completed TLS");
+        assert!(error.to_string().contains("timed out"));
+        drop(idle_peer);
+    })
+    .await
+    .expect("idle TLS peer acceptance timed out");
+}
+
+#[test]
+fn tls_mtls_configs_disable_resumption_and_early_data() {
+    let server_identity = test_identity("localhost");
+    let client_identity = client_test_identity();
+    let server_config = agent_mtls_server_config_from_pem(
+        &server_identity.certificate_path,
+        &server_identity.private_key_path,
+        &client_identity.root_path,
+    )
+    .unwrap();
+    assert!(!server_config.session_storage.can_cache());
+    assert_eq!(server_config.send_tls13_tickets, 0);
+    assert_eq!(server_config.max_tls13_tickets, 0);
+    assert_eq!(server_config.max_early_data_size, 0);
+    assert!(!server_config.send_half_rtt_data);
+
+    let client_config = agent_client_config(
+        trusted_roots([server_identity.root.clone()]).unwrap(),
+        load_certificate_chain(&client_identity.certificate_path).unwrap(),
+        load_private_key(&client_identity.private_key_path).unwrap(),
+    )
+    .unwrap();
+    assert!(!client_config.enable_early_data);
 }
 
 #[cfg(unix)]
