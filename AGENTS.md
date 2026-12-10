@@ -8,6 +8,11 @@
 - Never modify unrelated uncommitted files. Inspect git status before editing and stage only files relevant to the authorized task.
 - Never modify production or existing Surveillance data, databases, containers or volumes.
 - Never commit or push without explicit user authorization.
+- Never amend existing commits or rewrite existing Git history.
+- Never rebase published branches or force-push.
+- If requested changes are already committed, report the existing commit hash and message, even when the requested commit message differs.
+- Preserve every existing commit hash referenced by acceptance evidence.
+- Commit only newly completed changes, and only with explicit user authorization.
 - The host reboot during earlier testing had no established cause. Do not attribute it to tests without evidence; nevertheless, control resource-intensive work as specified below.
 - Read docs/TEST_INVENTORY.md and relevant progress reports before selecting verification. Historical PASS results are evidence for unchanged code, not proof for code changed afterward.
 
@@ -104,3 +109,12 @@ Never claim a test passed without an actual result. Keep source test methods, ex
 ## Phase 3 tenant/security work
 
 For tenant-related changes, prioritize authorization and security-boundary tests: tenant ownership, cross-tenant Camera/Stream/Broadcast access, PUBLIC/PRIVATE playback, WebSocket authorization, asynchronous tenant context and Surveillance compatibility. Never run schema migrations against production. Use isolated test databases for persistence/integration tests. Keep tenant identity derived from authenticated membership, not a request-supplied tenant ID.
+
+## Language requirements
+
+- Always communicate with the user in Russian.
+- All explanations, progress reports, permission requests,
+  and command justifications must be written in Russian.
+- Source code, technical documentation, code comments,
+  and Git commit messages must be written in English.
+- Do not switch to other natural languages.
