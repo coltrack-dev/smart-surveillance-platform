@@ -67,10 +67,58 @@
 - ACTIVE-TUNNEL-11C repeated five times — PASS, 1/1 each run. Existing `resource_05c_cancelled_opens_and_rejected_inbound_release_admission` — PASS, 1/1.
 - ACTIVE-TUNNEL-10B deterministic admission-boundary internal test repeated five times — PASS, 1/1 each run; `git diff --check` — PASS.
 - 11C poll reached the Yamux reply wait with entry mutex uncontended; cancellation released the operation, all 64 application permits were subsequently obtainable, the 65th open was rejected at the existing limit, and a later data exchange succeeded. Yamux session remained operational; both drivers terminated after normal test removal.
-- 11A publication cancellation while waiting for the private global map mutex — NOT VERIFIED at runtime. The implementation has no suspension after mutex acquisition before map insertion, but the internal test cannot construct a valid authorized session without exposing test-only production hooks.
+- 11A publication cancellation while waiting for the private global map mutex — initially NOT VERIFIED; subsequently verified in the focused 11A section below.
 - ACTIVE-TUNNEL-11B internal test `open_waiting_for_entry_mutex_can_be_cancelled_without_poisoning_session` — PASS, repeated five times (1/1 each run). A real authenticated mTLS/Yamux session was published; the private entry mutex was held, `open_stream` was explicitly polled to `Pending`, then dropped. After releasing the lock, lookup succeeded, a new stream exchanged exact bidirectional payloads, normal removal completed, and both Yamux drivers terminated.
-- 11D cancellation while remove waits for the private global mutex — NOT VERIFIED at runtime. Source inspection confirms there is no asynchronous suspension between invalidation and map removal after lock acquisition; cancellation before acquisition leaves the map untouched, but this runtime path was not exercised.
+- 11D cancellation while remove waits for the private global mutex — initially NOT VERIFIED; subsequently verified in the focused 11D section below. Source inspection confirms there is no asynchronous suspension between invalidation and map removal after lock acquisition.
 - Full regression was not run. Loopback permission was used for targeted mTLS testing.
+
+## Phase 4.2A.1.5c.3 — ACTIVE-TUNNEL-11A publication cancellation
+
+- `cargo fmt --all` and `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS; existing unused `h2` dependency warning remains.
+- Internal `publish_waiting_for_global_mutex_can_be_cancelled_without_consuming_capacity` — PASS, then repeated five additional times; 1/1 in every run.
+- `cargo test --locked --test active_tunnel_registry -- --nocapture` — PASS, 11/11 integration tests.
+- `git diff --check` — PASS.
+- ACTIVE-TUNNEL-11A used capacity 1 and a real authenticated loopback mTLS/Yamux session. The test held the private global `entries` mutex, explicitly polled `publish` to `Pending`, then dropped that actual future to cancel its owned authorized session. Once the mutex was released, public lookup returned `None`; the retained observers of that original cancelled session directly confirmed both Yamux drivers terminated within bounded timeouts, without explicitly closing the Agent first. A new independently authenticated session for the same installation then published successfully, demonstrating that cancelled publication consumed no capacity. Its stream exchanged exact binary payloads in both directions; normal removal was followed by bounded, direct observation of both Yamux drivers terminating. WebSocket pump cleanup was not directly observed and is inferred from the transport/session shutdown path.
+- The suspension point is the await on the global registry mutex in `publish`; cancellation drops the future and its owned session before any map mutation. The critical section after mutex acquisition contains no await.
+- Loopback permission was used. ACTIVE-TUNNEL-11D and full regression were NOT RUN at this checkpoint; 11D was verified in the focused section below.
+
+## Phase 4.2A.1.5c.3c.4c.4 — ACTIVE-TUNNEL-11D removal cancellation
+
+- `cargo fmt --all` and `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS; existing unused `h2` dependency warning remains.
+- Internal `remove_waiting_for_global_mutex_can_be_cancelled_without_invalidating_entry` — PASS, then repeated five additional times; 1/1 in every run.
+- `cargo test --locked --test active_tunnel_registry -- --nocapture` — PASS, 11/11 integration tests.
+- `git diff --check` — PASS.
+- With capacity 1, a real authenticated loopback mTLS/Yamux session was published and its handle retained. The test held the private global `entries` mutex, explicitly polled `remove(&handle)` to `Pending`, then dropped the pending future. After unlocking, lookup still returned the original entry and the same handle opened a logical stream. Exact binary payloads were verified in both directions; the logical stream was closed.
+- Normal removal returned `true`; subsequent lookup returned `None`, and opening through the retained handle returned `TunnelUnavailable`. Both Yamux driver observers directly confirmed termination within bounded timeouts.
+- Source-level invariant (not a separate runtime cancellation observation): `remove` has one asynchronous suspension point, `self.entries.lock().await`. After acquisition, handle upgrade, invalidation in `remove_matching_entry`, map removal, unlock and drop are synchronous with no intervening `.await`. The runtime test exercises cancellation before mutex acquisition; it does not cancel between invalidation and map removal because no such suspension point exists.
+- Test setup is shared with 11A through a private authenticated loopback mTLS/Yamux helper. No public registry state or authentication boundary was changed. Full regression and 11D cancellation at any hypothetical post-acquisition point were not run.
+
+## Phase 4.2A.1.5c.3c.5 — Active Tunnel Registry final acceptance
+
+**Status: PASS / CLOSED for the isolated Active Tunnel Registry prototype scope.** This final checkpoint supersedes earlier “full regression not run” notes above.
+
+### Implementation review
+
+- Authorized `AuthorizedGatewayYamuxSession` ownership transfers into the bounded registry; installation ID, tenant context and certificate fingerprint come from the authenticated session, never from publication request data.
+- Publication is atomic under the global map mutex, enforces duplicate and configured capacity limits, and drops rejected sessions after releasing the lock. No network I/O or session await occurs while holding the global map mutex.
+- Handles retain immutable trusted metadata and only a private `Weak` reference to session state. Conditional removal requires installation identity and exact private `Arc` state identity; stale handles cannot remove a later publication. Invalidation is irreversible.
+- Stream opening uses the existing unified five-second timeout across entry-lock acquisition and Yamux admission. Cancellation tests cover registry mutex waits and stream permit/open waits without changing limits or deadlines.
+- Existing mTLS identity authorization, registration handshake, WSS/Yamux transport construction and compile-fail API boundaries remain intact. No production implementation behavior changed in the final acceptance checkpoint; the only Rust diff is private test setup/tests and corrected explanatory comments.
+
+### Verification
+
+- `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS; existing unused `h2` dependency warning remains unchanged.
+- `cargo test --locked --all-targets` — PASS: 17 unit tests and 95 integration tests passed; 0 failed or ignored. `main.rs` contained 0 tests. The 95 integration cases were distributed across 11 test binaries, including 11 active tunnel registry tests.
+- `cargo test --locked --doc` — PASS: 5 compile-fail doctests passed; 0 failed.
+- Total executed: 117 passing test cases (17 unit, 95 integration, 5 doctest); no failures or ignored cases.
+- `git diff --check` — PASS.
+
+ACTIVE-TUNNEL-01 through 09, 10A/10B, and 11A through 11D are PASS in their documented scopes. Cancellation of publication and removal while waiting for the global mutex leaves registry state unchanged. The tests directly observed Yamux driver termination after cancelled publication and after normal removal. WebSocket pump termination was not directly observed in these registry scenarios and is not claimed.
+
+Remaining limitations: automatic cleanup of disconnected published tunnels is not yet verified; automatic reconnect, generation fencing and installation-specific HTTP routing are not implemented; lookup is not end-user authorization; production deployment and WAN behavior are outside this acceptance scope. No production or Surveillance data/deployment was used, and no commit or push was made.
 
 No acceptance tests were run in Phase 4.1. This plan is for later isolated environments; never use production/Surveillance data or existing deployments.
 

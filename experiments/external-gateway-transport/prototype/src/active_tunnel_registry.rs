@@ -8,9 +8,9 @@
 //! its Yamux command channel and allowing its driver to terminate.
 //!
 //! Handles will be weak references to private entry state, so cloning a handle
-//! cannot retain the session. Per-entry async state coordinates future stream
+//! cannot retain the session. Per-entry async state coordinates stream
 //! admission and irreversible invalidation; the global registry mutex remains
-//! limited to map operations. Removal must compare the immutable entry token.
+//! limited to map operations. Removal compares the private entry-state identity.
 //! This registry is routing state, never end-user authorization. Lookup does
 //! not authorize a user and cannot guarantee future transport availability.
 
@@ -129,10 +129,11 @@ impl ActiveTunnelState {
     }
 }
 
-/// Private map value. The token is reserved for stale-cleanup fencing in the
-/// implementation phase; it does not imply automatic reconnect/replacement.
+/// Private map value. Stale-handle removal currently checks the Arc state
+/// identity; the numeric token is reserved and does not fence generations or
+/// imply automatic reconnect/replacement.
 struct ActiveTunnelEntry {
-    #[allow(dead_code)] // Future removal validates the private immutable token.
+    #[allow(dead_code)] // Reserved for future lifecycle diagnostics/fencing.
     token: u64,
     #[allow(dead_code)] // The map retains exclusive owning reachability.
     state: Arc<ActiveTunnelState>,
@@ -310,6 +311,102 @@ mod tests {
     use tokio::{net::TcpListener, time::timeout};
     use uuid::Uuid;
     use yamux::Mode;
+
+    async fn authenticated_pair(
+        installation: Uuid,
+        tenant: Uuid,
+        agent_name: &str,
+        registration_path: &str,
+    ) -> (
+        AuthorizedGatewayYamuxSession,
+        crate::yamux_session::YamuxSession,
+        crate::yamux_session::YamuxSessionObserver,
+        crate::yamux_session::YamuxSessionObserver,
+    ) {
+        let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+        ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        ca_params.key_usages = vec![
+            KeyUsagePurpose::DigitalSignature,
+            KeyUsagePurpose::KeyCertSign,
+        ];
+        let ca_key = KeyPair::generate().unwrap();
+        let ca = ca_params.self_signed(&ca_key).unwrap();
+        let issuer = Issuer::new(ca_params, ca_key);
+        let mut gateway_params = CertificateParams::new(vec!["localhost".into()]).unwrap();
+        gateway_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        gateway_params
+            .extended_key_usages
+            .push(ExtendedKeyUsagePurpose::ServerAuth);
+        let gateway_key = KeyPair::generate().unwrap();
+        let gateway_cert = gateway_params.signed_by(&gateway_key, &issuer).unwrap();
+        let mut agent_params = CertificateParams::new(vec![agent_name.into()]).unwrap();
+        agent_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        agent_params
+            .extended_key_usages
+            .push(ExtendedKeyUsagePurpose::ClientAuth);
+        let agent_key = KeyPair::generate().unwrap();
+        let agent_cert = agent_params.signed_by(&agent_key, &issuer).unwrap();
+        let fingerprint = crate::certificate_identity::CertificateFingerprint::from_der(
+            agent_cert.der().as_ref(),
+        );
+        let ca_der: CertificateDer<'static> = ca.der().clone();
+        let authorization = crate::installation_registry::InstallationRegistry::new(vec![
+            crate::installation_registry::InstallationRegistryEntryConfig::new(
+                installation.to_string(),
+                vec![tenant.to_string()],
+                true,
+                vec![fingerprint.to_hex()],
+            ),
+        ])
+        .unwrap();
+        let acceptor = crate::tls::AgentMtlsAcceptor::new(
+            vec![gateway_cert.der().clone(), ca_der.clone()],
+            gateway_key.into(),
+            crate::tls::trusted_roots([ca_der.clone()]).unwrap(),
+        )
+        .unwrap();
+        let connector = tokio_rustls::TlsConnector::from(
+            crate::tls::agent_client_config(
+                crate::tls::trusted_roots([ca_der]).unwrap(),
+                vec![agent_cert.der().clone()],
+                agent_key.into(),
+            )
+            .unwrap(),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let gateway_task = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            crate::authenticated_registration::register_gateway_connection(
+                tcp,
+                &acceptor,
+                &authorization,
+            )
+            .await
+            .unwrap()
+            .into_authorized_yamux_session()
+        });
+        let agent_ws = crate::authenticated_registration::register_agent_connection(
+            tokio::net::TcpStream::connect(addr).await.unwrap(),
+            &connector,
+            "localhost",
+            registration_path,
+            installation,
+        )
+        .await
+        .unwrap();
+        let gateway = gateway_task.await.unwrap();
+        let gateway_observer = gateway.observer();
+        let agent = crate::yamux_session::YamuxSession::new(
+            crate::ws_stream::WsByteStream::new(
+                agent_ws,
+                crate::ws_stream::DEFAULT_BUFFER_CAPACITY,
+            ),
+            Mode::Client,
+        );
+        let agent_observer = agent.observer();
+        (gateway, agent, gateway_observer, agent_observer)
+    }
 
     #[tokio::test]
     async fn entry_lock_wait_consumes_stream_open_timeout_budget() {
@@ -517,5 +614,143 @@ mod tests {
         })
         .await
         .expect("ACTIVE-TUNNEL-11B timed out");
+    }
+
+    #[tokio::test]
+    async fn publish_waiting_for_global_mutex_can_be_cancelled_without_consuming_capacity() {
+        timeout(Duration::from_secs(20), async {
+            let installation = Uuid::from_u128(0x11111111111141118111111111111111);
+            let tenant = Uuid::from_u128(0xaaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa);
+            let registry = ActiveTunnelRegistry::with_capacity(1).unwrap();
+            let (
+                cancelled_gateway,
+                cancelled_agent,
+                mut cancelled_gateway_observer,
+                mut cancelled_agent_observer,
+            ) = authenticated_pair(installation, tenant, "agent-11a", "wss://localhost/11a").await;
+            let map_guard = registry.entries.lock().await;
+            let mut pending_publish = Box::pin(registry.publish(cancelled_gateway));
+            let suspended = poll_fn(|cx| match pending_publish.as_mut().poll(cx) {
+                Poll::Pending => Poll::Ready(true),
+                Poll::Ready(_) => Poll::Ready(false),
+            })
+            .await;
+            assert!(
+                suspended,
+                "publish did not suspend on the held global registry mutex"
+            );
+            drop(pending_publish);
+            drop(map_guard);
+
+            assert!(registry.lookup(installation).await.is_none());
+            timeout(
+                Duration::from_secs(3),
+                cancelled_gateway_observer.wait_terminated(),
+            )
+            .await
+            .expect("cancelled Gateway Yamux driver did not terminate");
+            timeout(
+                Duration::from_secs(3),
+                cancelled_agent_observer.wait_terminated(),
+            )
+            .await
+            .expect("cancelled Agent Yamux driver did not terminate");
+            drop(cancelled_agent);
+
+            let (gateway, mut agent, mut gateway_observer, mut agent_observer) =
+                authenticated_pair(installation, tenant, "agent-11a", "wss://localhost/11a").await;
+            let handle = registry.publish(gateway).await.unwrap();
+            assert!(registry.lookup(installation).await.is_some());
+
+            let mut local = handle.open_stream().await.unwrap();
+            let payload = b"publish-capacity-recovered\0\xf1\x00";
+            local.write_all(payload).await.unwrap();
+            let mut remote = timeout(Duration::from_secs(3), agent.accept_stream())
+                .await
+                .unwrap()
+                .unwrap();
+            let mut received = vec![0; payload.len()];
+            remote.read_exact(&mut received).await.unwrap();
+            assert_eq!(received, payload);
+            let reply = b"publish-reply\0\xe2\x00";
+            remote.write_all(reply).await.unwrap();
+            let mut returned = vec![0; reply.len()];
+            local.read_exact(&mut returned).await.unwrap();
+            assert_eq!(returned, reply);
+            local.close().await.unwrap();
+            remote.close().await.unwrap();
+            drop((local, remote));
+            assert!(registry.remove(&handle).await);
+            timeout(Duration::from_secs(3), gateway_observer.wait_terminated())
+                .await
+                .expect("published Gateway Yamux driver did not terminate after removal");
+            timeout(Duration::from_secs(3), agent_observer.wait_terminated())
+                .await
+                .expect("published Agent Yamux driver did not terminate after removal");
+        })
+        .await
+        .expect("ACTIVE-TUNNEL-11A timed out");
+    }
+
+    #[tokio::test]
+    async fn remove_waiting_for_global_mutex_can_be_cancelled_without_invalidating_entry() {
+        timeout(Duration::from_secs(20), async {
+            let installation = Uuid::from_u128(0x11111111111141118111111111111111);
+            let tenant = Uuid::from_u128(0xaaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa);
+            let registry = ActiveTunnelRegistry::with_capacity(1).unwrap();
+            let (gateway, mut agent, mut gateway_observer, mut agent_observer) =
+                authenticated_pair(installation, tenant, "agent-11d", "wss://localhost/11d").await;
+            let handle = registry.publish(gateway).await.unwrap();
+
+            let map_guard = registry.entries.lock().await;
+            let mut pending_remove = Box::pin(registry.remove(&handle));
+            let suspended = poll_fn(|cx| match pending_remove.as_mut().poll(cx) {
+                Poll::Pending => Poll::Ready(true),
+                Poll::Ready(_) => Poll::Ready(false),
+            })
+            .await;
+            assert!(
+                suspended,
+                "remove did not suspend on the held global registry mutex"
+            );
+            drop(pending_remove);
+            drop(map_guard);
+
+            assert!(registry.lookup(installation).await.is_some());
+            let mut local = handle.open_stream().await.unwrap();
+            let payload = b"remove-cancelled\0\xf1\x00";
+            local.write_all(payload).await.unwrap();
+            let mut remote = timeout(Duration::from_secs(3), agent.accept_stream())
+                .await
+                .unwrap()
+                .unwrap();
+            let mut received = vec![0; payload.len()];
+            remote.read_exact(&mut received).await.unwrap();
+            assert_eq!(received, payload);
+            let reply = b"remove-still-live\0\xe2\x00";
+            remote.write_all(reply).await.unwrap();
+            let mut returned = vec![0; reply.len()];
+            local.read_exact(&mut returned).await.unwrap();
+            assert_eq!(returned, reply);
+            local.close().await.unwrap();
+            remote.close().await.unwrap();
+            drop((local, remote));
+
+            assert!(registry.remove(&handle).await);
+            assert!(registry.lookup(installation).await.is_none());
+            assert!(matches!(
+                handle.open_stream().await,
+                Err(ActiveTunnelRegistryError::TunnelUnavailable)
+            ));
+            timeout(Duration::from_secs(3), gateway_observer.wait_terminated())
+                .await
+                .expect("Gateway Yamux driver did not terminate after removal");
+            timeout(Duration::from_secs(3), agent_observer.wait_terminated())
+                .await
+                .expect("Agent Yamux driver did not terminate after removal");
+            drop(agent);
+        })
+        .await
+        .expect("ACTIVE-TUNNEL-11D timed out");
     }
 }
