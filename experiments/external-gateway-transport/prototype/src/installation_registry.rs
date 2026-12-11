@@ -14,6 +14,9 @@ use std::{
 use uuid::Uuid;
 
 pub const MAX_INSTALLATION_REGISTRY_CAPACITY: usize = 1_024;
+/// Bound the per-installation authorization data retained and validated at startup.
+pub const MAX_TENANTS_PER_INSTALLATION: usize = 64;
+pub const MAX_AUTHORIZED_FINGERPRINTS_PER_INSTALLATION: usize = 64;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct InstallationId(Uuid);
@@ -99,9 +102,11 @@ pub enum RegistryBuildError {
     InvalidInstallationId,
     InvalidTenantId,
     EmptyTenantSet,
+    TooManyTenantIds,
     DuplicateInstallationId,
     DuplicateTenantId,
     EmptyFingerprintSet,
+    TooManyAuthorizedFingerprints,
     InvalidFingerprint,
     DuplicateFingerprint,
 }
@@ -194,6 +199,9 @@ impl InstallationRegistry {
             if entry.tenant_ids.is_empty() {
                 return Err(RegistryBuildError::EmptyTenantSet);
             }
+            if entry.tenant_ids.len() > MAX_TENANTS_PER_INSTALLATION {
+                return Err(RegistryBuildError::TooManyTenantIds);
+            }
             let mut tenant_ids = Vec::with_capacity(entry.tenant_ids.len());
             let mut unique_tenants = HashSet::with_capacity(entry.tenant_ids.len());
             for tenant in entry.tenant_ids {
@@ -208,6 +216,9 @@ impl InstallationRegistry {
 
             if entry.authorized_fingerprints.is_empty() {
                 return Err(RegistryBuildError::EmptyFingerprintSet);
+            }
+            if entry.authorized_fingerprints.len() > MAX_AUTHORIZED_FINGERPRINTS_PER_INSTALLATION {
+                return Err(RegistryBuildError::TooManyAuthorizedFingerprints);
             }
             let mut parsed_fingerprints = Vec::with_capacity(entry.authorized_fingerprints.len());
             for configured in entry.authorized_fingerprints {
@@ -434,6 +445,53 @@ mod tests {
             InstallationRegistry::with_capacity(vec![], MAX_INSTALLATION_REGISTRY_CAPACITY + 1)
                 .unwrap_err(),
             RegistryBuildError::InvalidCapacity
+        );
+    }
+
+    #[test]
+    fn bounds_nested_tenant_and_fingerprint_collections() {
+        let tenants = (0..=MAX_TENANTS_PER_INSTALLATION)
+            .map(|index| format!("00000000-0000-4000-8000-{index:012x}"))
+            .collect();
+        let tenant_overflow = InstallationRegistryEntryConfig::new(
+            INSTALLATION_A,
+            tenants,
+            true,
+            vec![fingerprint(1)],
+        );
+        assert_eq!(
+            InstallationRegistry::new(vec![tenant_overflow]).unwrap_err(),
+            RegistryBuildError::TooManyTenantIds
+        );
+
+        let fingerprints = (0..=MAX_AUTHORIZED_FINGERPRINTS_PER_INSTALLATION)
+            .map(|index| CertificateFingerprint::from_der(&(index as u64).to_be_bytes()).to_hex())
+            .collect();
+        let fingerprint_overflow = InstallationRegistryEntryConfig::new(
+            INSTALLATION_A,
+            vec![TENANT_A.into()],
+            true,
+            fingerprints,
+        );
+        assert_eq!(
+            InstallationRegistry::new(vec![fingerprint_overflow]).unwrap_err(),
+            RegistryBuildError::TooManyAuthorizedFingerprints
+        );
+
+        let boundary_tenants = (0..MAX_TENANTS_PER_INSTALLATION)
+            .map(|index| format!("00000000-0000-4000-8000-{index:012x}"))
+            .collect();
+        let boundary_fingerprints = (0..MAX_AUTHORIZED_FINGERPRINTS_PER_INSTALLATION)
+            .map(|index| CertificateFingerprint::from_der(&(index as u64).to_be_bytes()).to_hex())
+            .collect();
+        assert!(
+            InstallationRegistry::new(vec![InstallationRegistryEntryConfig::new(
+                INSTALLATION_A,
+                boundary_tenants,
+                true,
+                boundary_fingerprints,
+            )])
+            .is_ok()
         );
     }
 }

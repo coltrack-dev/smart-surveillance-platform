@@ -1,6 +1,9 @@
 //! Loopback-only HTTP/1.1 Gateway endpoint over Gateway-initiated Yamux streams.
 
-use crate::yamux_session::{ManagedStream, YamuxSession};
+use crate::{
+    active_tunnel_registry::{ActiveTunnelRegistry, ActiveTunnelRegistryError},
+    yamux_session::{ManagedStream, YamuxSession},
+};
 use bytes::Bytes;
 use http::{header, HeaderMap, HeaderName, HeaderValue, Request, Response, StatusCode};
 use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, StreamBody};
@@ -9,16 +12,19 @@ use hyper_util::rt::TokioIo;
 use std::{collections::HashSet, convert::Infallible, error::Error, sync::Arc, time::Duration};
 use tokio::{
     net::TcpListener,
-    sync::{mpsc, oneshot, watch},
+    sync::{mpsc, oneshot, watch, Semaphore},
     task::{JoinHandle, JoinSet},
     time::timeout,
 };
 use tokio_util::compat::FuturesAsyncReadCompatExt;
+use uuid::Uuid;
 
 pub const MAX_HTTP_CLIENT_CONNECTIONS: usize = 64;
 pub const MAX_PENDING_HTTP_STREAMS: usize = 32;
 pub const YAMUX_OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 pub const UPSTREAM_RESPONSE_HEADERS_TIMEOUT: Duration = Duration::from_secs(10);
+/// Experimental route selector, accepted only by the loopback registry listener.
+pub const PROTOTYPE_INSTALLATION_SELECTOR_HEADER: &str = "x-experimental-installation-id";
 type BoxError = Box<dyn Error + Send + Sync>;
 type GatewayBody = UnsyncBoxBody<Bytes, BoxError>;
 
@@ -33,6 +39,21 @@ pub struct HttpTaskState {
 pub struct HttpTaskObserver(watch::Receiver<HttpTaskState>);
 
 impl HttpTaskObserver {
+    #[cfg(test)]
+    pub(crate) async fn wait_for_gateway_connections(&mut self, min_count: usize) -> HttpTaskState {
+        self.wait_for(|state| state.gateway_connections >= min_count)
+            .await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn wait_for_gateway_connection_count(
+        &mut self,
+        count: usize,
+    ) -> HttpTaskState {
+        self.wait_for(|state| state.gateway_connections == count)
+            .await
+    }
+
     pub async fn wait_for_upstream_http_tasks(&mut self, min_count: usize) -> HttpTaskState {
         self.wait_for(|state| state.upstream_http_tasks >= min_count)
             .await
@@ -60,6 +81,90 @@ impl HttpTaskObserver {
             }
             self.0.changed().await.expect("HTTP task observer closed");
         }
+    }
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AdmissionTestState {
+    pub acquired: usize,
+    pub waiting: usize,
+}
+
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct AdmissionTestProbe(watch::Sender<AdmissionTestState>);
+
+#[cfg(test)]
+pub(crate) struct AdmissionTestObserver(watch::Receiver<AdmissionTestState>);
+
+#[cfg(test)]
+impl AdmissionTestProbe {
+    pub(crate) fn new() -> (Self, AdmissionTestObserver) {
+        let (state, observer) = watch::channel(AdmissionTestState::default());
+        (Self(state), AdmissionTestObserver(observer))
+    }
+
+    fn begin_wait(&self) -> AdmissionWaitingGuard {
+        self.0.send_modify(|state| state.waiting += 1);
+        AdmissionWaitingGuard {
+            probe: self.clone(),
+            waiting: true,
+        }
+    }
+}
+
+#[cfg(test)]
+impl AdmissionTestObserver {
+    pub(crate) async fn wait_for(&mut self, acquired: usize, waiting: usize) {
+        loop {
+            let state = *self.0.borrow_and_update();
+            if state.acquired == acquired && state.waiting == waiting {
+                return;
+            }
+            self.0.changed().await.expect("admission probe closed");
+        }
+    }
+}
+
+#[cfg(test)]
+struct AdmissionWaitingGuard {
+    probe: AdmissionTestProbe,
+    waiting: bool,
+}
+
+#[cfg(test)]
+impl AdmissionWaitingGuard {
+    fn acquired(mut self) -> AdmissionAcquiredGuard {
+        self.probe.0.send_modify(|state| {
+            state.waiting -= 1;
+            state.acquired += 1;
+        });
+        self.waiting = false;
+        AdmissionAcquiredGuard {
+            probe: self.probe.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl Drop for AdmissionWaitingGuard {
+    fn drop(&mut self) {
+        if self.waiting {
+            self.probe.0.send_modify(|state| state.waiting -= 1);
+        }
+    }
+}
+
+#[cfg(test)]
+struct AdmissionAcquiredGuard {
+    probe: AdmissionTestProbe,
+}
+
+#[cfg(test)]
+impl Drop for AdmissionAcquiredGuard {
+    fn drop(&mut self) {
+        self.probe.0.send_modify(|state| state.acquired -= 1);
     }
 }
 
@@ -105,16 +210,138 @@ fn adjust_http_task_count(state: &mut HttpTaskState, kind: HttpTaskKind, add: bo
 struct StreamRequest(oneshot::Sender<Result<ManagedStream, &'static str>>);
 
 #[derive(Clone)]
-struct StreamBroker(mpsc::Sender<StreamRequest>);
+enum StreamBroker {
+    Session(mpsc::Sender<StreamRequest>),
+    Registry {
+        registry: Arc<ActiveTunnelRegistry>,
+        pending_streams: Arc<Semaphore>,
+        #[cfg(test)]
+        admission_probe: Option<AdmissionTestProbe>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StreamOpenError {
+    MissingInstallationSelector,
+    MalformedInstallationSelector,
+    UnknownInstallation,
+    TunnelUnavailable,
+    GatewaySessionUnavailable,
+    StreamCapacityExhausted,
+    StreamOpenTimeout,
+}
 
 impl StreamBroker {
-    async fn open(&self) -> Result<ManagedStream, &'static str> {
-        let (reply, response) = oneshot::channel();
-        self.0
-            .send(StreamRequest(reply))
-            .await
-            .map_err(|_| "Gateway session closed")?;
-        response.await.map_err(|_| "Gateway session closed")?
+    fn is_registry_routed(&self) -> bool {
+        matches!(self, Self::Registry { .. })
+    }
+
+    async fn open(
+        &self,
+        request: &mut Request<Incoming>,
+    ) -> Result<ManagedStream, StreamOpenError> {
+        match self {
+            Self::Session(sender) => {
+                let (reply, response) = oneshot::channel();
+                sender
+                    .send(StreamRequest(reply))
+                    .await
+                    .map_err(|_| StreamOpenError::GatewaySessionUnavailable)?;
+                response
+                    .await
+                    .map_err(|_| StreamOpenError::GatewaySessionUnavailable)?
+                    .map_err(|_| StreamOpenError::GatewaySessionUnavailable)
+            }
+            Self::Registry {
+                registry,
+                pending_streams,
+                #[cfg(test)]
+                admission_probe,
+            } => {
+                let installation = parse_installation_selector(request.headers_mut())?;
+                #[cfg(test)]
+                let waiting = admission_probe.as_ref().map(AdmissionTestProbe::begin_wait);
+                let _pending = pending_streams
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .map_err(|_| StreamOpenError::StreamCapacityExhausted)?;
+                #[cfg(test)]
+                let _admitted = waiting.map(AdmissionWaitingGuard::acquired);
+                let handle = registry
+                    .lookup(installation)
+                    .await
+                    .ok_or(StreamOpenError::UnknownInstallation)?;
+                handle.open_stream().await.map_err(map_registry_open_error)
+            }
+        }
+    }
+}
+
+fn parse_installation_selector(headers: &mut HeaderMap) -> Result<Uuid, StreamOpenError> {
+    let name = HeaderName::from_static(PROTOTYPE_INSTALLATION_SELECTOR_HEADER);
+    let values = headers.get_all(&name);
+    let mut values = values.iter();
+    let Some(value) = values.next() else {
+        return Err(StreamOpenError::MissingInstallationSelector);
+    };
+    if values.next().is_some() {
+        return Err(StreamOpenError::MalformedInstallationSelector);
+    }
+    let value = value
+        .to_str()
+        .map_err(|_| StreamOpenError::MalformedInstallationSelector)?;
+    let installation =
+        Uuid::parse_str(value).map_err(|_| StreamOpenError::MalformedInstallationSelector)?;
+    if value != installation.hyphenated().to_string() {
+        return Err(StreamOpenError::MalformedInstallationSelector);
+    }
+    headers.remove(name);
+    Ok(installation)
+}
+
+fn map_registry_open_error(error: ActiveTunnelRegistryError) -> StreamOpenError {
+    match error {
+        ActiveTunnelRegistryError::StreamOpenTimeout => StreamOpenError::StreamOpenTimeout,
+        ActiveTunnelRegistryError::StreamOpenFailed(
+            "application stream limit reached" | "native Yamux hard limit reached",
+        ) => StreamOpenError::StreamCapacityExhausted,
+        ActiveTunnelRegistryError::TunnelUnavailable
+        | ActiveTunnelRegistryError::TunnelInactive
+        | ActiveTunnelRegistryError::StreamOpenFailed(_)
+        | ActiveTunnelRegistryError::InvalidCapacity
+        | ActiveTunnelRegistryError::CapacityExceeded
+        | ActiveTunnelRegistryError::DuplicateInstallation
+        | ActiveTunnelRegistryError::EntryTokenExhausted => StreamOpenError::TunnelUnavailable,
+    }
+}
+
+fn stream_open_error_response(error: StreamOpenError) -> Response<GatewayBody> {
+    match error {
+        StreamOpenError::MissingInstallationSelector => {
+            error_response(StatusCode::BAD_REQUEST, b"installation selector required\n")
+        }
+        StreamOpenError::MalformedInstallationSelector => {
+            error_response(StatusCode::BAD_REQUEST, b"invalid installation selector\n")
+        }
+        StreamOpenError::UnknownInstallation => {
+            error_response(StatusCode::NOT_FOUND, b"installation tunnel not found\n")
+        }
+        StreamOpenError::TunnelUnavailable => error_response(
+            StatusCode::BAD_GATEWAY,
+            b"installation tunnel unavailable\n",
+        ),
+        StreamOpenError::GatewaySessionUnavailable => {
+            error_response(StatusCode::BAD_GATEWAY, b"gateway tunnel unavailable\n")
+        }
+        StreamOpenError::StreamCapacityExhausted => error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            b"installation stream capacity exhausted\n",
+        ),
+        StreamOpenError::StreamOpenTimeout => error_response(
+            StatusCode::GATEWAY_TIMEOUT,
+            b"installation stream open timed out\n",
+        ),
     }
 }
 
@@ -143,6 +370,50 @@ impl HttpGateway {
     /// Serve HTTP only on a loopback listener. The session is retained by this
     /// task; client tasks request streams through a bounded broker.
     pub async fn serve(self, listener: TcpListener, session: YamuxSession) -> std::io::Result<()> {
+        self.serve_with_source(listener, TunnelSource::Session(session))
+            .await
+    }
+
+    /// Serve HTTP through installation-selected handles in the active registry.
+    /// The selector is an experimental route hint, not end-user authorization.
+    pub async fn serve_with_registry(
+        self,
+        listener: TcpListener,
+        registry: Arc<ActiveTunnelRegistry>,
+    ) -> std::io::Result<()> {
+        self.serve_with_source(
+            listener,
+            TunnelSource::Registry {
+                registry,
+                #[cfg(test)]
+                admission_probe: None,
+            },
+        )
+        .await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn serve_with_registry_observed(
+        self,
+        listener: TcpListener,
+        registry: Arc<ActiveTunnelRegistry>,
+        admission_probe: AdmissionTestProbe,
+    ) -> std::io::Result<()> {
+        self.serve_with_source(
+            listener,
+            TunnelSource::Registry {
+                registry,
+                admission_probe: Some(admission_probe),
+            },
+        )
+        .await
+    }
+
+    async fn serve_with_source(
+        self,
+        listener: TcpListener,
+        source: TunnelSource,
+    ) -> std::io::Result<()> {
         let address = listener.local_addr()?;
         if !address.ip().is_loopback() {
             return Err(std::io::Error::new(
@@ -152,7 +423,25 @@ impl HttpGateway {
         }
 
         let (stream_tx, mut stream_rx) = mpsc::channel::<StreamRequest>(MAX_PENDING_HTTP_STREAMS);
-        let broker = StreamBroker(stream_tx);
+        let (broker, session) = match source {
+            TunnelSource::Session(session) => (StreamBroker::Session(stream_tx), Some(session)),
+            TunnelSource::Registry {
+                registry,
+                #[cfg(test)]
+                admission_probe,
+            } => {
+                drop(stream_tx);
+                (
+                    StreamBroker::Registry {
+                        registry,
+                        pending_streams: Arc::new(Semaphore::new(MAX_PENDING_HTTP_STREAMS)),
+                        #[cfg(test)]
+                        admission_probe,
+                    },
+                    None,
+                )
+            }
+        };
         let upstream_host = Arc::new(self.upstream_host);
         let task_state = self.task_state;
         let mut clients = JoinSet::new();
@@ -174,11 +463,14 @@ impl HttpGateway {
                         let _ = connection.await;
                     });
                 }
-                request = stream_rx.recv() => match request {
+                request = stream_rx.recv(), if session.is_some() => match request {
                     Some(StreamRequest(reply)) => {
                         // This await only submits/creates one local logical stream;
                         // HTTP body I/O and the Hyper connection run in client tasks.
-                        let result = timeout(YAMUX_OPEN_TIMEOUT, session.open_stream())
+                        let result = timeout(
+                            YAMUX_OPEN_TIMEOUT,
+                            session.as_ref().expect("session broker owns a session").open_stream(),
+                        )
                             .await
                             .map_err(|_| "Yamux stream open timed out")
                             .and_then(|result| result);
@@ -192,6 +484,15 @@ impl HttpGateway {
         while clients.join_next().await.is_some() {}
         Ok(())
     }
+}
+
+enum TunnelSource {
+    Session(YamuxSession),
+    Registry {
+        registry: Arc<ActiveTunnelRegistry>,
+        #[cfg(test)]
+        admission_probe: Option<AdmissionTestProbe>,
+    },
 }
 
 async fn proxy_request(
@@ -228,12 +529,18 @@ async fn proxy_request(
         .headers_mut()
         .insert(header::HOST, upstream_host.as_ref().clone());
 
-    let stream = match timeout(YAMUX_OPEN_TIMEOUT, broker.open()).await {
+    let registry_routed = broker.is_registry_routed();
+    let stream = match timeout(YAMUX_OPEN_TIMEOUT, broker.open(&mut request)).await {
         Ok(Ok(stream)) => stream,
-        Ok(Err(_)) | Err(_) => {
-            return Ok(error_response(
-                StatusCode::BAD_GATEWAY,
-                b"gateway tunnel unavailable\n",
+        Ok(Err(error)) => return Ok(stream_open_error_response(error)),
+        Err(_) if registry_routed => {
+            return Ok(stream_open_error_response(
+                StreamOpenError::StreamOpenTimeout,
+            ));
+        }
+        Err(_) => {
+            return Ok(stream_open_error_response(
+                StreamOpenError::GatewaySessionUnavailable,
             ));
         }
     };
@@ -368,4 +675,113 @@ fn error_response(status: StatusCode, body: &'static [u8]) -> Response<GatewayBo
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
         .body(body)
         .expect("valid static gateway error response")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prototype_selector_requires_one_canonical_uuid_and_is_removed() {
+        let name = HeaderName::from_static(PROTOTYPE_INSTALLATION_SELECTOR_HEADER);
+        let installation = Uuid::from_u128(0x11111111111141118111111111111111);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            name.clone(),
+            installation.hyphenated().to_string().parse().unwrap(),
+        );
+        assert_eq!(parse_installation_selector(&mut headers), Ok(installation));
+        assert!(!headers.contains_key(&name));
+
+        assert_eq!(
+            parse_installation_selector(&mut HeaderMap::new()),
+            Err(StreamOpenError::MissingInstallationSelector)
+        );
+
+        let mut malformed = HeaderMap::new();
+        malformed.insert(name.clone(), "NOT-A-UUID".parse().unwrap());
+        assert_eq!(
+            parse_installation_selector(&mut malformed),
+            Err(StreamOpenError::MalformedInstallationSelector)
+        );
+
+        let mut duplicate = HeaderMap::new();
+        duplicate.append(name.clone(), installation.to_string().parse().unwrap());
+        duplicate.append(name, Uuid::new_v4().to_string().parse().unwrap());
+        assert_eq!(
+            parse_installation_selector(&mut duplicate),
+            Err(StreamOpenError::MalformedInstallationSelector)
+        );
+    }
+
+    #[test]
+    fn registry_open_failures_map_to_specific_safe_categories() {
+        assert_eq!(
+            map_registry_open_error(ActiveTunnelRegistryError::StreamOpenTimeout),
+            StreamOpenError::StreamOpenTimeout
+        );
+        assert_eq!(
+            map_registry_open_error(ActiveTunnelRegistryError::TunnelInactive),
+            StreamOpenError::TunnelUnavailable
+        );
+        assert_eq!(
+            map_registry_open_error(ActiveTunnelRegistryError::StreamOpenFailed(
+                "application stream limit reached"
+            )),
+            StreamOpenError::StreamCapacityExhausted
+        );
+        assert_eq!(
+            map_registry_open_error(ActiveTunnelRegistryError::StreamOpenFailed(
+                "native Yamux hard limit reached"
+            )),
+            StreamOpenError::StreamCapacityExhausted
+        );
+    }
+
+    #[tokio::test]
+    async fn registry_route_errors_have_stable_sanitized_http_responses() {
+        let cases = [
+            (
+                StreamOpenError::MissingInstallationSelector,
+                StatusCode::BAD_REQUEST,
+                "installation selector required\n",
+            ),
+            (
+                StreamOpenError::MalformedInstallationSelector,
+                StatusCode::BAD_REQUEST,
+                "invalid installation selector\n",
+            ),
+            (
+                StreamOpenError::UnknownInstallation,
+                StatusCode::NOT_FOUND,
+                "installation tunnel not found\n",
+            ),
+            (
+                StreamOpenError::TunnelUnavailable,
+                StatusCode::BAD_GATEWAY,
+                "installation tunnel unavailable\n",
+            ),
+            (
+                StreamOpenError::StreamCapacityExhausted,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "installation stream capacity exhausted\n",
+            ),
+            (
+                StreamOpenError::StreamOpenTimeout,
+                StatusCode::GATEWAY_TIMEOUT,
+                "installation stream open timed out\n",
+            ),
+            (
+                StreamOpenError::GatewaySessionUnavailable,
+                StatusCode::BAD_GATEWAY,
+                "gateway tunnel unavailable\n",
+            ),
+        ];
+        for (error, status, expected_body) in cases {
+            let response = stream_open_error_response(error);
+            assert_eq!(response.status(), status);
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(body, expected_body);
+        }
+    }
 }

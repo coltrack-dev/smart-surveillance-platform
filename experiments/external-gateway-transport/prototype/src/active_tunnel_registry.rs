@@ -409,6 +409,400 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn registry_http_route_returns_504_when_authenticated_session_lock_is_held() {
+        use bytes::Bytes;
+        use http::{Request, StatusCode};
+        use http_body_util::{BodyExt, Full};
+        use hyper_util::rt::TokioIo;
+        use std::sync::Arc;
+
+        timeout(Duration::from_secs(12), async {
+            let installation = Uuid::from_u128(0x11111111111141118111111111111111);
+            let tenant = Uuid::from_u128(0xaaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa);
+            let (authorized, agent, mut gateway_observer, mut agent_observer) = authenticated_pair(
+                installation,
+                tenant,
+                "agent-http-timeout",
+                "wss://localhost/http-timeout",
+            )
+            .await;
+            let registry = Arc::new(ActiveTunnelRegistry::with_capacity(1).unwrap());
+            let handle = registry.publish(authorized).await.unwrap();
+            let state = handle.state.upgrade().unwrap();
+            let held_session = state.session.lock().await;
+
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let gateway = crate::http_gateway::HttpGateway::new("fixed-upstream.invalid").unwrap();
+            let gateway_registry = registry.clone();
+            let gateway_task = tokio::spawn(async move {
+                gateway
+                    .serve_with_registry(listener, gateway_registry)
+                    .await
+                    .unwrap()
+            });
+            let socket = tokio::net::TcpStream::connect(address).await.unwrap();
+            let (mut sender, connection) =
+                hyper::client::conn::http1::handshake(TokioIo::new(socket))
+                    .await
+                    .unwrap();
+            let driver = tokio::spawn(connection);
+            let request = Request::builder()
+                .uri("/timeout")
+                .header(
+                    crate::http_gateway::PROTOTYPE_INSTALLATION_SELECTOR_HEADER,
+                    installation.hyphenated().to_string(),
+                )
+                .body(Full::new(Bytes::new()))
+                .unwrap();
+            let response = timeout(Duration::from_secs(7), sender.send_request(request))
+                .await
+                .expect("HTTP stream-open timeout response did not arrive")
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(body, "installation stream open timed out\n");
+            assert!(!String::from_utf8_lossy(&body).contains("fixed-upstream.invalid"));
+
+            drop(held_session);
+            assert!(registry.remove(&handle).await);
+            drop(state);
+            drop(agent);
+            timeout(Duration::from_secs(2), gateway_observer.wait_terminated())
+                .await
+                .expect("Gateway Yamux driver did not terminate");
+            timeout(Duration::from_secs(2), agent_observer.wait_terminated())
+                .await
+                .expect("Agent Yamux driver did not terminate");
+            drop(sender);
+            let _ = timeout(Duration::from_secs(2), driver).await;
+            gateway_task.abort();
+            let _ = gateway_task.await;
+        })
+        .await
+        .expect("registry HTTP timeout acceptance scenario timed out");
+    }
+
+    #[tokio::test]
+    async fn registry_http_admission_is_globally_bounded_and_cancellation_safe() {
+        use crate::forwarding::TcpForwarder;
+        use crate::http_gateway::{
+            AdmissionTestProbe, HttpGateway, MAX_HTTP_CLIENT_CONNECTIONS, MAX_PENDING_HTTP_STREAMS,
+            PROTOTYPE_INSTALLATION_SELECTOR_HEADER,
+        };
+        use bytes::Bytes;
+        use http::{Request, Response, StatusCode};
+        use http_body_util::{BodyExt, Full};
+        use hyper::{body::Incoming, service::service_fn};
+        use hyper_util::rt::TokioIo;
+        use std::{convert::Infallible, sync::Arc};
+        use tokio::{net::TcpStream, sync::mpsc, task::JoinHandle};
+
+        async fn start_request(
+            address: std::net::SocketAddr,
+            installation: Option<String>,
+        ) -> (
+            JoinHandle<Result<Response<Incoming>, hyper::Error>>,
+            JoinHandle<Result<(), hyper::Error>>,
+        ) {
+            let socket = TcpStream::connect(address).await.unwrap();
+            let (mut sender, connection) =
+                hyper::client::conn::http1::handshake(TokioIo::new(socket))
+                    .await
+                    .unwrap();
+            let driver = tokio::spawn(connection);
+            let mut builder = Request::builder().uri("/admission");
+            if let Some(installation) = installation {
+                builder = builder.header(PROTOTYPE_INSTALLATION_SELECTOR_HEADER, installation);
+            }
+            let request = builder.body(Full::new(Bytes::new())).unwrap();
+            (
+                tokio::spawn(async move { sender.send_request(request).await }),
+                driver,
+            )
+        }
+
+        timeout(Duration::from_secs(30), async {
+            let installation = Uuid::from_u128(0x11111111111141118111111111111111);
+            let installation_b = Uuid::from_u128(0x22222222222242228222222222222222);
+            let tenant = Uuid::from_u128(0xaaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa);
+            let (authorized, agent, mut gateway_observer, mut agent_observer) = authenticated_pair(
+                installation,
+                tenant,
+                "agent-http-admission",
+                "wss://localhost/http-admission",
+            )
+            .await;
+            let registry = Arc::new(ActiveTunnelRegistry::with_capacity(2).unwrap());
+            let handle = registry.publish(authorized).await.unwrap();
+            let state = handle.state.upgrade().unwrap();
+            let session_guard = state.session.lock().await;
+
+            let tenant_b = Uuid::from_u128(0xbbbbbbbbbbbb4bbb8bbbbbbbbbbbbbbb);
+            let (authorized_b, agent_b, mut gateway_observer_b, mut agent_observer_b) =
+                authenticated_pair(
+                    installation_b,
+                    tenant_b,
+                    "agent-http-admission-b",
+                    "wss://localhost/http-admission-b",
+                )
+                .await;
+            let handle_b = registry.publish(authorized_b).await.unwrap();
+
+            let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let upstream_address = upstream.local_addr().unwrap();
+            let upstream_task = tokio::spawn(async move {
+                loop {
+                    let (socket, _) = upstream.accept().await.unwrap();
+                    tokio::spawn(async move {
+                        let service = service_fn(|request: Request<Incoming>| async move {
+                            let _ = request.into_body().collect().await;
+                            Ok::<_, Infallible>(Response::new(Full::new(Bytes::from_static(b"ok"))))
+                        });
+                        let _ = hyper::server::conn::http1::Builder::new()
+                            .serve_connection(TokioIo::new(socket), service)
+                            .await;
+                    });
+                }
+            });
+            let (events_tx, _events_rx) = mpsc::channel(64);
+            let forwarder_task =
+                tokio::spawn(TcpForwarder::new(upstream_address).serve(agent, events_tx));
+            let (events_tx_b, _events_rx_b) = mpsc::channel(64);
+            let forwarder_task_b =
+                tokio::spawn(TcpForwarder::new(upstream_address).serve(agent_b, events_tx_b));
+
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let gateway = HttpGateway::new("fixed-upstream.invalid").unwrap();
+            let mut http_observer = gateway.task_observer();
+            let (probe, mut admission_observer) = AdmissionTestProbe::new();
+            let gateway_registry = registry.clone();
+            let gateway_task = tokio::spawn(async move {
+                gateway
+                    .serve_with_registry_observed(listener, gateway_registry, probe)
+                    .await
+                    .unwrap()
+            });
+            let selector = installation.hyphenated().to_string();
+            let selector_b = installation_b.hyphenated().to_string();
+
+            // B is independently live before A occupies the listener's
+            // global admission permits.
+            let (b_request, b_driver) = start_request(address, Some(selector_b.clone())).await;
+            let b_response = timeout(Duration::from_secs(3), b_request)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(b_response.status(), StatusCode::OK);
+            assert_eq!(
+                b_response.into_body().collect().await.unwrap().to_bytes(),
+                "ok"
+            );
+            timeout(Duration::from_secs(3), b_driver)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+
+            let mut requests = Vec::with_capacity(MAX_HTTP_CLIENT_CONNECTIONS);
+
+            // Holding the actual authorized session lock suspends each stream
+            // open after its global HTTP admission permit has been acquired.
+            for _ in 0..MAX_PENDING_HTTP_STREAMS {
+                requests.push(start_request(address, Some(selector.clone())).await);
+            }
+            timeout(
+                Duration::from_secs(3),
+                admission_observer.wait_for(MAX_PENDING_HTTP_STREAMS, 0),
+            )
+            .await
+            .expect("the 32 global admission permits were not all acquired");
+
+            let extra = start_request(address, Some(selector_b.clone())).await;
+            timeout(
+                Duration::from_secs(3),
+                admission_observer.wait_for(MAX_PENDING_HTTP_STREAMS, 1),
+            )
+            .await
+            .expect("the excess request did not wait for admission");
+            assert!(
+                !extra.0.is_finished(),
+                "excess request bypassed full admission"
+            );
+
+            // Selector validation occurs before semaphore acquisition, so a
+            // malformed request can receive 400 even while all permits are held.
+            let (malformed, malformed_driver) = start_request(address, None).await;
+            let response = timeout(Duration::from_secs(3), malformed)
+                .await
+                .expect("malformed-selector response timed out")
+                .unwrap()
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(
+                response.into_body().collect().await.unwrap().to_bytes(),
+                "installation selector required\n"
+            );
+            timeout(Duration::from_secs(3), malformed_driver)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            timeout(
+                Duration::from_secs(3),
+                http_observer.wait_for_gateway_connection_count(MAX_PENDING_HTTP_STREAMS + 1),
+            )
+            .await
+            .expect("malformed request connection did not close after its 400 response");
+
+            // Fill all remaining HTTP connection slots with FIFO semaphore
+            // waiters; the observer proves the 32+32 operation bound directly.
+            for _ in 1..MAX_PENDING_HTTP_STREAMS {
+                requests.push(start_request(address, Some(selector.clone())).await);
+            }
+            timeout(
+                Duration::from_secs(3),
+                admission_observer.wait_for(MAX_PENDING_HTTP_STREAMS, MAX_PENDING_HTTP_STREAMS),
+            )
+            .await
+            .expect("expected 32 acquired permits and 32 queued opens");
+            let state_at_bound = timeout(
+                Duration::from_secs(3),
+                http_observer.wait_for_gateway_connections(MAX_HTTP_CLIENT_CONNECTIONS),
+            )
+            .await
+            .expect("HTTP connection limit was not reached");
+            assert_eq!(
+                state_at_bound.gateway_connections,
+                MAX_HTTP_CLIENT_CONNECTIONS
+            );
+
+            // Cancel the client while an admitted open is suspended on A's
+            // session lock. Dropping that HTTP handler releases its RAII permit
+            // for the oldest queued request.
+            requests[0].0.abort();
+            requests[0].1.abort();
+            let _ = (&mut requests[0].0).await;
+            let _ = (&mut requests[0].1).await;
+            // The queued B request was also subject to A's global permits.
+            // Cancellation released a permit and allowed B through while A's
+            // per-entry lock remained held.
+            let b_response = timeout(Duration::from_secs(7), extra.0)
+                .await
+                .expect("queued B request did not receive recovered admission")
+                .unwrap()
+                .unwrap();
+            assert_eq!(b_response.status(), StatusCode::OK);
+            assert_eq!(
+                b_response.into_body().collect().await.unwrap().to_bytes(),
+                "ok"
+            );
+            timeout(Duration::from_secs(3), extra.1)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            timeout(
+                Duration::from_secs(3),
+                admission_observer.wait_for(MAX_PENDING_HTTP_STREAMS, MAX_PENDING_HTTP_STREAMS - 2),
+            )
+            .await
+            .expect("cancellation and B completion did not recover queued HTTP admission");
+
+            drop(session_guard);
+            for (index, (request, driver)) in requests.into_iter().enumerate() {
+                if index == 0 {
+                    continue;
+                }
+                let response = timeout(Duration::from_secs(10), request)
+                    .await
+                    .expect("admitted request did not complete after releasing the session lock")
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                assert_eq!(
+                    response.into_body().collect().await.unwrap().to_bytes(),
+                    "ok"
+                );
+                timeout(Duration::from_secs(3), driver)
+                    .await
+                    .expect("HTTP client driver did not terminate")
+                    .unwrap()
+                    .unwrap();
+            }
+            timeout(Duration::from_secs(3), admission_observer.wait_for(0, 0))
+                .await
+                .expect("admission permits or waiters leaked after completion");
+
+            let (subsequent, subsequent_driver) = start_request(address, Some(selector)).await;
+            let response = timeout(Duration::from_secs(5), subsequent)
+                .await
+                .expect("capacity was not recovered for a subsequent request")
+                .unwrap()
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(
+                response.into_body().collect().await.unwrap().to_bytes(),
+                "ok"
+            );
+            timeout(Duration::from_secs(3), subsequent_driver)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+
+            let (b_subsequent, b_subsequent_driver) =
+                start_request(address, Some(selector_b)).await;
+            let response = timeout(Duration::from_secs(5), b_subsequent)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(
+                response.into_body().collect().await.unwrap().to_bytes(),
+                "ok"
+            );
+            timeout(Duration::from_secs(3), b_subsequent_driver)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+
+            assert!(registry.remove(&handle).await);
+            assert!(registry.remove(&handle_b).await);
+            drop(state);
+            timeout(Duration::from_secs(3), gateway_observer.wait_terminated())
+                .await
+                .expect("Gateway Yamux driver did not terminate");
+            timeout(Duration::from_secs(3), agent_observer.wait_terminated())
+                .await
+                .expect("Agent Yamux driver did not terminate");
+            timeout(Duration::from_secs(3), gateway_observer_b.wait_terminated())
+                .await
+                .expect("B Gateway Yamux driver did not terminate");
+            timeout(Duration::from_secs(3), agent_observer_b.wait_terminated())
+                .await
+                .expect("B Agent Yamux driver did not terminate");
+            timeout(Duration::from_secs(3), forwarder_task)
+                .await
+                .expect("Agent forwarder did not terminate")
+                .unwrap();
+            timeout(Duration::from_secs(3), forwarder_task_b)
+                .await
+                .expect("B Agent forwarder did not terminate")
+                .unwrap();
+            upstream_task.abort();
+            gateway_task.abort();
+            let _ = gateway_task.await;
+        })
+        .await
+        .expect("deterministic HTTP admission acceptance scenario timed out");
+    }
+
+    #[tokio::test]
     async fn entry_lock_wait_consumes_stream_open_timeout_budget() {
         let state = ActiveTunnelState {
             installation: None,

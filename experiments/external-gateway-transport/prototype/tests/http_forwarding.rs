@@ -3,11 +3,18 @@ mod common;
 use bytes::Bytes;
 use common::abortable_tcp_proxy::AbortableTcpProxy;
 use external_gateway_transport_prototype::{
+    active_tunnel_registry::{ActiveTunnelHandle, ActiveTunnelRegistry},
+    authenticated_registration::{
+        register_agent_connection, register_gateway_connection, AuthorizedGatewayYamuxSession,
+    },
     forwarding::{ForwardResult, ForwarderObserver, TcpForwarder},
-    http_gateway::{HttpGateway, HttpTaskObserver},
+    http_gateway::{HttpGateway, HttpTaskObserver, PROTOTYPE_INSTALLATION_SELECTOR_HEADER},
+    installation_registry::{InstallationRegistry, InstallationRegistryEntryConfig},
+    tls::{agent_client_config, trusted_roots, AgentMtlsAcceptor},
     ws_stream::{websocket_config, WsByteStream, WsTaskObserver, DEFAULT_BUFFER_CAPACITY},
-    yamux_session::{YamuxSession, YamuxSessionObserver},
+    yamux_session::{YamuxSession, YamuxSessionObserver, MAX_CONCURRENT_STREAMS},
 };
+use futures_util::StreamExt;
 use http::{Request, StatusCode};
 use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, StreamBody};
 use hyper::{
@@ -15,12 +22,28 @@ use hyper::{
     service::service_fn,
 };
 use hyper_util::rt::TokioIo;
-use std::{convert::Infallible, error::Error, net::SocketAddr, time::Duration};
+use rcgen::{
+    BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
+    KeyUsagePurpose,
+};
+use rustls::pki_types::CertificateDer;
+use std::{
+    collections::HashMap,
+    convert::Infallible,
+    error::Error,
+    net::SocketAddr,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 use tokio::{
     net::{TcpListener, TcpStream},
     sync::{mpsc, oneshot, watch, Mutex},
 };
 use tokio_tungstenite::{accept_async_with_config, connect_async_with_config};
+use uuid::Uuid;
 use yamux::Mode;
 
 const LARGE_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
@@ -396,6 +419,202 @@ async fn start_gateway(
     (address, task, events_rx)
 }
 
+async fn authenticated_route_sessions(
+    installations: &[Uuid],
+) -> Vec<(
+    AuthorizedGatewayYamuxSession,
+    YamuxSession,
+    AbortableTcpProxy,
+)> {
+    let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca_params.key_usages = vec![
+        KeyUsagePurpose::DigitalSignature,
+        KeyUsagePurpose::KeyCertSign,
+    ];
+    let ca_key = KeyPair::generate().unwrap();
+    let ca = ca_params.self_signed(&ca_key).unwrap();
+    let issuer = Issuer::new(ca_params, ca_key);
+
+    let mut gateway_params = CertificateParams::new(vec!["localhost".into()]).unwrap();
+    gateway_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    gateway_params
+        .extended_key_usages
+        .push(ExtendedKeyUsagePurpose::ServerAuth);
+    let gateway_key = KeyPair::generate().unwrap();
+    let gateway_cert = gateway_params.signed_by(&gateway_key, &issuer).unwrap();
+
+    let mut agent_material = Vec::new();
+    let mut entries = Vec::new();
+    for (index, installation) in installations.into_iter().enumerate() {
+        let mut agent_params =
+            CertificateParams::new(vec![format!("agent-route-{index}")]).unwrap();
+        agent_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        agent_params
+            .extended_key_usages
+            .push(ExtendedKeyUsagePurpose::ClientAuth);
+        let agent_key = KeyPair::generate().unwrap();
+        let agent_cert = agent_params.signed_by(&agent_key, &issuer).unwrap();
+        let fingerprint =
+            external_gateway_transport_prototype::certificate_identity::CertificateFingerprint::from_der(
+                agent_cert.der().as_ref(),
+            );
+        let tenant = Uuid::from_u128(0xaaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa + index as u128);
+        entries.push(InstallationRegistryEntryConfig::new(
+            installation.to_string(),
+            vec![tenant.to_string()],
+            true,
+            vec![fingerprint.to_hex()],
+        ));
+        agent_material.push((agent_cert, agent_key));
+    }
+    let authorization = InstallationRegistry::new(entries).unwrap();
+    let ca_der: CertificateDer<'static> = ca.der().clone();
+    let acceptor = AgentMtlsAcceptor::new(
+        vec![gateway_cert.der().clone(), ca_der.clone()],
+        gateway_key.into(),
+        trusted_roots([ca_der.clone()]).unwrap(),
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let expected_sessions = installations.len();
+    let gateway_task = tokio::spawn(async move {
+        let mut sessions = Vec::new();
+        for _ in 0..expected_sessions {
+            let (tcp, _) = listener.accept().await.unwrap();
+            sessions.push(
+                register_gateway_connection(tcp, &acceptor, &authorization)
+                    .await
+                    .unwrap()
+                    .into_authorized_yamux_session(),
+            );
+        }
+        sessions
+    });
+
+    let mut agents = Vec::new();
+    let mut proxies = Vec::new();
+    for (index, ((agent_cert, agent_key), installation)) in agent_material
+        .into_iter()
+        .zip(installations.iter().copied())
+        .enumerate()
+    {
+        let connector = tokio_rustls::TlsConnector::from(
+            agent_client_config(
+                trusted_roots([ca_der.clone()]).unwrap(),
+                vec![agent_cert.der().clone()],
+                agent_key.into(),
+            )
+            .unwrap(),
+        );
+        let (proxy_address, proxy) = AbortableTcpProxy::start(address).await;
+        let websocket = register_agent_connection(
+            TcpStream::connect(proxy_address).await.unwrap(),
+            &connector,
+            "localhost",
+            &format!("wss://localhost/route-{index}"),
+            installation,
+        )
+        .await
+        .unwrap();
+        agents.push(YamuxSession::new(
+            WsByteStream::new(websocket, DEFAULT_BUFFER_CAPACITY),
+            Mode::Client,
+        ));
+        proxies.push(proxy);
+    }
+    let gateways = gateway_task.await.unwrap();
+    gateways
+        .into_iter()
+        .zip(agents)
+        .zip(proxies)
+        .map(|((gateway, agent), proxy)| (gateway, agent, proxy))
+        .collect()
+}
+
+async fn serve_routing_upstream(
+    listener: TcpListener,
+    label: &'static str,
+    hits: Arc<AtomicUsize>,
+    stream_state: HashMap<String, (oneshot::Receiver<()>, oneshot::Sender<()>)>,
+    upload_first_chunk: Option<oneshot::Sender<()>>,
+) {
+    let stream_state = Arc::new(Mutex::new(stream_state));
+    let upload_first_chunk = Arc::new(Mutex::new(upload_first_chunk));
+    loop {
+        let (socket, _) = listener.accept().await.unwrap();
+        let hits = hits.clone();
+        let stream_state = stream_state.clone();
+        let upload_first_chunk = upload_first_chunk.clone();
+        tokio::spawn(async move {
+            let service = service_fn(move |request: Request<Incoming>| {
+                let hits = hits.clone();
+                let stream_state = stream_state.clone();
+                let upload_first_chunk = upload_first_chunk.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    let path = request.uri().path().to_owned();
+                    let selector_was_forwarded = request
+                        .headers()
+                        .contains_key(PROTOTYPE_INSTALLATION_SELECTOR_HEADER);
+                    if path == "/upload" {
+                        let mut body = request.into_body();
+                        let mut received = 0usize;
+                        while let Some(frame) = body.frame().await {
+                            let frame = frame.unwrap();
+                            if let Ok(data) = frame.into_data() {
+                                verify_pattern(&data, received, TEST_BODY_SEED);
+                                received += data.len();
+                                if received >= STREAM_CHUNK_BYTES {
+                                    if let Some(signal) = upload_first_chunk.lock().await.take() {
+                                        let _ = signal.send(());
+                                    }
+                                }
+                            }
+                        }
+                        return Ok::<_, Infallible>(
+                            hyper::Response::builder()
+                                .status(StatusCode::ACCEPTED)
+                                .header("x-received-bytes", received)
+                                .body(full_body(Bytes::from(format!("verified:{received}"))))
+                                .unwrap(),
+                        );
+                    }
+                    let _ = request.into_body().collect().await;
+                    if path.starts_with("/stream") {
+                        let (gate, completed) = stream_state
+                            .lock()
+                            .await
+                            .remove(&path)
+                            .expect("the routed streaming request is expected once");
+                        let body =
+                            gated_pattern_body(2 * 1024 * 1024, TEST_BODY_SEED, gate, completed);
+                        return Ok::<_, Infallible>(
+                            hyper::Response::builder()
+                                .status(StatusCode::OK)
+                                .header("content-length", 2 * 1024 * 1024)
+                                .header("x-selector-forwarded", selector_was_forwarded.to_string())
+                                .body(body)
+                                .unwrap(),
+                        );
+                    }
+                    Ok::<_, Infallible>(
+                        hyper::Response::builder()
+                            .status(StatusCode::CREATED)
+                            .header("x-selector-forwarded", selector_was_forwarded.to_string())
+                            .body(full_body(Bytes::from(format!("{label}:{path}"))))
+                            .unwrap(),
+                    )
+                }
+            });
+            let _ = hyper::server::conn::http1::Builder::new()
+                .serve_connection(TokioIo::new(socket), service)
+                .await;
+        });
+    }
+}
+
 async fn serve_upstream(listener: TcpListener) {
     loop {
         let (socket, _) = listener.accept().await.unwrap();
@@ -738,6 +957,17 @@ fn request(method: http::Method, uri: &str, body: &'static [u8]) -> Request<Full
         .unwrap()
 }
 
+fn routed_request(uri: &str, installation: Option<&str>) -> Request<Full<Bytes>> {
+    let mut request = request(http::Method::GET, uri, b"");
+    if let Some(installation) = installation {
+        request.headers_mut().insert(
+            PROTOTYPE_INSTALLATION_SELECTOR_HEADER,
+            installation.parse().unwrap(),
+        );
+    }
+    request
+}
+
 #[tokio::test]
 async fn http_01_get_preserves_target_and_returns_permitted_response() {
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -837,6 +1067,136 @@ async fn http_04_http_errors_forward_and_unavailable_upstream_maps_to_502() {
     })
     .await
     .expect("HTTP-04 timed out");
+}
+
+#[tokio::test]
+async fn http_13_normalizes_framing_and_rejects_unsupported_targets() {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_address = upstream.local_addr().unwrap();
+        let upstream_hits = Arc::new(AtomicUsize::new(0));
+        let forwarded_framing = Arc::new(Mutex::new(Vec::new()));
+        let observed_hits = upstream_hits.clone();
+        let observed_framing = forwarded_framing.clone();
+        let upstream_task = tokio::spawn(async move {
+            loop {
+                let (socket, _) = upstream.accept().await.unwrap();
+                let hits = observed_hits.clone();
+                let framing = observed_framing.clone();
+                tokio::spawn(async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    let service = service_fn(move |request: Request<Incoming>| {
+                        let framing = framing.clone();
+                        async move {
+                        let headers = request.headers().clone();
+                        let body = request.into_body().collect().await.unwrap().to_bytes();
+                        framing.lock().await.push((
+                            headers.contains_key(http::header::CONTENT_LENGTH),
+                            headers
+                                .get(http::header::TRANSFER_ENCODING)
+                                .and_then(|value| value.to_str().ok())
+                                .map(str::to_owned),
+                            body,
+                        ));
+                        Ok::<_, Infallible>(hyper::Response::new(full_body(Bytes::from_static(
+                            b"upstream-ok",
+                        ))))
+                        }
+                    });
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(TokioIo::new(socket), service)
+                        .await;
+                });
+            }
+        });
+        let (gateway, _task, _events) =
+            start_gateway(upstream_address, format!("{upstream_address}")).await;
+
+        let connect = Request::builder()
+            .method(http::Method::CONNECT)
+            .uri("example.invalid:443")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let (status, _, body) = call(gateway, connect).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body, "unsupported request form\n");
+
+        let absolute = Request::builder()
+            .method(http::Method::GET)
+            .uri("http://169.254.169.254/latest/meta-data")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let (status, _, body) = call(gateway, absolute).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body, "unsupported request form\n");
+
+        let upgrade = Request::builder()
+            .method(http::Method::GET)
+            .uri("/upgrade")
+            .header("connection", "upgrade")
+            .header("upgrade", "websocket")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let (status, _, body) = call(gateway, upgrade).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body, "unsupported request form\n");
+        assert_eq!(upstream_hits.load(Ordering::SeqCst), 0);
+
+        // Hyper parses the conflicting wire headers, then the forwarding
+        // client re-encodes the decoded body using one framing mode.
+        let mut socket = TcpStream::connect(gateway).await.unwrap();
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        socket
+            .write_all(
+                b"POST /smuggled HTTP/1.1\r\nHost: client.invalid\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        tokio::time::timeout(Duration::from_secs(3), socket.read_to_end(&mut response))
+            .await
+            .expect("ambiguous framing response timed out")
+            .unwrap();
+        let response_head = String::from_utf8_lossy(&response);
+        assert!(response_head.starts_with("HTTP/1.1 200"), "{response_head}");
+        assert_eq!(upstream_hits.load(Ordering::SeqCst), 1);
+        let observed = forwarded_framing.lock().await;
+        assert!(!observed[0].0, "Content-Length must not accompany re-encoded chunking");
+        assert_eq!(observed[0].1.as_deref(), Some("chunked"));
+        assert!(observed[0].2.is_empty());
+        drop(observed);
+
+        let mut conflicting_lengths = TcpStream::connect(gateway).await.unwrap();
+        conflicting_lengths
+            .write_all(
+                b"POST /conflicting-lengths HTTP/1.1\r\nHost: client.invalid\r\nContent-Length: 0\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx",
+            )
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            conflicting_lengths.read_to_end(&mut response),
+        )
+        .await
+        .expect("conflicting Content-Length response timed out")
+        .unwrap();
+        let response_head = String::from_utf8_lossy(&response);
+        assert!(response_head.starts_with("HTTP/1.1 400"), "{response_head}");
+        assert_eq!(upstream_hits.load(Ordering::SeqCst), 1);
+
+        let (status, _, body) = call(
+            gateway,
+            request(http::Method::GET, "/after-negative-requests", b""),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, "upstream-ok");
+        assert_eq!(upstream_hits.load(Ordering::SeqCst), 2);
+        upstream_task.abort();
+    })
+    .await
+    .expect("HTTP security negative test timed out");
 }
 
 #[tokio::test]
@@ -1505,4 +1865,428 @@ async fn http_12_physical_tunnel_loss_terminates_http_streams_and_rejects_new_re
     })
     .await
     .expect("HTTP-12 timed out");
+}
+
+#[tokio::test]
+async fn route_01_through_route_06_registry_selects_isolated_authenticated_tunnels() {
+    tokio::time::timeout(Duration::from_secs(45), async {
+        let installation_a = Uuid::from_u128(0x11111111111141118111111111111111);
+        let installation_b = Uuid::from_u128(0x22222222222242228222222222222222);
+        let installation_c = Uuid::from_u128(0x33333333333343338333333333333333);
+
+        let upstream_a = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_b = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_a_address = upstream_a.local_addr().unwrap();
+        let upstream_b_address = upstream_b.local_addr().unwrap();
+        let dead_upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dead_upstream_address = dead_upstream.local_addr().unwrap();
+        drop(dead_upstream);
+        let hits_a = Arc::new(AtomicUsize::new(0));
+        let hits_b = Arc::new(AtomicUsize::new(0));
+        let (stream_gate_tx, stream_gate_rx) = oneshot::channel();
+        let (stream_complete_tx, mut stream_complete_rx) = oneshot::channel();
+        let (_cancel_gate_tx, cancel_gate_rx) = oneshot::channel();
+        let (cancel_complete_tx, mut cancel_complete_rx) = oneshot::channel();
+        let (_loss_gate_tx, loss_gate_rx) = oneshot::channel();
+        let (loss_complete_tx, mut loss_complete_rx) = oneshot::channel();
+        let (upload_first_tx, upload_first_rx) = oneshot::channel();
+        let stream_states = HashMap::from([
+            ("/stream".to_owned(), (stream_gate_rx, stream_complete_tx)),
+            (
+                "/stream-cancel".to_owned(),
+                (cancel_gate_rx, cancel_complete_tx),
+            ),
+            ("/stream-loss".to_owned(), (loss_gate_rx, loss_complete_tx)),
+        ]);
+        let upstream_a_task = tokio::spawn(serve_routing_upstream(
+            upstream_a,
+            "upstream-a",
+            hits_a.clone(),
+            stream_states,
+            Some(upload_first_tx),
+        ));
+        let upstream_b_task = tokio::spawn(serve_routing_upstream(
+            upstream_b,
+            "upstream-b",
+            hits_b.clone(),
+            HashMap::new(),
+            None,
+        ));
+
+        let authenticated =
+            authenticated_route_sessions(&[installation_a, installation_b, installation_c]).await;
+        let registry = Arc::new(ActiveTunnelRegistry::with_capacity(3).unwrap());
+        let mut handles = Vec::<ActiveTunnelHandle>::new();
+        let mut gateway_observers = Vec::new();
+        let mut agent_observers = Vec::new();
+        let mut forwarder_tasks = Vec::new();
+        let mut tunnel_proxies = Vec::new();
+        for (index, (gateway, agent, tunnel_proxy)) in authenticated.into_iter().enumerate() {
+            gateway_observers.push(gateway.observer());
+            agent_observers.push(agent.observer());
+            handles.push(registry.publish(gateway).await.unwrap());
+            tunnel_proxies.push(Some(tunnel_proxy));
+            let upstream = match index {
+                0 => upstream_a_address,
+                1 => upstream_b_address,
+                _ => dead_upstream_address,
+            };
+            let (events_tx, _events_rx) = mpsc::channel(8);
+            forwarder_tasks.push(tokio::spawn(
+                TcpForwarder::new(upstream).serve(agent, events_tx),
+            ));
+        }
+
+        let gateway_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let gateway_address = gateway_listener.local_addr().unwrap();
+        let gateway = HttpGateway::new("fixed-upstream.invalid").unwrap();
+        let gateway_registry = registry.clone();
+        let gateway_task = tokio::spawn(async move {
+            gateway
+                .serve_with_registry(gateway_listener, gateway_registry)
+                .await
+                .unwrap()
+        });
+        let id_a = installation_a.hyphenated().to_string();
+        let id_b = installation_b.hyphenated().to_string();
+        let id_c = installation_c.hyphenated().to_string();
+
+        // ROUTE-01: A selects only its own Agent and fixed upstream.
+        let (status, headers, body) =
+            call(gateway_address, routed_request("/route-a", Some(&id_a))).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(headers["x-selector-forwarded"], "false");
+        assert_eq!(body, "upstream-a:/route-a");
+        assert_eq!(hits_a.load(Ordering::SeqCst), 1);
+        assert_eq!(hits_b.load(Ordering::SeqCst), 0);
+
+        // ROUTE-02: B selects only its own Agent and fixed upstream.
+        let (status, headers, body) =
+            call(gateway_address, routed_request("/route-b", Some(&id_b))).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(headers["x-selector-forwarded"], "false");
+        assert_eq!(body, "upstream-b:/route-b");
+        assert_eq!(hits_a.load(Ordering::SeqCst), 1);
+        assert_eq!(hits_b.load(Ordering::SeqCst), 1);
+
+        // The prototype selector is explicit, strict and never treated as auth.
+        let (status, _, body) =
+            call(gateway_address, routed_request("/missing-selector", None)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body, "installation selector required\n");
+        let (status, _, body) = call(
+            gateway_address,
+            routed_request("/malformed-selector", Some("not-a-uuid")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body, "invalid installation selector\n");
+        let mut duplicated = routed_request("/duplicate-selector", Some(&id_a));
+        duplicated.headers_mut().append(
+            PROTOTYPE_INSTALLATION_SELECTOR_HEADER,
+            id_b.parse().unwrap(),
+        );
+        let (status, _, body) = call(gateway_address, duplicated).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body, "invalid installation selector\n");
+
+        // Runtime fixed-upstream failure is sanitized and cannot fall back.
+        let (status, _, body) = call(
+            gateway_address,
+            routed_request("/unavailable-upstream", Some(&id_c)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(body, "upstream connection failed\n");
+        assert!(!String::from_utf8_lossy(&body).contains(&dead_upstream_address.to_string()));
+        assert_eq!(hits_a.load(Ordering::SeqCst), 1);
+        assert_eq!(hits_b.load(Ordering::SeqCst), 1);
+
+        // ROUTE-03: unknown IDs fail closed without selecting either Agent.
+        let unknown = "99999999-9999-4999-8999-999999999999";
+        let (status, _, body) =
+            call(gateway_address, routed_request("/unknown", Some(unknown))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body, "installation tunnel not found\n");
+        assert_eq!(hits_a.load(Ordering::SeqCst), 1);
+        assert_eq!(hits_b.load(Ordering::SeqCst), 1);
+
+        // ROUTE-04: simultaneous A/B requests retain installation isolation.
+        let mut requests = futures_util::stream::FuturesUnordered::new();
+        for (installation, label, path) in [
+            (&id_a, "upstream-a", "/parallel-a"),
+            (&id_b, "upstream-b", "/parallel-b"),
+            (&id_a, "upstream-a", "/parallel-a-2"),
+            (&id_b, "upstream-b", "/parallel-b-2"),
+        ] {
+            let installation = installation.clone();
+            let label = label.to_owned();
+            let path = path.to_owned();
+            requests.push(async move {
+                let (status, _, body) =
+                    call(gateway_address, routed_request(&path, Some(&installation))).await;
+                assert_eq!(status, StatusCode::CREATED);
+                assert_eq!(body, format!("{label}:{path}"));
+            });
+        }
+        while requests.next().await.is_some() {}
+        assert_eq!(hits_a.load(Ordering::SeqCst), 3);
+        assert_eq!(hits_b.load(Ordering::SeqCst), 3);
+
+        // Runtime per-session admission exhaustion returns 503; it does not
+        // block another installation, and dropping the held streams recovers A.
+        let mut held_streams = Vec::with_capacity(MAX_CONCURRENT_STREAMS);
+        for _ in 0..MAX_CONCURRENT_STREAMS {
+            held_streams.push(handles[0].open_stream().await.unwrap());
+        }
+        let (status, _, body) = call(
+            gateway_address,
+            routed_request("/capacity-exhausted", Some(&id_a)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body, "installation stream capacity exhausted\n");
+        assert!(!String::from_utf8_lossy(&body).contains("fingerprint"));
+        let (status, _, body) = call(
+            gateway_address,
+            routed_request("/while-a-full", Some(&id_b)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(body, "upstream-b:/while-a-full");
+        drop(held_streams);
+        let (status, _, body) = call(
+            gateway_address,
+            routed_request("/capacity-recovered", Some(&id_a)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(body, "upstream-a:/capacity-recovered");
+
+        // Registry-selected request bodies are forwarded incrementally.
+        let (mut upload_sender, upload_driver) = streaming_client_sender(gateway_address).await;
+        let (upload_gate_tx, upload_gate_rx) = oneshot::channel();
+        let (upload_generated_tx, mut upload_generated_rx) = oneshot::channel();
+        let upload = Request::builder()
+            .method(http::Method::POST)
+            .uri("/upload")
+            .header("content-length", 2 * 1024 * 1024)
+            .header(PROTOTYPE_INSTALLATION_SELECTOR_HEADER, &id_a)
+            .body(gated_pattern_body(
+                2 * 1024 * 1024,
+                TEST_BODY_SEED,
+                upload_gate_rx,
+                upload_generated_tx,
+            ))
+            .unwrap();
+        let upload_task = tokio::spawn(async move { upload_sender.send_request(upload).await });
+        tokio::time::timeout(Duration::from_secs(5), upload_first_rx)
+            .await
+            .expect("Agent upstream did not receive an initial request chunk")
+            .unwrap();
+        assert!(matches!(
+            upload_generated_rx.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        upload_gate_tx.send(()).unwrap();
+        let upload_response = tokio::time::timeout(Duration::from_secs(10), upload_task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(upload_response.status(), StatusCode::ACCEPTED);
+        assert_eq!(
+            upload_response.headers()["x-received-bytes"],
+            (2 * 1024 * 1024).to_string()
+        );
+        assert_eq!(
+            upload_response
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes(),
+            "verified:2097152"
+        );
+        tokio::time::timeout(Duration::from_secs(2), upload_generated_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), upload_driver)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+
+        // ROUTE-06: stream an exact 2 MiB response; the gate proves incremental delivery.
+        let (mut sender, driver) = client_sender(gateway_address).await;
+        let response = sender
+            .send_request(routed_request("/stream", Some(&id_a)))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()["content-length"],
+            (2 * 1024 * 1024).to_string()
+        );
+        let (_, mut body) = response.into_parts();
+        let mut received =
+            read_verified_prefix(&mut body, STREAM_CHUNK_BYTES, TEST_BODY_SEED).await;
+        assert!(matches!(
+            stream_complete_rx.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        stream_gate_tx.send(()).unwrap();
+        while let Some(frame) = body.frame().await {
+            let data = frame.unwrap().into_data().unwrap();
+            verify_pattern(&data, received, TEST_BODY_SEED);
+            received += data.len();
+        }
+        assert_eq!(received, 2 * 1024 * 1024);
+        drop(sender);
+        tokio::time::timeout(Duration::from_secs(3), driver)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(hits_a.load(Ordering::SeqCst), 6);
+        assert_eq!(hits_b.load(Ordering::SeqCst), 4);
+
+        // A client cancellation while the response is gated drops the active
+        // HTTP/Yamux stream; A can immediately accept a later request.
+        let (mut cancel_sender, cancel_driver) = client_sender(gateway_address).await;
+        let cancel_response = cancel_sender
+            .send_request(routed_request("/stream-cancel", Some(&id_a)))
+            .await
+            .unwrap();
+        assert_eq!(cancel_response.status(), StatusCode::OK);
+        let (_, mut cancel_body) = cancel_response.into_parts();
+        let prefix =
+            read_verified_prefix(&mut cancel_body, STREAM_CHUNK_BYTES, TEST_BODY_SEED).await;
+        assert!(matches!(
+            cancel_complete_rx.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        drop(cancel_body);
+        drop(cancel_sender);
+        let _ = tokio::time::timeout(Duration::from_secs(3), cancel_driver)
+            .await
+            .expect("cancelled HTTP client driver remained active");
+        assert!(
+            tokio::time::timeout(Duration::from_secs(3), cancel_complete_rx)
+                .await
+                .expect("upstream response producer did not observe cancellation")
+                .is_err()
+        );
+        let (status, _, body) = call(
+            gateway_address,
+            routed_request("/after-response-cancel", Some(&id_a)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(body, "upstream-a:/after-response-cancel");
+        eprintln!("registry response cancellation stopped after {prefix} verified bytes");
+
+        // Abrupt physical disconnect (TCP proxy closes both sockets) during a
+        // separate response is distinct from the preceding client cancellation.
+        let (mut loss_sender, loss_driver) = client_sender(gateway_address).await;
+        let loss_response = loss_sender
+            .send_request(routed_request("/stream-loss", Some(&id_a)))
+            .await
+            .unwrap();
+        assert_eq!(loss_response.status(), StatusCode::OK);
+        let (_, mut loss_body) = loss_response.into_parts();
+        let mut loss_received =
+            read_verified_prefix(&mut loss_body, STREAM_CHUNK_BYTES, TEST_BODY_SEED).await;
+        assert!(matches!(
+            loss_complete_rx.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        tunnel_proxies[0]
+            .take()
+            .expect("A tunnel proxy")
+            .abort_and_wait()
+            .await;
+        let (drained, body_error) = tokio::time::timeout(
+            Duration::from_secs(5),
+            drain_after_tunnel_failure(&mut loss_body, loss_received, TEST_BODY_SEED),
+        )
+        .await
+        .expect("HTTP response did not reflect physical tunnel loss");
+        loss_received = drained;
+        assert!(body_error || loss_received < 2 * 1024 * 1024);
+        drop(loss_sender);
+        let _ = tokio::time::timeout(Duration::from_secs(3), loss_driver)
+            .await
+            .expect("client driver remained active after physical loss");
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            gateway_observers[0].wait_terminated(),
+        )
+        .await
+        .expect("Gateway Yamux driver did not terminate after physical loss");
+        tokio::time::timeout(Duration::from_secs(3), agent_observers[0].wait_terminated())
+            .await
+            .expect("Agent Yamux driver did not terminate after physical loss");
+        let (status, _, body) =
+            call(gateway_address, routed_request("/after-loss", Some(&id_a))).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(body, "installation tunnel unavailable\n");
+        let (status, _, body) = call(
+            gateway_address,
+            routed_request("/b-after-a-loss", Some(&id_b)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(body, "upstream-b:/b-after-a-loss");
+        eprintln!("physical tunnel loss truncated A response at {loss_received} bytes");
+
+        // ROUTE-05: removing A prevents future use of its old route; B remains live.
+        assert!(registry.remove(&handles[0]).await);
+        assert!(registry.lookup(installation_a).await.is_none());
+        let (status, _, body) = call(
+            gateway_address,
+            routed_request("/after-remove-a", Some(&id_a)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body, "installation tunnel not found\n");
+        assert_eq!(hits_a.load(Ordering::SeqCst), 9);
+        let (status, _, body) = call(
+            gateway_address,
+            routed_request("/after-remove-b", Some(&id_b)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(body, "upstream-b:/after-remove-b");
+        assert_eq!(hits_b.load(Ordering::SeqCst), 6);
+
+        assert!(registry.remove(&handles[1]).await);
+        assert!(registry.remove(&handles[2]).await);
+        for observer in &mut gateway_observers {
+            tokio::time::timeout(Duration::from_secs(3), observer.wait_terminated())
+                .await
+                .expect("Gateway Yamux driver did not terminate after route cleanup");
+        }
+        for observer in &mut agent_observers {
+            tokio::time::timeout(Duration::from_secs(3), observer.wait_terminated())
+                .await
+                .expect("Agent Yamux driver did not terminate after route cleanup");
+        }
+        for task in forwarder_tasks {
+            tokio::time::timeout(Duration::from_secs(3), task)
+                .await
+                .expect("Agent forwarder did not terminate after route cleanup")
+                .unwrap();
+        }
+        for proxy in tunnel_proxies.into_iter().flatten() {
+            proxy.abort_and_wait().await;
+        }
+        gateway_task.abort();
+        let _ = gateway_task.await;
+        upstream_a_task.abort();
+        upstream_b_task.abort();
+    })
+    .await
+    .expect("ROUTE-01 through ROUTE-06 timed out");
 }
