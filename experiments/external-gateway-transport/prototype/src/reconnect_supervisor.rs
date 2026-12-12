@@ -13,6 +13,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 use tokio_rustls::TlsConnector;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use uuid::Uuid;
 use yamux::Mode;
 
@@ -51,8 +52,8 @@ impl RetryPolicy {
 
     pub fn validate(self) -> Result<Self> {
         ensure!(
-            !self.initial.is_zero() && self.maximum >= self.initial,
-            "retry delays must be positive and maximum >= initial"
+            self.initial >= Duration::from_millis(1) && self.maximum >= self.initial,
+            "retry delays must be at least 1 ms and maximum >= initial"
         );
         ensure!(
             !self.stable_session.is_zero(),
@@ -109,10 +110,24 @@ impl AgentReconnectSupervisor {
             !self.gateway_hostname.trim().is_empty(),
             "Gateway TLS hostname is required"
         );
+        let request = self
+            .websocket_uri
+            .as_str()
+            .into_client_request()
+            .map_err(|error| anyhow::anyhow!("invalid WebSocket URI: {error}"))?;
+        let uri = request.uri();
         ensure!(
-            self.websocket_uri.starts_with("wss://"),
+            uri.scheme_str() == Some("wss"),
             "Agent transport requires a wss:// URI"
         );
+        let authority = uri
+            .authority()
+            .ok_or_else(|| anyhow::anyhow!("WebSocket URI requires an authority"))?;
+        ensure!(
+            !authority.host().is_empty(),
+            "WebSocket URI requires a host"
+        );
+        validate_authority_port(authority.as_str())?;
         Ok(())
     }
 
@@ -175,7 +190,7 @@ impl AgentReconnectSupervisor {
                 return Ok(());
             }
             failures = self.retry.retry_exponent(failures, outcome.ok());
-            let wait = self.retry.delay(failures, jitter_sample());
+            let wait = self.retry.delay(failures, jitter_sample()?);
             failures = failures.saturating_add(1);
             #[cfg(test)]
             if let Some(events) = &test_events {
@@ -226,11 +241,39 @@ impl AgentReconnectSupervisor {
     }
 }
 
-fn jitter_sample() -> f64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEED: AtomicU64 = AtomicU64::new(0x9e3779b97f4a7c15);
-    let x = SEED.fetch_add(0x9e3779b97f4a7c15, Ordering::Relaxed);
-    ((x ^ x.rotate_left(17)) as f64) / (u64::MAX as f64)
+fn validate_authority_port(authority: &str) -> Result<()> {
+    let port = if authority.starts_with('[') {
+        let closing = authority
+            .find(']')
+            .ok_or_else(|| anyhow::anyhow!("WebSocket URI has an invalid IPv6 host"))?;
+        match &authority[closing + 1..] {
+            "" => None,
+            suffix if suffix.starts_with(':') => Some(&suffix[1..]),
+            _ => anyhow::bail!("WebSocket URI has an invalid authority"),
+        }
+    } else {
+        match authority.rsplit_once(':') {
+            Some((host, port)) if !host.contains(':') => Some(port),
+            Some(_) => anyhow::bail!("WebSocket URI has an invalid authority"),
+            None => None,
+        }
+    };
+    if let Some(port) = port {
+        ensure!(
+            !port.is_empty() && port.parse::<u16>().is_ok(),
+            "WebSocket URI has an invalid port"
+        );
+    }
+    Ok(())
+}
+
+/// Draw one independent retry-jitter sample from the AWS-LC system CSPRNG.
+/// Entropy failure stops supervision instead of falling back to shared state.
+fn jitter_sample() -> Result<f64> {
+    let mut bytes = [0; 8];
+    aws_lc_rs::rand::fill(&mut bytes)
+        .map_err(|_| anyhow::anyhow!("secure retry jitter generation failed"))?;
+    Ok(u64::from_ne_bytes(bytes) as f64 / u64::MAX as f64)
 }
 
 #[cfg(test)]
@@ -363,7 +406,38 @@ mod tests {
         p.maximum = Duration::from_millis(10);
         assert!(p.validate().is_err());
         let mut p = RetryPolicy::default();
+        p.initial = Duration::from_micros(999);
+        assert!(p.validate().is_err());
+        let mut p = RetryPolicy::default();
         p.jitter_fraction = f64::NAN;
         assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn validates_complete_websocket_uri_before_connecting() {
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let roots = crate::tls::trusted_roots([cert.cert.der().clone()]).unwrap();
+        let connector = TlsConnector::from(crate::tls::server_auth_client_config(roots).unwrap());
+        let supervisor = |websocket_uri: &str| AgentReconnectSupervisor {
+            gateway: "127.0.0.1:1".parse().unwrap(),
+            gateway_hostname: "localhost".into(),
+            websocket_uri: websocket_uri.into(),
+            installation_id: Uuid::new_v4(),
+            upstream: "127.0.0.1:2".parse().unwrap(),
+            connector: connector.clone(),
+            retry: RetryPolicy::default(),
+        };
+        assert!(supervisor("wss://localhost/path").validate().is_ok());
+        for invalid in [
+            "wss://",
+            "wss://?query",
+            "wss://localhost:bad/path",
+            "https://localhost/path",
+        ] {
+            assert!(
+                supervisor(invalid).validate().is_err(),
+                "accepted {invalid}"
+            );
+        }
     }
 }

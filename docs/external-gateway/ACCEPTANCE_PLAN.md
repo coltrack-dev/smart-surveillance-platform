@@ -483,3 +483,61 @@ Test: `supervisor_02_gateway_initially_unavailable` in `prototype/tests/reconnec
 **Partial SUPERVISOR-05 evidence: PASS for backoff cancellation only.** Internal unit test `shutdown_during_backoff_returns_before_retry_and_starts_no_second_attempt` triggers a real failed TCP connect against a just-released loopback port, then waits for the `#[cfg(test)]` backoff event. The event carries the actual selected delay (10 seconds with deterministic zero jitter). After shutdown, the supervisor task JoinHandle completes within one second, before the reported delay. The test confirms no further backoff/connection cycle by checking that no subsequent event is emitted and the task has terminated. This instrumentation and runner are crate-test-only; they are absent from the production API.
 
 The test passed once, then passed five additional repetitions (6/6 total). `cargo check --locked --all-targets`, `cargo fmt --all`, `cargo fmt --all -- --check` and `git diff --check` passed from the prototype crate directory. TLS, WebSocket and registration cancellation remain untested; this partial evidence does not close all of SUPERVISOR-05.
+
+## Phase 4.2A.1.6b.5b — SUPERVISOR-05 handshake cancellation acceptance
+
+**Handshake cancellation: PASS for TLS, WebSocket upgrade and registration wait.** Added three real loopback scenarios in `prototype/tests/reconnect_supervisor.rs`, sharing an ephemeral test CA and authenticated Agent/Gateway certificates. The TLS scenario accepts TCP, reads the TLS handshake record/ClientHello bytes and withholds a TLS response. The WebSocket scenario completes mandatory authenticated TLS, records the upgrade request, and withholds the HTTP upgrade response. The registration scenario completes authenticated TLS and the WebSocket upgrade, receives the binary registration frame and withholds ACK.
+
+Each test signals shutdown only after reaching its protocol checkpoint. The supervisor JoinHandle completes within one second. Tests observe transport closure (draining the TLS alert to TCP EOF where applicable), no Agent session observer, an empty `ActiveTunnelRegistry`, and no further accepted connection during a 650 ms post-shutdown window. No public test hooks were added. The tests do not claim runtime cancellation of a TCP connect that remains pending.
+
+Configuration fixes: retry `initial` values below the existing 1 ms floor are rejected; the complete WebSocket request URI is parsed and checked for `wss`, authority/host and a valid port before the retry loop. Defaults and certificate authentication behavior are unchanged. Added unit coverage rejects a 999 μs delay and malformed/insecure WebSocket URIs.
+
+**Current verification:**
+
+- `cargo test --locked --lib reconnect_supervisor::tests` — PASS, 9 cases, 0 failed/ignored; 24 unrelated unit cases filtered out.
+- `cargo test --locked --test reconnect_supervisor` — PASS, 5 cases, 0 failed/ignored.
+- New tests `shutdown_cancels_tls_handshake`, `shutdown_cancels_websocket_upgrade` and `shutdown_cancels_registration_waiting_for_ack` repeated five times — PASS, 15/15 executions (5 per test).
+- `cargo fmt --all -- --check`, `cargo check --locked --all-targets` and `git diff --check` — PASS. Cargo reports the pre-existing unused `h2` dependency warning; no dependency changes were made.
+- One earlier unit attempt failed because the sandbox denied its loopback operation and exposed the malformed-port URI acceptance; after tightening validation, the complete unit target passed. An initial EOF assertion also observed a final TLS alert before EOF; it was corrected to drain the transport, and the final integration run passed. These corrected attempts are not counted as passing runs.
+
+**NOT RUN:** runtime cancellation of a pending TCP connect, full repository regression, and any production/deployment networking. The SUPERVISOR-05 backoff and active-session shutdown evidence above remains from its prior accepted runs and was not repeated here.
+
+## Phase 4.2A.1.6b.6 — SUPERVISOR-06 authentication and session ownership
+
+**SUPERVISOR-06: PASS / CLOSED for unauthorized admission and duplicate active installation.** The tests use the existing mTLS acceptor, installation authorization registry, authenticated registration wrapper, active-session registry, and lifecycle observers. No authentication model, resource limit, dependency or production hook changed.
+
+`supervisor_06_unauthorized_agent_is_rejected_before_publication` presents a valid CA-signed Agent certificate whose fingerprint is absent from the installation registry. The Gateway rejects three consecutive connections with the authorization error before WebSocket registration. The registry remains empty and the Agent session-observation channel remains empty on every attempt. Inter-attempt windows are measured from completion of Gateway rejection and remain within the deterministic 30 ms / 60 ms backoff plus the 250 ms scheduling allowance. Shutdown then completes within one second, closes the observations channel, leaves no registry entry, and produces no new accept in the following 200 ms.
+
+`supervisor_06_duplicate_active_installation_is_rejected` first registers and publishes an authorized session. The registry is empty after the registration helper returns (the ACK checkpoint) and before explicit publication. A second supervisor uses the same valid installation credentials. For each of three repeated connections, the test receives the second Agent's post-ACK observer while the registry still identifies the original entry; the actual publication attempt returns `DuplicateInstallation`, and the rejected session observers terminate before the next attempt. Thus the ACK and Agent-side establishment observation do not imply Gateway publication, and no overlapping or replacement entry is admitted. Exact binary request/reply payloads pass through the original session before and after all duplicate attempts. Both supervisors terminate within three seconds; the original Gateway session terminates and registry cleanup removes its entry.
+
+**Current verification:**
+
+- `cargo test --locked --lib reconnect_supervisor::tests` — PASS, 9 cases, 0 failed/ignored; 24 unrelated cases filtered out.
+- `cargo test --locked --test reconnect_supervisor` — PASS, 7 cases, 0 failed/ignored.
+- New SUPERVISOR-06 scenarios repeated five times — PASS, 10/10 executions (5 per scenario). The unauthorized scenario also passed one additional exact filtered run after its timing assertion was corrected.
+- `cargo fmt --all`, `cargo fmt --all -- --check`, `cargo check --locked --all-targets` and `git diff --check` — PASS. The existing unused `h2` warning remains; `h2` and dependencies are unchanged.
+- An initial test-target compilation found fixture ownership/mutability mistakes, which were corrected. The first five-repeat attempt then exposed an invalid timing measurement that included TLS authentication time; five executions of that assertion failed, while all five duplicate scenarios passed. The measurement now starts when Gateway rejection completes; the focused test, all five repeats, and the final full integration target passed. Failed exploratory runs are not included in the PASS totals.
+
+**NOT RUN:** full repository regression and production/deployment networking. Existing SUPERVISOR-01/02/03/04 and SUPERVISOR-05 acceptance results remain in their prior sections; no unrelated tests were repeated.
+
+## Phase 4.2A.1.6b.7 — Agent reconnect supervisor final acceptance
+
+**Phase 4.2A.1.6b: PASS / ACCEPTED for the demonstrated isolated loopback scope.** SUPERVISOR-01/02/03/04/06 passed their documented scenarios. SUPERVISOR-05 passed for active-session shutdown, retry-backoff shutdown, TLS handshake cancellation, WebSocket upgrade cancellation and registration cancellation. Pending TCP connect cancellation is confirmed by source inspection of the shutdown `select!` only; it remains runtime-unverified and is not represented as full runtime coverage.
+
+### Jitter and lifecycle review
+
+The fixed process-local jitter seed was removed. Each retry now draws eight bytes from the existing `aws-lc-rs`/AWS-LC system CSPRNG and maps them to the existing normalized jitter input. Separately started Agent processes no longer share a predictable starting sequence; if the secure random source fails, the supervisor returns an error rather than falling back to deterministic shared state. No dependency was added. Retry defaults remain 500 ms initial, 30 s maximum, 30 s stable threshold and 0.2 jitter fraction. Exponential growth, 1 ms minimum, maximum cap and stable-session reset policy are unchanged. Policy unit tests continue to pass explicit deterministic samples.
+
+Source review confirms the supervisor checks shutdown while connecting and while performing TLS/WebSocket/registration. Deadlines remain TCP connect 5 s, TLS 10 s, WebSocket upgrade 5 s and registration 5 s. After an active session ends, `TcpForwarder::serve_until` stops accepting new streams, aborts and joins owned forwarding tasks; the supervisor then awaits Yamux driver and WebSocket pump termination before retry. Gateway certificate fingerprint authorization precedes WebSocket upgrade; registration UUID is only checked against the trusted installation record. ACK does not imply Gateway publication: authorized session creation/publication is a separate Gateway operation and duplicate installation publication is rejected. The forwarding path contains no automatic retry/replay of an interrupted HTTP request.
+
+### Final validation results
+
+- `cargo fmt --all` and `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS, with the existing unused `h2` warning; `h2` was not changed.
+- `CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo test --locked` — PASS: 33 unit tests, 106 integration tests and 5 compile-fail doctests; 144 passed, 0 failed, 0 ignored. Loopback tests ran sequentially with permission.
+- `git diff --check` — PASS.
+- Supervisor-specific counts within the complete run: 9 unit tests and 7 `reconnect_supervisor` integration tests passed. The two SUPERVISOR-06 scenarios previously passed five repeats each; the three SUPERVISOR-05 handshake scenarios previously passed five repeats each. Those focused repeat runs are historical phase evidence, not additional executions in this final full regression.
+
+### Remaining limits
+
+Pending TCP connect cancellation has no runtime test. Silent network-blackhole detection and heartbeat are not implemented. WAN behavior and production deployment acceptance remain unverified. Interrupted HTTP requests are not replayed automatically. The accepted result is limited to the isolated loopback prototype; it is not production readiness evidence.
