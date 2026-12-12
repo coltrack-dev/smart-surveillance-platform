@@ -53,6 +53,14 @@ The physical stack remains `TCP -> TLS -> WebSocket -> WsByteStream -> Yamux -> 
 
 ## Integration boundary
 
+## Phase 4.2B.2 executable composition
+
+The executable packages are `gateways/external-gateway` and `gateways/gateway-agent`; both use `gateway-transport-core` as their sole transport implementation through a local Cargo path dependency. The Gateway loads a bounded local authorization registry, performs mandatory Agent mTLS before fingerprint-to-installation authorization and registration, and publishes only registered authorized Yamux sessions. Its Agent listener has a bounded handshake task count. Its HTTP/1.1 demonstration ingress remains loopback-only and uses the existing experimental installation selector; that selector is not public Internet authorization. The Agent uses the existing reconnect supervisor, verifies the configured Gateway CA/hostname, and forwards only to its fixed configured local upstream.
+
+Both executables accept a maximum 64 KiB `key=value` configuration file and reject unknown and duplicate singleton keys. Gateway installation records may be repeated as `installation=INSTALLATION_UUID|TENANT_UUID|FINGERPRINT[,FINGERPRINT...]`; the existing `InstallationRegistry` enforces canonical identity and fingerprint validation/uniqueness. Gateway shutdown stops accepts, cancels and joins registration tasks, removes published session handles, and asks the HTTP task to stop. The HTTP task drains connections for two seconds then aborts and joins remaining bounded tasks; the process has a five-second HTTP task deadline with a logged forced-abort fallback. Agent shutdown signals the supervisor and waits at most five seconds.
+
+Process acceptance is loopback-only. It has verified two-installation routing, GET/POST byte integrity, concurrent isolation, Gateway restart recovery, unauthorized and duplicate Agent rejection, invalid config startup failure and handshake admission recovery. Public HTTPS/browser authorization and WAN qualification remain deferred; see the phase 4.2B.2 records in [ACCEPTANCE_PLAN.md](ACCEPTANCE_PLAN.md).
+
 Initial upstream is one configured local HTTP origin at the dedicated ingress, not caller-selected destinations. Preserve validated paths and query strings; no arbitrary TCP. Public HTTPS and OIDC issuer strategy is detailed in [OIDC_ORIGIN_DESIGN.md](OIDC_ORIGIN_DESIGN.md). Local and remote clients use one canonical HTTPS issuer; local DNS resolves it to local Keycloak/ingress, preserving operation offline.
 
 The local ingress has separate logical vhosts/routes for SPA, API, playback and canonical identity host. Public path/method policy is in [INTEGRATION_ROUTES.md](INTEGRATION_ROUTES.md); it is deliberately narrow. No blanket exposure of the Java Gateway route table.

@@ -1,0 +1,12 @@
+[package]
+name = "gateway-agent"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+anyhow = "1"
+gateway-transport-core = { path = "../gateway-transport-core" }
+tokio = { version = "1", features = ["full"] }
+tokio-rustls = "0.26"
+uuid = { version = "1", features = ["v4"] }

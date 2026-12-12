@@ -1,0 +1,11 @@
+[package]
+name = "external-gateway"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+anyhow = "1"
+gateway-transport-core = { path = "../gateway-transport-core" }
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4"] }

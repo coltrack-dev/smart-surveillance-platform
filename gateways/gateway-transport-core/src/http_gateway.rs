@@ -392,6 +392,27 @@ impl HttpGateway {
         .await
     }
 
+    /// Serves registry-routed HTTP until the owner signals shutdown. Stops
+    /// accepting, drains active connections for up to two seconds, then aborts
+    /// and joins any remaining bounded per-connection tasks.
+    pub async fn serve_with_registry_until(
+        self,
+        listener: TcpListener,
+        registry: Arc<ActiveTunnelRegistry>,
+        mut shutdown: watch::Receiver<bool>,
+    ) -> std::io::Result<()> {
+        self.serve_with_source_until(
+            listener,
+            TunnelSource::Registry {
+                registry,
+                #[cfg(test)]
+                admission_probe: None,
+            },
+            Some(&mut shutdown),
+        )
+        .await
+    }
+
     #[cfg(test)]
     pub(crate) async fn serve_with_registry_observed(
         self,
@@ -413,6 +434,15 @@ impl HttpGateway {
         self,
         listener: TcpListener,
         source: TunnelSource,
+    ) -> std::io::Result<()> {
+        self.serve_with_source_until(listener, source, None).await
+    }
+
+    async fn serve_with_source_until(
+        self,
+        listener: TcpListener,
+        source: TunnelSource,
+        shutdown: Option<&mut watch::Receiver<bool>>,
     ) -> std::io::Result<()> {
         let address = listener.local_addr()?;
         if !address.ip().is_loopback() {
@@ -446,8 +476,13 @@ impl HttpGateway {
         let task_state = self.task_state;
         let mut clients = JoinSet::new();
 
+        let mut shutdown = shutdown;
         loop {
             tokio::select! {
+                changed = async { match shutdown.as_mut() { Some(rx) => rx.changed().await, None => std::future::pending().await } } => {
+                    let stopping = shutdown.as_mut().is_some_and(|rx| *rx.borrow_and_update());
+                    if changed.is_err() || stopping { break; }
+                }
                 accepted = listener.accept(), if clients.len() < MAX_HTTP_CLIENT_CONNECTIONS => {
                     let (socket, _) = accepted?;
                     let broker = broker.clone();
@@ -481,7 +516,14 @@ impl HttpGateway {
                 _ = clients.join_next(), if !clients.is_empty() => {}
             }
         }
-        while clients.join_next().await.is_some() {}
+        let drained = timeout(Duration::from_secs(2), async {
+            while clients.join_next().await.is_some() {}
+        })
+        .await;
+        if drained.is_err() {
+            clients.abort_all();
+            while clients.join_next().await.is_some() {}
+        }
         Ok(())
     }
 }
@@ -680,6 +722,40 @@ fn error_response(status: StatusCode, body: &'static [u8]) -> Response<GatewayBo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn registry_http_shutdown_stops_idle_and_active_listener_tasks() {
+        for active in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let (stop_tx, stop_rx) = watch::channel(false);
+            let registry = Arc::new(ActiveTunnelRegistry::new());
+            let task = tokio::spawn(async move {
+                HttpGateway::new("localhost:8080")
+                    .unwrap()
+                    .serve_with_registry_until(listener, registry, stop_rx)
+                    .await
+            });
+            if active {
+                let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+                tokio::io::AsyncWriteExt::write_all(
+                    &mut client,
+                    b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            stop_tx.send(true).unwrap();
+            timeout(Duration::from_secs(3), task)
+                .await
+                .expect("HTTP server did not stop")
+                .unwrap()
+                .unwrap();
+            let rebound = TcpListener::bind(address).await.unwrap();
+            drop(rebound);
+        }
+    }
 
     #[test]
     fn prototype_selector_requires_one_canonical_uuid_and_is_removed() {
