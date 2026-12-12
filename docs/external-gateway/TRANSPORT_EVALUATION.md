@@ -38,7 +38,7 @@ Inbound delivery is nonblocking. When the bounded accepted queue is full, the dr
 
 RESOURCE-01–06 loopback tests cover slow-consumer `Poll::Pending`, independent control streams, 1,000 sequential churn cycles, 50 × 20 concurrent churn, physical TCP proxy abort, pending reads/writes/opens, task completion and a fresh independent session. The suite contains 23 integration tests: 8 WebSocket adapter tests, 9 backpressure/resource tests, 1 basic Yamux test and 5 concurrent Yamux tests; WS-LIMIT-01 through WS-LIMIT-03 are included in the adapter suite. Lifecycle observers report completion of both WebSocket pumps and the Yamux driver; they do not abort tasks. A pending open may race and return a local handle before the driver observes TCP loss; the test verifies its terminal behavior after session termination and does not treat it as remotely established.
 
-This acceptance does not establish measured process RSS limits, production throughput, long-duration video streaming capacity, silent network blackhole behavior, automatic reconnect or generation fencing, or TLS/mTLS and installation identity security. These remain later-phase work. Loopback tests are not public-network capacity qualification.
+At this early resource checkpoint, measured process RSS limits, production throughput, long-duration video streaming capacity, reconnect, cleanup, heartbeat, and security had not yet been accepted. Later sections record the completed loopback scopes. Loopback tests are not public-network capacity qualification.
 
 ## Phase 4.2A.1.3 reverse forwarding acceptance
 
@@ -90,7 +90,7 @@ HTTP-09 and HTTP-10 cancel client work during response streaming and request upl
 
 `ForwardResult` completion events are informational only. They are not used to own, join, cancel, or release forwarding tasks. The bounded event channel is written with `try_send`; a full or closed channel drops that report and cannot stall the forwarding loop. The observer's completion counter records report attempts, not successful receipt by a consumer. Task ownership and cleanup instead come from the forwarding `JoinSet` and per-task RAII guard.
 
-Lifecycle observers expose task state transitions: WebSocket pump counters decrement as each pump exits, the Yamux observer is signaled when the connection driver exits, HTTP task counters are guarded by the connection/Hyper/Yamux task lifetimes, and forwarding counters are guarded by each owned forwarding task and the `serve` loop. Tests await these state changes with bounded timeouts; EOF alone is not treated as proof that the tasks have terminated. On abrupt physical tunnel loss, active bodies terminate, the two Yamux drivers and WebSocket pumps exit, forwarding and HTTP task counters become quiescent, and subsequent requests fail with 502. The prototype does not automatically reconnect.
+Lifecycle observers expose task state transitions: WebSocket pump counters decrement as each pump exits, the Yamux observer is signaled when the connection driver exits, HTTP task counters are guarded by the connection/Hyper/Yamux task lifetimes, and forwarding counters are guarded by each owned forwarding task and the `serve` loop. Tests await these state changes with bounded timeouts; EOF alone is not treated as proof that the tasks have terminated. On abrupt physical tunnel loss, active bodies terminate, the two Yamux drivers and WebSocket pumps exit, forwarding and HTTP task counters become quiescent, and subsequent requests fail with 502. Later loopback acceptance verifies automatic cleanup, Agent reconnect and native heartbeat; interrupted requests are not replayed.
 
 ### Acceptance matrix
 
@@ -126,7 +126,7 @@ Repeated HTTP output confirmed 64 MiB incremental response verification, 32 MiB 
 The prototype does not establish:
 
 - TLS/mTLS security or installation identity authentication.
-- Automatic reconnect or connection-generation fencing.
+- Production reconnect operations or distributed connection-generation fencing; loopback reconnect and process-local stale-cleanup fencing are accepted in later sections.
 - Production HTTP security hardening.
 - Real HLS or Keycloak integration, including browser OIDC behavior.
 - Browser WebSocket/STOMP upgrade forwarding.
@@ -216,7 +216,7 @@ The registry-mode HTTP open semaphore is global to the listener (32 permits), no
 
 Source inspection establishes permit lifetime: selector parsing precedes acquisition; the permit is held across registry lookup and `handle.open_stream()` and released when stream opening returns or the future is cancelled, errors, or times out. It does not cover the upstream HTTP handshake, request forwarding, or response streaming. Excess requests wait asynchronously rather than receiving an admission rejection. The listener accepts no more than 64 connection tasks, and HTTP/1.1 has one service request active per connection, so no more than 64 application request operations can be admitted or queued at once. The runtime test reached that bound as 32 acquired plus 32 waiting. Additional TCP clients can remain in the OS listener backlog. Single-session mode uses a 32-entry mpsc queue and sequential Gateway opens; its send waiters are likewise bounded by the 64 connection tasks. Each Yamux session has a separate 64-stream capacity. The global semaphore can delay healthy installations when another installation's opens are slow; no per-installation fairness was added.
 
-Runtime limitations remain explicit: the loopback selector is not end-user authorization; production HTTPS/browser ingress is not implemented; automatic disconnected-entry cleanup is not verified; reconnect and generation fencing are not implemented; WAN behavior and production deployment remain unverified. Phase 3e.2 passed formatting, `cargo check --locked --all-targets`, the deterministic admission test on its initial run plus five consecutive repeats, all targets (22 unit + 96 integration tests), 5 compile-fail doctests, and `git diff --check`. The phase is **PASS / CLOSED** for its experimental loopback scope; the listed production and WAN limitations remain open.
+At this HTTP admission checkpoint, automatic cleanup, reconnect and heartbeat were not yet accepted. Later sections record loopback acceptance for those capabilities. The loopback selector is not end-user authorization; production HTTPS/browser ingress, WAN behavior and production deployment remain unverified. Phase 3e.2 passed formatting, `cargo check --locked --all-targets`, the deterministic admission test on its initial run plus five consecutive repeats, all targets (22 unit + 96 integration tests), 5 compile-fail doctests, and `git diff --check`. The phase is **PASS / CLOSED** for its experimental loopback scope; production and WAN limitations remain open.
 
 ## Phase 4.2A.1.5e — Final closure
 
@@ -242,9 +242,9 @@ Automatic cleanup is runtime verified for abrupt transport disconnection: the cl
 
 RECONNECT-01 through RECONNECT-06 passed. Evidence covers automatic cleanup without explicit removal, capacity-one recovery, authenticated republication, delayed cleanup, stale handles and two-installation isolation. RECONNECT-04 paused the actual cleanup task after observer termination and directly awaited its `JoinHandle`. After ordinary removal, it reported `EntryWeakUnavailable`; with an old state `Arc` deliberately retained during replacement, it reported `EntryIdentityMismatch`. In both branches the replacement remained in lookup and exchanged exact binary payloads. Duplicate publication of a still-live installation continues to be rejected by the existing registry path; concurrent duplicate and capacity integration tests passed in the final run.
 
-HTTP behavior is fail closed around cleanup. Runtime route acceptance observed sanitized 502 when an already-selected disconnected handle could not open a stream, and 404 after cleanup removed the installation from lookup. The other installation continued serving requests. These results concern detectable abrupt transport loss. Silent network blackhole detection is not implemented, so neither automatic cleanup timing nor HTTP status is established for a connection whose transport driver has not detected failure.
+HTTP behavior is fail closed around cleanup. Runtime route acceptance observed sanitized 502 when an already-selected disconnected handle could not open a stream, and 404 after cleanup removed the installation from lookup. The other installation continued serving requests. At this cleanup checkpoint, silent blackhole detection was not yet implemented; Phase 4.2A.1.7 later verified heartbeat-triggered cleanup and recovery over a loopback proxy that kept both physical sockets open.
 
-Phase 4.2A.1.6a is **PASS / CLOSED** for the experimental loopback acceptance scope as of that checkpoint. Phase 4.2A.1.6b subsequently accepted the Agent reconnect supervisor for demonstrated loopback behavior. Heartbeat, silent-blackhole detection, distributed generation fencing, WAN acceptance and production deployment remain open. The process-local `Arc` identity check prevents an old cleanup task from deleting a replacement in this registry process; it does not coordinate multiple Gateway processes. Production HTTPS/browser ingress and end-user authorization remain outside this prototype scope.
+Phase 4.2A.1.6a is **PASS / CLOSED** for the experimental loopback acceptance scope as of that checkpoint. Phase 4.2A.1.6b subsequently accepted the Agent reconnect supervisor and Phase 4.2A.1.7 accepted heartbeat for demonstrated loopback behavior. Distributed generation fencing, WAN acceptance and production deployment remain open. The process-local `Arc` identity check prevents an old cleanup task from deleting a replacement in this registry process; it does not coordinate multiple Gateway processes. Production HTTPS/browser ingress and end-user authorization remain outside this prototype scope.
 
 ## Phase 4.2A.1.6b — Agent supervisor acceptance
 
@@ -256,4 +256,20 @@ Connection deadlines remain bounded at 5 s for TCP connect, 10 s for TLS, 5 s fo
 
 The focused supervisor suite passed 9 unit tests and 7 integration tests; the three new SUPERVISOR-05 handshake cases and two SUPERVISOR-06 ownership/authentication cases each passed five repeats. The full locked regression passed 33 unit tests, 106 integration tests and 5 compile-fail doctests (144 total). Formatting, all-target compile-check and `git diff --check` passed. These are loopback results, not throughput or WAN qualification.
 
-Remaining limitations are silent network-blackhole detection, heartbeat, pending TCP connect runtime coverage, WAN behavior, production deployment, production HTTPS/browser ingress, production certificate lifecycle, and distributed generation fencing. An idle half-open tunnel may not be detected until I/O exposes failure. No full production readiness claim follows from the accepted loopback lifecycle tests.
+Remaining limitations are pending TCP connect runtime coverage, WAN behavior, production deployment, production HTTPS/browser ingress, production certificate lifecycle, and distributed generation fencing. Heartbeat and silent-blackhole detection were accepted in Phase 4.2A.1.7 for the loopback prototype. No full production readiness claim follows from the accepted loopback lifecycle tests.
+
+## Phase 4.2A.1.8 — Final transport prototype acceptance
+
+**Phase 4.2A transport prototype: PASS / CLOSED for the demonstrated isolated loopback scope.** The final `CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo test --locked` run passed 33 unit tests, 116 integration tests and 5 compile-fail doctests: **154 passed, 0 failed, 0 ignored**. Formatting, `cargo check --locked --all-targets` and `git diff --check` passed. The existing unused `h2` warning remains; no `h2` code/dependency changes were made.
+
+The accepted scope includes WebSocket transport/Yamux, bounded resource limits and backpressure, TCP and HTTP forwarding, TLS/mandatory mTLS, installation authorization and registration, active registry/routing, tested security boundaries, automatic cleanup with process-local stale-cleanup fencing, Agent reconnect, end-to-end HTTP recovery, native heartbeat and silent-blackhole recovery, installation isolation, and shutdown/task ownership. The integrated blackhole/shutdown/isolation scenario passed five consecutive repetitions; one-way traffic loss passed in both directions. The user-facing installation selector is not authorization; Gateway-side end-user/tenant authorization is not implemented in the prototype.
+
+### Remaining production integration work
+
+- Build and configure production Gateway and Agent executables; load secrets and bounded production configuration safely.
+- Expose public HTTPS ingress and a separate Agent mTLS endpoint with secure installation routing and end-user authorization.
+- Provide certificate provisioning, rotation, revocation and active-session eviction procedures; define production connection admission limits.
+- Integrate with the platform's local ingress, Keycloak, UI, API and HLS paths; define deployment, monitoring, operations, update and rollback.
+- Perform real-network/WAN acceptance and measure the demonstration target of 10 cameras and 10–20 viewers before production-scale infrastructure.
+
+Pending TCP connect cancellation was verified by source inspection but has no dedicated runtime test. A sufficiently prolonged bounded write/backpressure wait terminates an otherwise connected transport. No HTTP request replay, production HTTPS ingress, WAN qualification, distributed registry or deployment acceptance is claimed. Phase 4.2B should prioritize a working demonstration deployment with the existing application path, then operational integration, then measured real-network capacity; production-scale infrastructure is not a prerequisite for the demonstration.

@@ -2,7 +2,7 @@
 use crate::{
     authenticated_registration::register_agent_connection,
     forwarding::{ForwardResult, TcpForwarder},
-    ws_stream::{WsByteStream, DEFAULT_BUFFER_CAPACITY},
+    ws_stream::{HeartbeatConfig, WsByteStream, DEFAULT_BUFFER_CAPACITY},
     yamux_session::YamuxSession,
 };
 use anyhow::{ensure, Result};
@@ -135,7 +135,20 @@ impl AgentReconnectSupervisor {
     /// A connection's registration ACK precedes Yamux startup; Gateway publication is
     /// independently controlled by Gateway authorization and its duplicate-session registry.
     pub async fn run(self, mut shutdown: tokio::sync::watch::Receiver<bool>) -> Result<()> {
-        self.run_inner(&mut shutdown, None).await
+        self.run_with_heartbeat(&mut shutdown, HeartbeatConfig::default())
+            .await
+    }
+
+    /// Runs with a validated WebSocket liveness policy.
+    pub async fn run_with_heartbeat(
+        self,
+        shutdown: &mut tokio::sync::watch::Receiver<bool>,
+        heartbeat: HeartbeatConfig,
+    ) -> Result<()> {
+        heartbeat
+            .validate()
+            .map_err(|error| anyhow::anyhow!("invalid heartbeat configuration: {error:?}"))?;
+        self.run_inner(shutdown, None, heartbeat).await
     }
 
     /// Bounded, best-effort observations; these do not indicate Gateway publication.
@@ -144,22 +157,38 @@ impl AgentReconnectSupervisor {
         mut shutdown: tokio::sync::watch::Receiver<bool>,
         sessions: mpsc::Sender<SupervisorSessionObservers>,
     ) -> Result<()> {
-        self.run_inner(&mut shutdown, Some(sessions)).await
+        self.run_observed_with_heartbeat(&mut shutdown, sessions, HeartbeatConfig::default())
+            .await
+    }
+
+    /// Runs with a heartbeat policy and bounded best-effort session observations.
+    pub async fn run_observed_with_heartbeat(
+        self,
+        shutdown: &mut tokio::sync::watch::Receiver<bool>,
+        sessions: mpsc::Sender<SupervisorSessionObservers>,
+        heartbeat: HeartbeatConfig,
+    ) -> Result<()> {
+        heartbeat
+            .validate()
+            .map_err(|error| anyhow::anyhow!("invalid heartbeat configuration: {error:?}"))?;
+        self.run_inner(shutdown, Some(sessions), heartbeat).await
     }
 
     async fn run_inner(
         self,
         shutdown: &mut tokio::sync::watch::Receiver<bool>,
         sessions: Option<mpsc::Sender<SupervisorSessionObservers>>,
+        heartbeat: HeartbeatConfig,
     ) -> Result<()> {
         #[cfg(test)]
         {
-            self.run_inner_with_test_events(shutdown, sessions, None)
+            self.run_inner_with_test_events(shutdown, sessions, heartbeat, None)
                 .await
         }
         #[cfg(not(test))]
         {
-            self.run_inner_with_test_events(shutdown, sessions).await
+            self.run_inner_with_test_events(shutdown, sessions, heartbeat)
+                .await
         }
     }
 
@@ -169,14 +198,20 @@ impl AgentReconnectSupervisor {
         mut shutdown: tokio::sync::watch::Receiver<bool>,
         events: tokio::sync::mpsc::UnboundedSender<RetryTestEvent>,
     ) -> Result<()> {
-        self.run_inner_with_test_events(&mut shutdown, None, Some(events))
-            .await
+        self.run_inner_with_test_events(
+            &mut shutdown,
+            None,
+            HeartbeatConfig::default(),
+            Some(events),
+        )
+        .await
     }
 
     async fn run_inner_with_test_events(
         self,
         shutdown: &mut tokio::sync::watch::Receiver<bool>,
         sessions: Option<mpsc::Sender<SupervisorSessionObservers>>,
+        heartbeat: HeartbeatConfig,
         #[cfg(test)] test_events: Option<tokio::sync::mpsc::UnboundedSender<RetryTestEvent>>,
     ) -> Result<()> {
         self.validate()?;
@@ -185,7 +220,9 @@ impl AgentReconnectSupervisor {
             if *shutdown.borrow() {
                 return Ok(());
             }
-            let outcome = self.connect_and_serve(shutdown, sessions.as_ref()).await;
+            let outcome = self
+                .connect_and_serve(shutdown, sessions.as_ref(), heartbeat)
+                .await;
             if *shutdown.borrow() {
                 return Ok(());
             }
@@ -204,10 +241,13 @@ impl AgentReconnectSupervisor {
         &self,
         shutdown: &mut tokio::sync::watch::Receiver<bool>,
         sessions: Option<&mpsc::Sender<SupervisorSessionObservers>>,
+        heartbeat: HeartbeatConfig,
     ) -> Result<Duration> {
         let tcp = tokio::select! { biased; _ = shutdown.changed() => anyhow::bail!("shutdown"), result = timeout(TCP_CONNECT_TIMEOUT, TcpStream::connect(self.gateway)) => result?? };
         let websocket = tokio::select! { biased; _ = shutdown.changed() => anyhow::bail!("shutdown"), result = register_agent_connection(tcp, &self.connector, &self.gateway_hostname, &self.websocket_uri, self.installation_id) => result? };
-        let byte_stream = WsByteStream::new(websocket, DEFAULT_BUFFER_CAPACITY);
+        let byte_stream =
+            WsByteStream::new_with_heartbeat(websocket, DEFAULT_BUFFER_CAPACITY, heartbeat)
+                .map_err(|error| anyhow::anyhow!("invalid heartbeat configuration: {error:?}"))?;
         let websocket_observer = byte_stream.task_observer();
         let session = YamuxSession::new(byte_stream, Mode::Client);
         let mut observer = session.observer();

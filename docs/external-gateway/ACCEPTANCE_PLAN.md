@@ -419,7 +419,7 @@ Cleanup evidence is scoped precisely: AUTH-YAMUX-04 directly observed terminatio
 - `cargo test --locked` — PASS: **24 unit tests, 99 integration tests, 5 compile-fail doctests; 128 passed, 0 failed**. Integration breakdown: active tunnel registry 13, authenticated registration 7, authorized Yamux session 3, forwarding 3, HTTP forwarding 14, registration handshake 7, TLS transport 29, WebSocket stream 8, Yamux backpressure 9, Yamux basic 1, Yamux concurrent 5.
 - `git diff --check` — PASS. Loopback permission was used for the full runtime suite. No dependencies, limits, deadlines, production code behavior or `h2` settings were changed. No commit or push was made.
 
-Remaining limitations: no Agent automatic reconnect supervisor; no heartbeat; no silent network-blackhole detection; no distributed generation fencing; WAN and production deployment acceptance remain pending. Production HTTPS/browser ingress, end-user authorization, certificate lifecycle and operational controls also remain outside this prototype closure.
+Remaining limitations at this Phase 4.2A.1.6b checkpoint: no heartbeat or silent-blackhole detection had yet been accepted; no distributed generation fencing; WAN and production deployment acceptance remained pending. Phase 4.2A.1.7 later accepted heartbeat and silent-blackhole detection for the loopback prototype. Production HTTPS/browser ingress, end-user authorization, certificate lifecycle and operational controls remain outside prototype acceptance.
 
 ## Phase 4.2A.1.6b.2 — SUPERVISOR-04 stable-session backoff acceptance
 
@@ -540,4 +540,58 @@ Source review confirms the supervisor checks shutdown while connecting and while
 
 ### Remaining limits
 
-Pending TCP connect cancellation has no runtime test. Silent network-blackhole detection and heartbeat are not implemented. WAN behavior and production deployment acceptance remain unverified. Interrupted HTTP requests are not replayed automatically. The accepted result is limited to the isolated loopback prototype; it is not production readiness evidence.
+At the Phase 4.2A.1.6b checkpoint, pending TCP connect cancellation had no runtime test and heartbeat/blackhole detection had not yet been accepted. Phase 4.2A.1.7 closed heartbeat for demonstrated loopback cases. WAN behavior and production deployment acceptance remain unverified. Interrupted HTTP requests are not replayed automatically. The accepted result is limited to the isolated loopback prototype; it is not production readiness evidence.
+
+## Phase 4.2A.1.6c–d — End-to-end HTTP recovery
+
+**Status: PASS / ACCEPTED for the demonstrated loopback prototype scenarios.** The integration coverage is in `prototype/tests/http_recovery.rs` and composes the real `AgentReconnectSupervisor`, mTLS registration, `ActiveTunnelRegistry`, registry-backed `HttpGateway`, existing abortable TCP proxy helper, and fixed Agent-side HTTP upstreams. No production runtime, dependency, resource limit or `h2` setting changed.
+
+### HTTP-RECOVERY-01 — physical tunnel loss and installation isolation
+
+`http_recovery_01_to_03_supervised_registry_routing_and_gateway_restart` starts two independently credentialed Agent supervisors and verifies their authenticated sessions appear in the registry before routing requests. GET responses identify the respective fixed upstreams; POST bodies containing NUL and non-UTF-8 bytes are echoed byte-for-byte for both installations. A gated streaming GET on A returns an initial verified prefix, then the A tunnel is physically aborted. The response body fails because the declared content length was not received, and the upstream observed exactly one streaming request. Automatic cleanup removes A; a request using A's selector returns 404, with no fallback to B. B continues to return its own GET and exact POST response while A is absent. A reconnects under the same installation selector without restarting its supervisor, then GET and POST succeed again. B remains operational after A's republication.
+
+### HTTP-RECOVERY-02 — Gateway restart and retry
+
+The combined scenario stops the HTTP ingress and transport listener, explicitly removes the old Gateway-owned active session handles, waits for registry cleanup, replaces the registry, and starts the transport listener again on the same configured endpoint. The HTTP ingress is **restarted** because `serve_with_registry` captures the registry `Arc` supplied at startup; it cannot observe a replacement registry. Both existing Agent supervisors autonomously reconnect using their unchanged installation selectors, and exact GET responses succeed through the new ingress.
+
+`http_recovery_02_gateway_restart_retries_while_endpoint_is_unavailable` separately verifies two real Agent TCP attempts while the configured endpoint is held unavailable after restart. The replacement Gateway is then bound to that same endpoint and a fresh registry. Without restarting the Agent supervisor, authenticated publication occurs and an exact binary POST succeeds through the HTTP ingress.
+
+### HTTP-RECOVERY-03 — isolation
+
+During A's loss, registry cleanup and republication, B stays published and returns only B's fixed-upstream payload. After recovery, both selector routes return their respective upstream payloads. No route falls back to another installation. Every scenario joins the Agent supervisor and Hyper client tasks, observes HTTP ingress quiescence, stops/awaits the HTTP and Gateway listener tasks and proxy tasks, and observes registry removal for active sessions that are explicitly stopped.
+
+### Actual validation
+
+- `cargo fmt --all` and `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS; the existing unused `h2` dependency warning remains. `h2` and `Cargo.lock` are unchanged.
+- New recovery test file — PASS, 2/2 in the combined run. Each of its two source test methods was then repeated five times: 10/10 repeat executions passed (5 per method).
+- Existing `cargo test --locked --test http_forwarding -- --nocapture` — PASS, 14/14.
+- Existing `cargo test --locked --test reconnect_supervisor -- --nocapture` — PASS, 7/7.
+- `git diff --check` — PASS. Runtime tests used loopback only. Full repository regression was deliberately NOT RUN; the 144-pass checkpoint at `78620241616b9e2e72769cf66603fff31ce899e6` is historical, not a test result for this change.
+
+Initial exploratory runs exposed and corrected test-harness assumptions: the experimental ingress requires origin-form request targets; HTTP body framing may coalesce the upstream's produced chunks, so the test checks byte integrity and incomplete `Content-Length`, not exact frame boundaries. A teardown probe also confirmed that Gateway shutdown must release its owned session handles when the test still retains the registry; physical tunnel loss continues to exercise automatic registry cleanup without explicit removal.
+
+### Remaining limits
+
+At the Phase 4.2A.1.6c–d checkpoint, HTTP recovery covered abrupt loopback transport loss and detected Gateway unavailability; heartbeat was accepted in the following phase. HTTP request replay is not implemented; the interrupted stream scenario confirms the upstream saw its request once. Production HTTPS ingress, WAN behavior, distributed registry/generation fencing and deployment acceptance remain out of scope. The final full regression was run and is recorded under Phase 4.2A.1.8; no load, stress or soak test was run.
+
+## Phase 4.2A.1.7 — Heartbeat and silent blackhole detection
+
+**Status: PASS for the demonstrated loopback prototype scenarios.** The existing WebSocket reader/writer pumps now own native Ping/Pong liveness handling. The writer sends a random 16-byte Ping payload on a configurable interval; only a Pong matching the currently outstanding payload satisfies it. A Pong timeout or bounded WebSocket/duplex write timeout ends the pump pair, which ends the physical Yamux transport and activates existing registry cleanup and Agent reconnect behavior. Control frames are handled by Tungstenite and never enter the Yamux byte stream. Defaults are 15 seconds interval and 10 seconds timeout; configuration rejects zero durations and a timeout greater than or equal to the interval. The existing supervisor has explicit heartbeat-config entry points for deterministic short-interval tests.
+
+### Actual acceptance evidence
+
+- HEARTBEAT-01: idle WebSocket transport answered multiple heartbeat cycles and remained operational — PASS.
+- HEARTBEAT-02: concurrent application traffic preserved exact binary payload integrity while matching Pong responses continued — PASS.
+- HEARTBEAT-03: the TCP proxy blackholed both directions without closing either physical socket. The test observed bounded heartbeat termination, automatic registry removal, and autonomous Agent authentication/publication after forwarding was restored — PASS.
+- HEARTBEAT-04: each one-way silent-loss mode timed out, cleaned up the old session, and recovered with exact binary POST integrity — PASS for Agent-to-Gateway and Gateway-to-Agent blocked modes.
+- HEARTBEAT-05: shutdown/drop completed owned WebSocket pumps, Yamux drivers and forwarding tasks; an active HTTP response failed as incomplete rather than succeeding — PASS.
+- HEARTBEAT-06: while A was blackholed, B continued serving exact installation-scoped responses through A cleanup and recovery; no cross-installation fallback occurred — PASS.
+- The combined blackhole/shutdown/isolation scenario was repeated five times — 5/5 PASS. The one-way loss scenario ran once in the full integration suite and passed both directions.
+- New `ws_stream` tests — 14/14 PASS. `http_recovery` — 4/4 PASS. `http_forwarding` — 14/14 PASS. `reconnect_supervisor` — 7/7 PASS. `yamux_backpressure` — 9/9 PASS.
+- Full `CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo test --locked` — PASS: 33 unit tests, 116 integration tests and 5 compile-fail doctests (154 total); no ignored or failed tests.
+- `cargo fmt --all`, `cargo fmt --all -- --check`, `cargo check --locked --all-targets` and `git diff --check` — PASS. Cargo still reports the pre-existing unused `h2` dependency warning; the dependency and `h2` code remain unchanged.
+
+### Remaining limits
+
+Heartbeat detects a silent drop only after the configured interval plus response timeout; no bound is claimed for scheduler delay. The prototype uses the built-in 15s/10s defaults in normal composition and exposes configuration through transport/supervisor constructors for tests and explicit callers. A consumer that blocks a bounded byte-stream write beyond the configured timeout causes that affected transport to terminate. The blackhole test is deterministic loopback proxy evidence, not WAN/network-impairment evidence. There is no automatic HTTP request replay, production HTTPS ingress, distributed registry, or deployment acceptance. Full regression evidence is limited to the prototype crate and this run.

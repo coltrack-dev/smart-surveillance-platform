@@ -86,18 +86,35 @@ impl<S> RegisteredGatewayConnection<S> {
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
+        self.into_authorized_yamux_session_with_heartbeat(
+            crate::ws_stream::HeartbeatConfig::default(),
+        )
+        .expect("the default WebSocket heartbeat configuration is valid")
+    }
+
+    /// Converts the registered Gateway transport using an explicit heartbeat policy.
+    pub fn into_authorized_yamux_session_with_heartbeat(
+        self,
+        heartbeat: crate::ws_stream::HeartbeatConfig,
+    ) -> Result<AuthorizedGatewayYamuxSession, crate::ws_stream::HeartbeatConfigError>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
         let RegisteredGatewayConnection {
             websocket,
             installation,
             fingerprint,
         } = self;
-        let byte_stream = WsByteStream::new(websocket, DEFAULT_BUFFER_CAPACITY);
+        let byte_stream =
+            WsByteStream::new_with_heartbeat(websocket, DEFAULT_BUFFER_CAPACITY, heartbeat)?;
+        let websocket_observer = byte_stream.task_observer();
         let session = YamuxSession::new(byte_stream, Mode::Server);
-        AuthorizedGatewayYamuxSession {
+        Ok(AuthorizedGatewayYamuxSession {
             session,
+            websocket_observer,
             installation,
             fingerprint,
-        }
+        })
     }
 }
 
@@ -137,6 +154,7 @@ impl<S> RegisteredGatewayConnection<S> {
 /// ```
 pub struct AuthorizedGatewayYamuxSession {
     session: YamuxSession,
+    websocket_observer: crate::ws_stream::WsTaskObserver,
     installation: AuthorizedInstallationContext,
     fingerprint: CertificateFingerprint,
 }
@@ -164,6 +182,11 @@ impl AuthorizedGatewayYamuxSession {
 
     pub fn observer(&self) -> YamuxSessionObserver {
         self.session.observer()
+    }
+
+    /// Non-owning lifecycle observer for the native WebSocket reader/writer pumps.
+    pub fn websocket_observer(&self) -> crate::ws_stream::WsTaskObserver {
+        self.websocket_observer.clone()
     }
 
     pub fn available_stream_permits(&self) -> usize {
