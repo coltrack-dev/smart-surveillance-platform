@@ -28,6 +28,23 @@ use std::{
 use tokio::sync::Mutex;
 use tokio::time::{timeout, Duration};
 
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CleanupTestOutcome {
+    RegistryWeakUnavailable,
+    EntryWeakUnavailable,
+    EntryIdentityMismatch,
+    EntryRemoved,
+}
+
+#[cfg(test)]
+struct CleanupTestGate {
+    reached: Arc<tokio::sync::Barrier>,
+    release: Arc<tokio::sync::Barrier>,
+    outcome: tokio::sync::mpsc::UnboundedSender<CleanupTestOutcome>,
+    task: tokio::sync::mpsc::UnboundedSender<tokio::task::JoinHandle<()>>,
+}
+
 /// Provisional hard limit for active tunnels held by one Gateway process.
 pub const MAX_ACTIVE_TUNNEL_REGISTRY_CAPACITY: usize = 1_024;
 /// Upper bound for admission to a Gateway Yamux session.
@@ -146,6 +163,8 @@ pub struct ActiveTunnelRegistry {
     capacity: usize,
     entries: Arc<Mutex<HashMap<InstallationId, ActiveTunnelEntry>>>,
     next_entry_token: AtomicU64,
+    #[cfg(test)]
+    cleanup_test_gate: std::sync::Mutex<Option<Arc<CleanupTestGate>>>,
 }
 
 impl ActiveTunnelRegistry {
@@ -164,6 +183,8 @@ impl ActiveTunnelRegistry {
             capacity,
             entries: Arc::new(Mutex::new(HashMap::with_capacity(capacity))),
             next_entry_token: AtomicU64::new(1),
+            #[cfg(test)]
+            cleanup_test_gate: std::sync::Mutex::new(None),
         })
     }
 
@@ -267,20 +288,53 @@ impl ActiveTunnelRegistry {
         entries.insert(installation_id, ActiveTunnelEntry { token, state });
         let registry_entries = Arc::downgrade(&self.entries);
         let entry_state = Arc::downgrade(&entries.get(&installation_id).unwrap().state);
-        tokio::spawn(async move {
+        #[cfg(test)]
+        let cleanup_test_gate = self.cleanup_test_gate.lock().unwrap().clone();
+        #[cfg(test)]
+        let cleanup_task_observer = cleanup_test_gate.clone();
+        let cleanup_task = tokio::spawn(async move {
             observer.wait_terminated().await;
+            #[cfg(test)]
+            if let Some(gate) = &cleanup_test_gate {
+                gate.reached.wait().await;
+                gate.release.wait().await;
+            }
+            #[cfg(test)]
+            let mut cleanup_test_outcome = CleanupTestOutcome::RegistryWeakUnavailable;
             if let Some(entries) = registry_entries.upgrade() {
+                #[cfg(test)]
+                {
+                    cleanup_test_outcome = CleanupTestOutcome::EntryWeakUnavailable;
+                }
                 if let Some(entry_state) = entry_state.upgrade() {
+                    #[cfg(test)]
+                    {
+                        cleanup_test_outcome = CleanupTestOutcome::EntryIdentityMismatch;
+                    }
                     let mut entries = entries.lock().await;
                     if let Some(removed) =
                         remove_matching_entry(&mut entries, installation_id, &entry_state)
                     {
                         drop(entries);
                         drop(removed);
+                        #[cfg(test)]
+                        {
+                            cleanup_test_outcome = CleanupTestOutcome::EntryRemoved;
+                        }
                     }
                 }
             }
+            #[cfg(test)]
+            if let Some(gate) = cleanup_test_gate {
+                let _ = gate.outcome.send(cleanup_test_outcome);
+            }
         });
+        #[cfg(test)]
+        if let Some(gate) = cleanup_task_observer {
+            let _ = gate.task.send(cleanup_task);
+        }
+        #[cfg(not(test))]
+        drop(cleanup_task);
         Ok(handle)
     }
 
@@ -324,10 +378,318 @@ mod tests {
         KeyUsagePurpose,
     };
     use rustls::pki_types::CertificateDer;
-    use std::{future::Future, task::Poll, time::Duration};
-    use tokio::{net::TcpListener, time::timeout};
+    use std::{future::Future, sync::Arc, task::Poll, time::Duration};
+    use tokio::{net::TcpListener, sync::mpsc, time::timeout};
     use uuid::Uuid;
     use yamux::Mode;
+
+    mod abortable_tcp_proxy {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/common/abortable_tcp_proxy.rs"
+        ));
+    }
+
+    struct AuthenticatedSessionFactory {
+        installation: Uuid,
+        acceptor: Arc<crate::tls::AgentMtlsAcceptor>,
+        authorization: Arc<crate::installation_registry::InstallationRegistry>,
+        connector: tokio_rustls::TlsConnector,
+        fingerprint: crate::certificate_identity::CertificateFingerprint,
+    }
+
+    impl AuthenticatedSessionFactory {
+        fn new(installation: Uuid, tenant: Uuid, agent_name: &str) -> Self {
+            let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+            ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+            ca_params.key_usages = vec![
+                KeyUsagePurpose::DigitalSignature,
+                KeyUsagePurpose::KeyCertSign,
+            ];
+            let ca_key = KeyPair::generate().unwrap();
+            let ca = ca_params.self_signed(&ca_key).unwrap();
+            let issuer = Issuer::new(ca_params, ca_key);
+            let mut gateway_params = CertificateParams::new(vec!["localhost".into()]).unwrap();
+            gateway_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+            gateway_params
+                .extended_key_usages
+                .push(ExtendedKeyUsagePurpose::ServerAuth);
+            let gateway_key = KeyPair::generate().unwrap();
+            let gateway_cert = gateway_params.signed_by(&gateway_key, &issuer).unwrap();
+            let mut agent_params = CertificateParams::new(vec![agent_name.into()]).unwrap();
+            agent_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+            agent_params
+                .extended_key_usages
+                .push(ExtendedKeyUsagePurpose::ClientAuth);
+            let agent_key = KeyPair::generate().unwrap();
+            let agent_cert = agent_params.signed_by(&agent_key, &issuer).unwrap();
+            let fingerprint = crate::certificate_identity::CertificateFingerprint::from_der(
+                agent_cert.der().as_ref(),
+            );
+            let ca_der: CertificateDer<'static> = ca.der().clone();
+            let authorization = Arc::new(
+                crate::installation_registry::InstallationRegistry::new(vec![
+                    crate::installation_registry::InstallationRegistryEntryConfig::new(
+                        installation.to_string(),
+                        vec![tenant.to_string()],
+                        true,
+                        vec![fingerprint.to_hex()],
+                    ),
+                ])
+                .unwrap(),
+            );
+            let acceptor = Arc::new(
+                crate::tls::AgentMtlsAcceptor::new(
+                    vec![gateway_cert.der().clone(), ca_der.clone()],
+                    gateway_key.into(),
+                    crate::tls::trusted_roots([ca_der.clone()]).unwrap(),
+                )
+                .unwrap(),
+            );
+            let connector = tokio_rustls::TlsConnector::from(
+                crate::tls::agent_client_config(
+                    crate::tls::trusted_roots([ca_der]).unwrap(),
+                    vec![agent_cert.der().clone()],
+                    agent_key.into(),
+                )
+                .unwrap(),
+            );
+            Self {
+                installation,
+                acceptor,
+                authorization,
+                connector,
+                fingerprint,
+            }
+        }
+
+        async fn connect(
+            &self,
+            registration_path: &str,
+        ) -> (
+            AuthorizedGatewayYamuxSession,
+            crate::yamux_session::YamuxSession,
+            crate::yamux_session::YamuxSessionObserver,
+            crate::yamux_session::YamuxSessionObserver,
+            abortable_tcp_proxy::AbortableTcpProxy,
+        ) {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let target = listener.local_addr().unwrap();
+            let (proxy_addr, proxy) = abortable_tcp_proxy::AbortableTcpProxy::start(target).await;
+            let acceptor = self.acceptor.clone();
+            let authorization = self.authorization.clone();
+            let gateway_task = tokio::spawn(async move {
+                let (tcp, _) = listener.accept().await.unwrap();
+                crate::authenticated_registration::register_gateway_connection(
+                    tcp,
+                    &acceptor,
+                    &authorization,
+                )
+                .await
+                .unwrap()
+                .into_authorized_yamux_session()
+            });
+            let agent_ws = crate::authenticated_registration::register_agent_connection(
+                tokio::net::TcpStream::connect(proxy_addr).await.unwrap(),
+                &self.connector,
+                "localhost",
+                registration_path,
+                self.installation,
+            )
+            .await
+            .unwrap();
+            let gateway = gateway_task.await.unwrap();
+            let gateway_observer = gateway.observer();
+            let agent = crate::yamux_session::YamuxSession::new(
+                crate::ws_stream::WsByteStream::new(
+                    agent_ws,
+                    crate::ws_stream::DEFAULT_BUFFER_CAPACITY,
+                ),
+                Mode::Client,
+            );
+            let agent_observer = agent.observer();
+            (gateway, agent, gateway_observer, agent_observer, proxy)
+        }
+    }
+
+    fn cleanup_test_gate() -> (
+        Arc<CleanupTestGate>,
+        mpsc::UnboundedReceiver<CleanupTestOutcome>,
+        mpsc::UnboundedReceiver<tokio::task::JoinHandle<()>>,
+    ) {
+        let (outcome, receiver) = mpsc::unbounded_channel();
+        let (task, task_receiver) = mpsc::unbounded_channel();
+        (
+            Arc::new(CleanupTestGate {
+                reached: Arc::new(tokio::sync::Barrier::new(2)),
+                release: Arc::new(tokio::sync::Barrier::new(2)),
+                outcome,
+                task,
+            }),
+            receiver,
+            task_receiver,
+        )
+    }
+
+    async fn exchange_exact_payload(
+        handle: &ActiveTunnelHandle,
+        agent: &mut crate::yamux_session::YamuxSession,
+        request: &[u8],
+        response: &[u8],
+    ) {
+        let mut stream = handle.open_stream().await.unwrap();
+        stream.write_all(request).await.unwrap();
+        let mut remote = timeout(Duration::from_secs(3), agent.accept_stream())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut received = vec![0; request.len()];
+        remote.read_exact(&mut received).await.unwrap();
+        assert_eq!(received, request);
+        remote.write_all(response).await.unwrap();
+        let mut returned = vec![0; response.len()];
+        stream.read_exact(&mut returned).await.unwrap();
+        assert_eq!(returned, response);
+        stream.close().await.unwrap();
+        remote.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn reconnect_04_delayed_cleanup_cannot_remove_republished_session() {
+        timeout(Duration::from_secs(45), async {
+            let installation = Uuid::from_u128(0x11111111111141118111111111111111);
+            let tenant = Uuid::from_u128(0xaaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa);
+            let factory =
+                AuthenticatedSessionFactory::new(installation, tenant, "agent-reconnect-04");
+            let registry = ActiveTunnelRegistry::with_capacity(1).unwrap();
+
+            let (gate_1, mut outcome_1, mut cleanup_tasks_1) = cleanup_test_gate();
+            *registry.cleanup_test_gate.lock().unwrap() = Some(gate_1.clone());
+            let (authorized_1, _agent_1, mut gateway_observer_1, mut agent_observer_1, proxy_1) =
+                factory.connect("wss://localhost/reconnect-04-a1").await;
+            let handle_1 = registry.publish(authorized_1).await.unwrap();
+            let original_handle_1 = handle_1.clone();
+            let cleanup_task_1 = timeout(Duration::from_secs(3), cleanup_tasks_1.recv())
+                .await
+                .expect("A1 cleanup task handle was not recorded")
+                .expect("A1 cleanup task was not spawned");
+            assert_eq!(handle_1.certificate_fingerprint(), factory.fingerprint);
+
+            proxy_1.abort_and_wait().await;
+            timeout(Duration::from_secs(3), gateway_observer_1.wait_terminated())
+                .await
+                .expect("A1 Gateway Yamux driver did not terminate");
+            timeout(Duration::from_secs(3), agent_observer_1.wait_terminated())
+                .await
+                .expect("A1 Agent Yamux driver did not terminate");
+            timeout(Duration::from_secs(3), gate_1.reached.wait())
+                .await
+                .expect("A1 automatic cleanup did not reach the suspension gate");
+
+            assert!(registry.remove(&original_handle_1).await);
+            assert!(registry.lookup(installation).await.is_none());
+            *registry.cleanup_test_gate.lock().unwrap() = None;
+            let (authorized_2, mut agent_2, mut gateway_observer_2, mut agent_observer_2, proxy_2) =
+                factory.connect("wss://localhost/reconnect-04-a2").await;
+            let handle_2 = registry.publish(authorized_2).await.unwrap();
+            assert_eq!(handle_2.certificate_fingerprint(), factory.fingerprint);
+
+            gate_1.release.wait().await;
+            timeout(Duration::from_secs(3), cleanup_task_1)
+                .await
+                .expect("A1 automatic cleanup task did not finish")
+                .expect("A1 automatic cleanup task panicked");
+            let outcome = timeout(Duration::from_secs(3), outcome_1.recv())
+                .await
+                .expect("A1 automatic cleanup task did not complete")
+                .expect("A1 automatic cleanup task did not report its outcome");
+            assert_eq!(outcome, CleanupTestOutcome::EntryWeakUnavailable);
+            assert!(matches!(
+                original_handle_1.open_stream().await,
+                Err(ActiveTunnelRegistryError::TunnelUnavailable)
+            ));
+            let current_2 = registry.lookup(installation).await.unwrap();
+            assert_eq!(current_2.certificate_fingerprint(), factory.fingerprint);
+            exchange_exact_payload(
+                &current_2,
+                &mut agent_2,
+                b"reconnect-04-a2-request\0\x80\xff",
+                b"reconnect-04-a2-reply\0\x81\xfe",
+            )
+            .await;
+            assert!(registry.remove(&handle_2).await);
+            proxy_2.abort_and_wait().await;
+            timeout(Duration::from_secs(3), gateway_observer_2.wait_terminated())
+                .await
+                .expect("A2 Gateway Yamux driver did not terminate");
+            timeout(Duration::from_secs(3), agent_observer_2.wait_terminated())
+                .await
+                .expect("A2 Agent Yamux driver did not terminate");
+
+            let (gate_3, mut outcome_3, mut cleanup_tasks_3) = cleanup_test_gate();
+            *registry.cleanup_test_gate.lock().unwrap() = Some(gate_3.clone());
+            let (authorized_3, _agent_3, mut gateway_observer_3, mut agent_observer_3, proxy_3) =
+                factory.connect("wss://localhost/reconnect-04-a3").await;
+            let handle_3 = registry.publish(authorized_3).await.unwrap();
+            let retained_state_3 = handle_3.state.upgrade().unwrap();
+            let cleanup_task_3 = timeout(Duration::from_secs(3), cleanup_tasks_3.recv())
+                .await
+                .expect("A3 cleanup task handle was not recorded")
+                .expect("A3 cleanup task was not spawned");
+            proxy_3.abort_and_wait().await;
+            timeout(Duration::from_secs(3), gateway_observer_3.wait_terminated())
+                .await
+                .expect("A3 Gateway Yamux driver did not terminate");
+            timeout(Duration::from_secs(3), agent_observer_3.wait_terminated())
+                .await
+                .expect("A3 Agent Yamux driver did not terminate");
+            timeout(Duration::from_secs(3), gate_3.reached.wait())
+                .await
+                .expect("A3 automatic cleanup did not reach the suspension gate");
+
+            assert!(registry.remove(&handle_3).await);
+            *registry.cleanup_test_gate.lock().unwrap() = None;
+            let (authorized_4, mut agent_4, mut gateway_observer_4, mut agent_observer_4, proxy_4) =
+                factory.connect("wss://localhost/reconnect-04-a4").await;
+            let handle_4 = registry.publish(authorized_4).await.unwrap();
+            assert_eq!(handle_4.certificate_fingerprint(), factory.fingerprint);
+
+            gate_3.release.wait().await;
+            timeout(Duration::from_secs(3), cleanup_task_3)
+                .await
+                .expect("A3 automatic cleanup task did not finish")
+                .expect("A3 automatic cleanup task panicked");
+            let outcome = timeout(Duration::from_secs(3), outcome_3.recv())
+                .await
+                .expect("A3 automatic cleanup task did not complete")
+                .expect("A3 automatic cleanup task did not report its outcome");
+            assert_eq!(outcome, CleanupTestOutcome::EntryIdentityMismatch);
+            assert!(matches!(
+                handle_3.open_stream().await,
+                Err(ActiveTunnelRegistryError::TunnelInactive)
+            ));
+            let current_4 = registry.lookup(installation).await.unwrap();
+            assert_eq!(current_4.certificate_fingerprint(), factory.fingerprint);
+            exchange_exact_payload(
+                &current_4,
+                &mut agent_4,
+                b"reconnect-04-a4-request\0\x82\xfd",
+                b"reconnect-04-a4-reply\0\x83\xfc",
+            )
+            .await;
+            drop(retained_state_3);
+            assert!(registry.remove(&handle_4).await);
+            proxy_4.abort_and_wait().await;
+            timeout(Duration::from_secs(3), gateway_observer_4.wait_terminated())
+                .await
+                .expect("A4 Gateway Yamux driver did not terminate");
+            timeout(Duration::from_secs(3), agent_observer_4.wait_terminated())
+                .await
+                .expect("A4 Agent Yamux driver did not terminate");
+        })
+        .await
+        .expect("RECONNECT-04 delayed-cleanup fencing acceptance timed out");
+    }
 
     async fn authenticated_pair(
         installation: Uuid,

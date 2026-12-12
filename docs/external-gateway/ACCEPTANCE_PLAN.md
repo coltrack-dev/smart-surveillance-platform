@@ -355,3 +355,68 @@ AUTH-YAMUX-04 established a real registered mTLS session and opened all 64 appli
 Validation: `cargo fmt --all -- --check` PASS; `cargo check --locked --all-targets` PASS with the existing unused `h2` warning; `cargo test --locked` PASS: 12 unit tests, 84 integration tests and 5 compile-fail doctests passed (101 total, 0 failed); `git diff --check` PASS. An initial sandbox run reached 12/12 unit tests but all 7 mTLS registration tests failed at loopback bind with `PermissionDenied`; rerunning the full command with loopback permission passed. No regression failure remained.
 
 Cleanup evidence is scoped precisely: AUTH-YAMUX-04 directly observed termination of the Agent-side WebSocket pump tasks through `WsTaskObserver` and termination of both Yamux drivers through their observers. Gateway-side WebSocket pump cleanup follows from the driver dropping its owned byte stream, but was not independently observed with a Gateway pump observer. The existing resource/backpressure suite's dedicated task cleanup cases also passed in the full run.
+
+## Phase 4.2A.1.6a.3.2 — RECONNECT-01–03 acceptance
+
+- Test: `reconnect_01_to_03_physical_loss_cleanup_capacity_and_republication` in `tests/active_tunnel_registry.rs`.
+- `cargo fmt --all` — PASS; `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS; Cargo reported the existing unused `h2` dependency warning, and `h2` was left unchanged.
+- Focused RECONNECT test — PASS, 1/1. `cargo test --locked --test active_tunnel_registry -- --nocapture` — PASS, 12 passed, 0 failed.
+- Focused RECONNECT test repeated five additional times — PASS, 1/1 on each run (5/5).
+- `git diff --check` — PASS.
+- RECONNECT-01: after the abortable TCP proxy is physically disconnected, both Yamux observers report termination. The test waits until `registry.lookup(INSTALLATION)` returns `None` and asserts the entry is absent; no explicit `registry.remove` is called for the disconnected old session.
+- RECONNECT-02: the registry has capacity 1. Following automatic removal of the old session, publication of the replacement succeeds, demonstrating recovered capacity.
+- RECONNECT-03: the replacement uses the same installation ID and completes the existing mTLS/registration path. The new session exchanges exact binary request bytes `reconnected\0\x80\xfe` and reply bytes `reply\0\xff\x01`, verified with byte-for-byte equality.
+- All network activity was confined to loopback and executed with loopback permission. No production code, resource limits, deadlines, authentication checks, dependencies, or `h2` configuration were changed. The full regression suite was not run.
+
+## Phase 4.2A.1.6a.4 — RECONNECT-05–06 stale handles and installation isolation
+
+- RECONNECT-05 extends `reconnect_01_to_03_physical_loss_cleanup_capacity_and_republication`: the original published handle and a clone are retained across physical disconnection, automatic cleanup, and republication for the same installation.
+- Both stale handles reject `open_stream` with `TunnelInactive` or `TunnelUnavailable`; `registry.remove` returns `false` for each. Lookup continues to return the current entry, and the republished handle completes exact binary request/reply exchange.
+- RECONNECT-06 is covered by `reconnect_06_failure_of_one_installation_preserves_the_other`, using separate authenticated certificate fingerprints and a capacity-2 registry. Installation B exchanges exact binary payloads before A's disconnection, after A is automatically removed, and after a new mTLS-authenticated A session is published. B's registry lookup retains its fingerprint and B's existing handle remains operational at each checkpoint. The replacement A session also completes an exact bidirectional binary exchange.
+- Both RECONNECT tests — PASS, 2/2 in the focused run; the complete `active_tunnel_registry` integration suite — PASS, 13/13 after formatting.
+- Both RECONNECT tests repeated five additional times — PASS, 2/2 on each run (10/10 repeated test executions).
+- `cargo fmt --all` and `cargo fmt --all -- --check` — PASS; `cargo check --locked --all-targets` — PASS with the existing unused `h2` dependency warning; `git diff --check` — PASS. `h2` remains unchanged.
+- Loopback permission was used for all runtime integration runs. No production code, registry design, limits, deadlines, authentication boundaries, dependencies or full regression suite were changed/run.
+
+## Phase 4.2A.1.6a.5 — RECONNECT-04 delayed automatic cleanup fencing
+
+- Test: `active_tunnel_registry::tests::reconnect_04_delayed_cleanup_cannot_remove_republished_session` in `src/active_tunnel_registry.rs`.
+- The test-only gate is captured by the real cleanup task at publication and suspends it immediately after `observer.wait_terminated()` and before registry/entry `Weak` upgrades and `remove_matching_entry`. Two-party Tokio barriers signal arrival and release; the test receives and awaits each cleanup task's actual `JoinHandle` and checks its reported branch outcome.
+- Main scenario (A1 → A2): A1 is established through the real mTLS registration path and the existing `AbortableTcpProxy`; aborting the proxy directly terminates both Yamux drivers. Once the cleanup task is suspended, the test explicitly removes A1, publishes A2 through a new authenticated connection using the same trusted certificate/fingerprint, and releases the old task. Its observed result is `EntryWeakUnavailable`: A1's entry state has no remaining strong owner and the cleanup `Weak` cannot upgrade. The task completes, lookup returns A2, A2 exchanges exact binary request/reply bytes, its handle is removed normally, and both drivers terminate.
+- Additional identity-mismatch branch (A3 → A4): the test temporarily retains A3's private state `Arc`, then repeats physical disconnect, cleanup suspension, explicit removal and same-certificate republication. On release, the stale cleanup successfully upgrades its old entry `Weak`, reaches `remove_matching_entry`, and reports `EntryIdentityMismatch` against A4's current state. A4 remains findable and exchanges exact binary payloads; A3's invalidated handle cannot open a stream. A4 is removed normally and both drivers terminate.
+- `cargo test --locked --lib active_tunnel_registry::tests::reconnect_04_delayed_cleanup_cannot_remove_republished_session -- --nocapture` — PASS, 1/1; repeated five times — PASS, 1/1 each (5/5).
+- `cargo test --locked --test active_tunnel_registry -- --nocapture` — PASS, 13/13. `cargo test --locked --test http_forwarding -- --nocapture` — PASS, 14/14.
+- `cargo fmt --all` and `cargo fmt --all -- --check` — PASS; `cargo check --locked --all-targets` — PASS with the existing unused `h2` warning; `git diff --check` — PASS. `h2` remains unchanged.
+- Runtime networking used loopback permission only. The suspension hook, outcome reporting and task-handle observation are private `cfg(test)` instrumentation; production cleanup ownership, Weak/Arc fencing, limits, deadlines and public API are unchanged. Full regression was not run.
+
+## Phase 4.2A.1.6a.6 — Automatic tunnel cleanup and generation-fencing final acceptance
+
+**Status: PASS / CLOSED for the isolated prototype acceptance scope.** This checkpoint supersedes the earlier per-scenario notes that full regression had not yet run.
+
+### Lifecycle review
+
+- `publish` stores the authorized session in the map-owned `ActiveTunnelState`. The returned public handle and the detached cleanup task retain `Weak` references; the cleanup task also owns only a Yamux termination observer. It does not strongly own the registry map or entry/session.
+- When the Yamux driver reports termination, cleanup upgrades the weak map and entry references. Under the global map mutex it calls the synchronous `remove_matching_entry` transition, which requires both the same installation ID and `Arc::ptr_eq` with the original entry state. It invalidates/removes only that entry and drops the removed owner after unlocking.
+- The cleanup path performs no network operation, session open/close, or await while holding the global registry mutex. A still-live duplicate installation remains rejected; duplicate-concurrency acceptance passed. Capacity-one republication after automatic removal passed and demonstrated capacity recovery.
+- This `Arc` identity check is process-local stale-cleanup fencing. It is not a distributed generation number, does not coordinate multiple Gateway processes, and does not replace a future connection-generation protocol.
+- Authentication remains unchanged: only an mTLS-authenticated registration can produce the authorized Yamux session accepted by the registry. Installation identity and tenant context come from that authenticated session. Installation-isolation acceptance passed.
+
+### Runtime evidence and HTTP behavior
+
+- RECONNECT-01: physical loopback transport loss terminated both Yamux drivers; lookup observed automatic entry removal without explicit removal.
+- RECONNECT-02: capacity-one registry accepted a replacement after automatic cleanup.
+- RECONNECT-03: the same installation completed a new mTLS registration and exact bidirectional binary payload exchange.
+- RECONNECT-04: the real cleanup task was suspended by two-party barriers after `observer.wait_terminated()` and before weak-reference upgrades/conditional removal. The test awaited the cleanup task's actual `JoinHandle`. Ordinary removal produced `EntryWeakUnavailable`; a second pass retaining the old `Arc` through replacement produced `EntryIdentityMismatch`. The replacement stayed published and exchanged exact binary payloads in both cases.
+- RECONNECT-05: retained old handle and clone could not open streams and both removal attempts returned false; lookup and payload exchange through the replacement succeeded.
+- RECONNECT-06: with capacity 2, installation B exchanged exact binary payloads before A's disconnect, after A's automatic cleanup, and after A's authenticated republication. B's fingerprint and existing handle remained valid throughout.
+- HTTP runtime routing observed sanitized 502 when a selected disconnected handle could not open a stream, and 404 after automatic cleanup removed it from lookup. The healthy installation remained available. This acceptance covers abrupt loss detected by the Yamux driver; it does not establish silent-blackhole detection or cleanup timing when the transport has not reported termination.
+
+### Final validation
+
+- `cargo fmt --all -- --check` — PASS.
+- `cargo check --locked --all-targets` — PASS; the existing unused `h2` dependency warning remains and `h2` is unchanged.
+- `cargo test --locked` — PASS: **24 unit tests, 99 integration tests, 5 compile-fail doctests; 128 passed, 0 failed**. Integration breakdown: active tunnel registry 13, authenticated registration 7, authorized Yamux session 3, forwarding 3, HTTP forwarding 14, registration handshake 7, TLS transport 29, WebSocket stream 8, Yamux backpressure 9, Yamux basic 1, Yamux concurrent 5.
+- `git diff --check` — PASS. Loopback permission was used for the full runtime suite. No dependencies, limits, deadlines, production code behavior or `h2` settings were changed. No commit or push was made.
+
+Remaining limitations: no Agent automatic reconnect supervisor; no heartbeat; no silent network-blackhole detection; no distributed generation fencing; WAN and production deployment acceptance remain pending. Production HTTPS/browser ingress, end-user authorization, certificate lifecycle and operational controls also remain outside this prototype closure.

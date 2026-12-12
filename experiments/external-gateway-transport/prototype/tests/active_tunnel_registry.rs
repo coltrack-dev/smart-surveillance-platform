@@ -158,13 +158,15 @@ async fn active_tunnel_02_rejects_duplicate_without_changing_original_handle() {
         let fingerprint = CertificateFingerprint::from_der(agent_cert.der().as_ref());
         let ca_der: CertificateDer<'static> = ca.der().clone();
 
-        let authorization = std::sync::Arc::new(InstallationRegistry::new(vec![InstallationRegistryEntryConfig::new(
-            INSTALLATION.to_string(),
-            vec![TENANT.to_string()],
-            true,
-            vec![fingerprint.to_hex()],
-        )])
-        .unwrap());
+        let authorization = std::sync::Arc::new(
+            InstallationRegistry::new(vec![InstallationRegistryEntryConfig::new(
+                INSTALLATION.to_string(),
+                vec![TENANT.to_string()],
+                true,
+                vec![fingerprint.to_hex()],
+            )])
+            .unwrap(),
+        );
         let acceptor = AgentMtlsAcceptor::new(
             vec![gateway_cert.der().clone(), ca_der.clone()],
             gateway_key.into(),
@@ -491,13 +493,15 @@ async fn active_tunnel_04_published_handle_exchanges_binary_stream_data() {
         let agent_cert = agent_params.signed_by(&agent_key, &issuer).unwrap();
         let fingerprint = CertificateFingerprint::from_der(agent_cert.der().as_ref());
         let ca_der: CertificateDer<'static> = ca.der().clone();
-        let authorization = std::sync::Arc::new(InstallationRegistry::new(vec![InstallationRegistryEntryConfig::new(
-            INSTALLATION.to_string(),
-            vec![TENANT.to_string()],
-            true,
-            vec![fingerprint.to_hex()],
-        )])
-        .unwrap());
+        let authorization = std::sync::Arc::new(
+            InstallationRegistry::new(vec![InstallationRegistryEntryConfig::new(
+                INSTALLATION.to_string(),
+                vec![TENANT.to_string()],
+                true,
+                vec![fingerprint.to_hex()],
+            )])
+            .unwrap(),
+        );
         let acceptor = AgentMtlsAcceptor::new(
             vec![gateway_cert.der().clone(), ca_der.clone()],
             gateway_key.into(),
@@ -949,13 +953,15 @@ async fn active_tunnel_07_republication_is_protected_from_stale_handles() {
         let agent_cert = agent_params.signed_by(&agent_key, &issuer).unwrap();
         let fingerprint = CertificateFingerprint::from_der(agent_cert.der().as_ref());
         let ca_der: CertificateDer<'static> = ca.der().clone();
-        let authorization = std::sync::Arc::new(InstallationRegistry::new(vec![InstallationRegistryEntryConfig::new(
-            INSTALLATION.to_string(),
-            vec![TENANT.to_string()],
-            true,
-            vec![fingerprint.to_hex()],
-        )])
-        .unwrap());
+        let authorization = std::sync::Arc::new(
+            InstallationRegistry::new(vec![InstallationRegistryEntryConfig::new(
+                INSTALLATION.to_string(),
+                vec![TENANT.to_string()],
+                true,
+                vec![fingerprint.to_hex()],
+            )])
+            .unwrap(),
+        );
         let acceptor = AgentMtlsAcceptor::new(
             vec![gateway_cert.der().clone(), ca_der.clone()],
             gateway_key.into(),
@@ -1671,6 +1677,29 @@ async fn active_tunnel_10a_concurrent_open_and_removal_lifecycle() {
     .expect("ACTIVE-TUNNEL-10A timed out");
 }
 
+async fn assert_reconnect_payload(
+    handle: &external_gateway_transport_prototype::active_tunnel_registry::ActiveTunnelHandle,
+    agent: &mut YamuxSession,
+    request: &[u8],
+    response: &[u8],
+) {
+    let mut stream = handle.open_stream().await.unwrap();
+    stream.write_all(request).await.unwrap();
+    let mut remote = timeout(Duration::from_secs(3), agent.accept_stream())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut received = vec![0; request.len()];
+    remote.read_exact(&mut received).await.unwrap();
+    assert_eq!(received, request);
+    remote.write_all(response).await.unwrap();
+    let mut returned = vec![0; response.len()];
+    stream.read_exact(&mut returned).await.unwrap();
+    assert_eq!(returned, response);
+    stream.close().await.unwrap();
+    remote.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn reconnect_01_to_03_physical_loss_cleanup_capacity_and_republication() {
     use common::abortable_tcp_proxy::AbortableTcpProxy;
@@ -1700,19 +1729,23 @@ async fn reconnect_01_to_03_physical_loss_cleanup_capacity_and_republication() {
         let agent_cert = agent_params.signed_by(&agent_key, &issuer).unwrap();
         let fingerprint = CertificateFingerprint::from_der(agent_cert.der().as_ref());
         let ca_der: CertificateDer<'static> = ca.der().clone();
-        let authorization = InstallationRegistry::new(vec![InstallationRegistryEntryConfig::new(
-            INSTALLATION.to_string(),
-            vec![TENANT.to_string()],
-            true,
-            vec![fingerprint.to_hex()],
-        )])
-        .unwrap();
-        let acceptor = AgentMtlsAcceptor::new(
-            vec![gateway_cert.der().clone(), ca_der.clone()],
-            gateway_key.into(),
-            trusted_roots([ca_der.clone()]).unwrap(),
-        )
-        .unwrap();
+        let authorization = std::sync::Arc::new(
+            InstallationRegistry::new(vec![InstallationRegistryEntryConfig::new(
+                INSTALLATION.to_string(),
+                vec![TENANT.to_string()],
+                true,
+                vec![fingerprint.to_hex()],
+            )])
+            .unwrap(),
+        );
+        let acceptor = std::sync::Arc::new(
+            AgentMtlsAcceptor::new(
+                vec![gateway_cert.der().clone(), ca_der.clone()],
+                gateway_key.into(),
+                trusted_roots([ca_der.clone()]).unwrap(),
+            )
+            .unwrap(),
+        );
         let connector = tokio_rustls::TlsConnector::from(
             agent_client_config(
                 trusted_roots([ca_der]).unwrap(),
@@ -1723,42 +1756,46 @@ async fn reconnect_01_to_03_physical_loss_cleanup_capacity_and_republication() {
         );
         let registry = ActiveTunnelRegistry::with_capacity(1).unwrap();
 
-        let establish = |acceptor: &AgentMtlsAcceptor,
+        let establish = |acceptor: &std::sync::Arc<AgentMtlsAcceptor>,
                          connector: &tokio_rustls::TlsConnector,
-                         path: &'static str| async move {
+                         path: &'static str| {
             let acceptor = acceptor.clone();
-            let connector = connector.clone();
+            let connector = (*connector).clone();
             let authorization = authorization.clone();
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let target = listener.local_addr().unwrap();
-            let (proxy_addr, proxy) = AbortableTcpProxy::start(target).await;
-            let gateway_task = tokio::spawn(async move {
-                let (tcp, _) = listener.accept().await.unwrap();
-                register_gateway_connection(tcp, &acceptor, &authorization)
-                    .await
-                    .unwrap()
-                    .into_authorized_yamux_session()
-            });
-            let ws = register_agent_connection(
-                tokio::net::TcpStream::connect(proxy_addr).await.unwrap(),
-                &connector,
-                "localhost",
-                path,
-                INSTALLATION,
-            )
-            .await
-            .unwrap();
-            let gateway = gateway_task.await.unwrap();
-            let gateway_observer = gateway.observer();
-            let agent =
-                YamuxSession::new(WsByteStream::new(ws, DEFAULT_BUFFER_CAPACITY), Mode::Client);
-            let agent_observer = agent.observer();
-            let handle = registry.publish(gateway).await.unwrap();
-            (handle, agent, gateway_observer, agent_observer, proxy)
+            let registry = &registry;
+            async move {
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let target = listener.local_addr().unwrap();
+                let (proxy_addr, proxy) = AbortableTcpProxy::start(target).await;
+                let gateway_task = tokio::spawn(async move {
+                    let (tcp, _) = listener.accept().await.unwrap();
+                    register_gateway_connection(tcp, &acceptor, &authorization)
+                        .await
+                        .unwrap()
+                        .into_authorized_yamux_session()
+                });
+                let ws = register_agent_connection(
+                    tokio::net::TcpStream::connect(proxy_addr).await.unwrap(),
+                    &connector,
+                    "localhost",
+                    path,
+                    INSTALLATION,
+                )
+                .await
+                .unwrap();
+                let gateway = gateway_task.await.unwrap();
+                let gateway_observer = gateway.observer();
+                let agent =
+                    YamuxSession::new(WsByteStream::new(ws, DEFAULT_BUFFER_CAPACITY), Mode::Client);
+                let agent_observer = agent.observer();
+                let handle = registry.publish(gateway).await.unwrap();
+                (handle, agent, gateway_observer, agent_observer, proxy)
+            }
         };
 
         let (old, mut old_agent, mut old_gateway_observer, mut old_agent_observer, old_proxy) =
             establish(&acceptor, &connector, "wss://localhost/reconnect-old").await;
+        let old_clone = old.clone();
         let mut first = old.open_stream().await.unwrap();
         first.write_all(b"before-loss\0\xff").await.unwrap();
         let mut peer = timeout(Duration::from_secs(3), old_agent.accept_stream())
@@ -1790,7 +1827,20 @@ async fn reconnect_01_to_03_physical_loss_cleanup_capacity_and_republication() {
 
         let (new, mut new_agent, mut new_gateway_observer, mut new_agent_observer, _proxy) =
             establish(&acceptor, &connector, "wss://localhost/reconnect-new").await;
-        let mut stream = new.open_stream().await.unwrap();
+        for stale in [&old, &old_clone] {
+            assert!(matches!(
+                stale.open_stream().await,
+                Err(ActiveTunnelRegistryError::TunnelInactive
+                    | ActiveTunnelRegistryError::TunnelUnavailable)
+            ));
+            assert!(!registry.remove(stale).await);
+        }
+        let current = registry.lookup(INSTALLATION).await.unwrap();
+        assert_eq!(
+            current.installation().installation_id().as_uuid(),
+            INSTALLATION
+        );
+        let mut stream = current.open_stream().await.unwrap();
         stream.write_all(b"reconnected\0\x80\xfe").await.unwrap();
         let mut remote = timeout(Duration::from_secs(3), new_agent.accept_stream())
             .await
@@ -1818,6 +1868,251 @@ async fn reconnect_01_to_03_physical_loss_cleanup_capacity_and_republication() {
     })
     .await
     .expect("RECONNECT-01–03 acceptance timed out");
+}
+
+#[tokio::test]
+async fn reconnect_06_failure_of_one_installation_preserves_the_other() {
+    use common::abortable_tcp_proxy::AbortableTcpProxy;
+    timeout(Duration::from_secs(30), async {
+        let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+        ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        ca_params.key_usages = vec![
+            KeyUsagePurpose::DigitalSignature,
+            KeyUsagePurpose::KeyCertSign,
+        ];
+        let ca_key = KeyPair::generate().unwrap();
+        let ca = ca_params.self_signed(&ca_key).unwrap();
+        let issuer = Issuer::new(ca_params, ca_key);
+        let mut gateway_params = CertificateParams::new(vec!["localhost".into()]).unwrap();
+        gateway_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        gateway_params
+            .extended_key_usages
+            .push(ExtendedKeyUsagePurpose::ServerAuth);
+        let gateway_key = KeyPair::generate().unwrap();
+        let gateway_cert = gateway_params.signed_by(&gateway_key, &issuer).unwrap();
+        let make_agent = |name: &str| {
+            let mut params = CertificateParams::new(vec![name.into()]).unwrap();
+            params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+            params
+                .extended_key_usages
+                .push(ExtendedKeyUsagePurpose::ClientAuth);
+            let key = KeyPair::generate().unwrap();
+            (params.signed_by(&key, &issuer).unwrap(), key)
+        };
+        let (cert_a, key_a) = make_agent("reconnect-agent-a");
+        let (cert_b, key_b) = make_agent("reconnect-agent-b");
+        let fingerprint_a = CertificateFingerprint::from_der(cert_a.der().as_ref());
+        let fingerprint_b = CertificateFingerprint::from_der(cert_b.der().as_ref());
+        let ca_der: CertificateDer<'static> = ca.der().clone();
+        let authorization = std::sync::Arc::new(
+            InstallationRegistry::new(vec![
+                InstallationRegistryEntryConfig::new(
+                    INSTALLATION.to_string(),
+                    vec![TENANT.to_string()],
+                    true,
+                    vec![fingerprint_a.to_hex()],
+                ),
+                InstallationRegistryEntryConfig::new(
+                    INSTALLATION_B.to_string(),
+                    vec![TENANT_B.to_string()],
+                    true,
+                    vec![fingerprint_b.to_hex()],
+                ),
+            ])
+            .unwrap(),
+        );
+        let acceptor = std::sync::Arc::new(
+            AgentMtlsAcceptor::new(
+                vec![gateway_cert.der().clone(), ca_der.clone()],
+                gateway_key.into(),
+                trusted_roots([ca_der.clone()]).unwrap(),
+            )
+            .unwrap(),
+        );
+        let connector_a = tokio_rustls::TlsConnector::from(
+            agent_client_config(
+                trusted_roots([ca_der.clone()]).unwrap(),
+                vec![cert_a.der().clone()],
+                key_a.into(),
+            )
+            .unwrap(),
+        );
+        let connector_b = tokio_rustls::TlsConnector::from(
+            agent_client_config(
+                trusted_roots([ca_der]).unwrap(),
+                vec![cert_b.der().clone()],
+                key_b.into(),
+            )
+            .unwrap(),
+        );
+        let registry = std::sync::Arc::new(ActiveTunnelRegistry::with_capacity(2).unwrap());
+
+        let establish = |registry: &std::sync::Arc<ActiveTunnelRegistry>,
+                         connector: &tokio_rustls::TlsConnector,
+                         installation: Uuid,
+                         path: &'static str| {
+            let registry = registry.clone();
+            let acceptor = acceptor.clone();
+            let authorization = authorization.clone();
+            let connector = (*connector).clone();
+            async move {
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let target = listener.local_addr().unwrap();
+                let (proxy_addr, proxy) = AbortableTcpProxy::start(target).await;
+                let gateway_task = tokio::spawn(async move {
+                    let (tcp, _) = listener.accept().await.unwrap();
+                    register_gateway_connection(tcp, &acceptor, &authorization)
+                        .await
+                        .unwrap()
+                        .into_authorized_yamux_session()
+                });
+                let ws = register_agent_connection(
+                    tokio::net::TcpStream::connect(proxy_addr).await.unwrap(),
+                    &connector,
+                    "localhost",
+                    path,
+                    installation,
+                )
+                .await
+                .unwrap();
+                let gateway = gateway_task.await.unwrap();
+                let gateway_observer = gateway.observer();
+                let agent =
+                    YamuxSession::new(WsByteStream::new(ws, DEFAULT_BUFFER_CAPACITY), Mode::Client);
+                let agent_observer = agent.observer();
+                let handle = registry.publish(gateway).await.unwrap();
+                (handle, agent, gateway_observer, agent_observer, proxy)
+            }
+        };
+
+        let (handle_b, mut agent_b, mut gateway_b_observer, mut agent_b_observer, proxy_b) =
+            establish(
+                &registry,
+                &connector_b,
+                INSTALLATION_B,
+                "wss://localhost/reconnect-06-b",
+            )
+            .await;
+        let (old_a, mut agent_a, mut gateway_a_observer, mut agent_a_observer, proxy_a) =
+            establish(
+                &registry,
+                &connector_a,
+                INSTALLATION,
+                "wss://localhost/reconnect-06-a-old",
+            )
+            .await;
+        assert_eq!(registry.capacity(), 2);
+        assert_eq!(
+            registry
+                .lookup(INSTALLATION_B)
+                .await
+                .unwrap()
+                .certificate_fingerprint(),
+            fingerprint_b
+        );
+        assert_reconnect_payload(
+            &handle_b,
+            &mut agent_b,
+            b"B-before-A-loss\0\x81\xfe",
+            b"B-before-A-loss-reply\0\x90\xfd",
+        )
+        .await;
+        assert_reconnect_payload(
+            &old_a,
+            &mut agent_a,
+            b"A-before-loss\0\x80",
+            b"A-before-loss-reply\0\xff",
+        )
+        .await;
+
+        proxy_a.abort_and_wait().await;
+        timeout(Duration::from_secs(3), gateway_a_observer.wait_terminated())
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(3), agent_a_observer.wait_terminated())
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(3), async {
+            while registry.lookup(INSTALLATION).await.is_some() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("automatic cleanup did not remove installation A");
+        assert!(registry.lookup(INSTALLATION).await.is_none());
+        let current_b = registry.lookup(INSTALLATION_B).await.unwrap();
+        assert_eq!(current_b.certificate_fingerprint(), fingerprint_b);
+        assert_reconnect_payload(
+            &handle_b,
+            &mut agent_b,
+            b"B-after-A-cleanup\0\x82\xfc",
+            b"B-after-A-cleanup-reply\0\x91\xfb",
+        )
+        .await;
+
+        let (
+            new_a,
+            mut new_agent_a,
+            mut new_gateway_a_observer,
+            mut new_agent_a_observer,
+            proxy_new_a,
+        ) = establish(
+            &registry,
+            &connector_a,
+            INSTALLATION,
+            "wss://localhost/reconnect-06-a-new",
+        )
+        .await;
+        let current_b = registry.lookup(INSTALLATION_B).await.unwrap();
+        assert_eq!(current_b.certificate_fingerprint(), fingerprint_b);
+        assert_eq!(
+            registry
+                .lookup(INSTALLATION)
+                .await
+                .unwrap()
+                .certificate_fingerprint(),
+            fingerprint_a
+        );
+        assert_reconnect_payload(
+            &handle_b,
+            &mut agent_b,
+            b"B-after-A-republish\0\x83\xfb",
+            b"B-after-A-republish-reply\0\x92\xfa",
+        )
+        .await;
+        assert_reconnect_payload(
+            &new_a,
+            &mut new_agent_a,
+            b"A-after-republish\0\x84\xfa",
+            b"A-after-republish-reply\0\x93\xf9",
+        )
+        .await;
+
+        assert!(registry.remove(&new_a).await);
+        assert!(registry.remove(&handle_b).await);
+        proxy_new_a.abort_and_wait().await;
+        proxy_b.abort_and_wait().await;
+        timeout(
+            Duration::from_secs(3),
+            new_gateway_a_observer.wait_terminated(),
+        )
+        .await
+        .unwrap();
+        timeout(
+            Duration::from_secs(3),
+            new_agent_a_observer.wait_terminated(),
+        )
+        .await
+        .unwrap();
+        timeout(Duration::from_secs(3), gateway_b_observer.wait_terminated())
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(3), agent_b_observer.wait_terminated())
+            .await
+            .unwrap();
+    })
+    .await
+    .expect("RECONNECT-06 installation isolation acceptance timed out");
 }
 
 #[tokio::test]
