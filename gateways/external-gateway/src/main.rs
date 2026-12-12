@@ -40,6 +40,7 @@ fn config(
     let text = String::from_utf8(bytes)?;
     let mut values = HashMap::new();
     let mut installations = Vec::new();
+    let mut registry_mode = None;
     for line in text
         .lines()
         .map(str::trim)
@@ -50,17 +51,28 @@ fn config(
             let fields: Vec<_> = value.split('|').map(str::trim).collect();
             ensure!(
                 fields.len() == 3 && fields.iter().all(|field| !field.is_empty()),
-                "installation must be UUID|TENANT_UUID|FINGERPRINT[,FINGERPRINT...]"
+                "installation must be UUID|TENANT_UUID[,TENANT_UUID...]|FINGERPRINT[,FINGERPRINT...]"
             );
             installations.push(InstallationRegistryEntryConfig::new(
                 fields[0],
-                vec![fields[1].to_owned()],
+                fields[1]
+                    .split(',')
+                    .map(|tenant| tenant.trim().to_owned())
+                    .collect(),
                 true,
                 fields[2]
                     .split(',')
                     .map(|fingerprint| fingerprint.trim().to_owned())
                     .collect(),
             ));
+            continue;
+        }
+        if key.trim() == "registry_mode" {
+            ensure!(
+                registry_mode.replace(value.trim().to_owned()).is_none(),
+                "duplicate registry_mode"
+            );
+            ensure!(value.trim() == "explicit", "registry_mode must be explicit");
             continue;
         }
         ensure!(
@@ -78,6 +90,7 @@ fn config(
         "server_key",
         "agent_ca",
         "installation",
+        "registry_mode",
         "installation_id",
         "tenant_id",
         "authorized_fingerprints",
@@ -93,6 +106,13 @@ fn config(
         installations.is_empty() || !values.contains_key("installation_id"),
         "do not mix installation entries and legacy installation_id settings"
     );
+    ensure!(
+        registry_mode.as_deref() != Some("explicit") || !values.contains_key("installation_id"),
+        "explicit registry mode cannot be mixed with legacy installation settings"
+    );
+    if let Some(mode) = registry_mode {
+        values.insert("registry_mode".to_owned(), mode);
+    }
     Ok((values, installations))
 }
 
@@ -124,7 +144,7 @@ async fn main() -> Result<()> {
         load_private_key(required(&c, "server_key")?)?,
         trusted_roots(load_certificate_chain(required(&c, "agent_ca")?)?)?,
     )?);
-    if installations.is_empty() {
+    if installations.is_empty() && c.get("registry_mode").map(String::as_str) != Some("explicit") {
         installations.push(InstallationRegistryEntryConfig::new(
             required(&c, "installation_id")?,
             vec![required(&c, "tenant_id")?],
@@ -255,6 +275,43 @@ mod tests {
         assert_eq!(entries.len(), 2);
         std::fs::write(&path, "unknown=value\n").unwrap();
         assert!(config(&path).is_err());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn explicit_empty_registry_does_not_fall_back_to_legacy_identity() {
+        let path = std::env::temp_dir().join(format!(
+            "gateway-explicit-config-{}.conf",
+            std::process::id()
+        ));
+        std::fs::write(&path, "registry_mode=explicit\n").unwrap();
+        let (values, entries) = config(&path).unwrap();
+        assert_eq!(
+            values.get("registry_mode").map(String::as_str),
+            Some("explicit")
+        );
+        assert!(entries.is_empty());
+        std::fs::write(&path, "registry_mode=explicit\ninstallation=11111111-1111-4111-8111-111111111111|22222222-2222-4222-8222-222222222222,33333333-3333-4333-8333-333333333333|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n").unwrap();
+        let (_, entries) = config(&path).unwrap();
+        assert_eq!(entries[0].tenant_ids.len(), 2);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn checked_in_example_uses_valid_explicit_multi_tenant_registry() {
+        let path = std::env::temp_dir().join(format!(
+            "gateway-example-config-{}.conf",
+            std::process::id()
+        ));
+        std::fs::write(&path, include_str!("../example.conf")).unwrap();
+        let (values, entries) = config(&path).unwrap();
+        assert_eq!(
+            values.get("registry_mode").map(String::as_str),
+            Some("explicit")
+        );
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].tenant_ids.len(), 2);
+        assert!(InstallationRegistry::new(entries).is_ok());
         let _ = std::fs::remove_file(path);
     }
 }

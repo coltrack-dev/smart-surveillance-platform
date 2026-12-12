@@ -1,0 +1,10 @@
+/state/
+/agent-ca/
+/requests/
+/issued/
+/target/
+*.conf
+*.key
+*.csr
+*.crt
+*.pem

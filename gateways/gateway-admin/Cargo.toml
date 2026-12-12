@@ -1,0 +1,10 @@
+[package]
+name = "gateway-admin"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+anyhow = "1"
+gateway-transport-core = { path = "../gateway-transport-core" }
+uuid = { version = "1", features = ["v4"] }
