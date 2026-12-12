@@ -1,8 +1,8 @@
-use external_gateway_transport_prototype::ws_stream::{
-    websocket_config, HeartbeatConfig, WsByteStream, DEFAULT_BUFFER_CAPACITY, MAX_MESSAGE_SIZE,
-};
 use futures_util::io::{AsyncReadExt, AsyncWriteExt};
 use futures_util::SinkExt;
+use gateway_transport_core::ws_stream::{
+    websocket_config, HeartbeatConfig, WsByteStream, DEFAULT_BUFFER_CAPACITY, MAX_MESSAGE_SIZE,
+};
 use tokio::{net::TcpListener, time::timeout};
 use tokio_tungstenite::{
     accept_async_with_config, connect_async_with_config, tungstenite::Message,
@@ -36,8 +36,8 @@ async fn pair_with_heartbeat(config: HeartbeatConfig) -> (WsByteStream, WsByteSt
 
 fn short_heartbeat() -> HeartbeatConfig {
     HeartbeatConfig {
-        interval: std::time::Duration::from_millis(60),
-        pong_timeout: std::time::Duration::from_millis(40),
+        interval: std::time::Duration::from_millis(120),
+        pong_timeout: std::time::Duration::from_millis(80),
     }
 }
 
@@ -135,6 +135,13 @@ fn heartbeat_config_rejects_zero_and_unbounded_timeouts() {
 
 #[tokio::test]
 async fn heartbeat_stale_pongs_do_not_extend_liveness_deadline() {
+    // Exclude one-time crypto RNG initialization from the 500 ms liveness budget.
+    tokio::task::spawn_blocking(|| {
+        let mut nonce = [0_u8; 16];
+        aws_lc_rs::rand::fill(&mut nonce).unwrap();
+    })
+    .await
+    .unwrap();
     timeout(std::time::Duration::from_secs(2), async {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();

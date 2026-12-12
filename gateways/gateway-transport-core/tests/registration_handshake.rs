@@ -1,11 +1,11 @@
-use external_gateway_transport_prototype::{
+use futures_util::{SinkExt, StreamExt};
+use gateway_transport_core::{
     registration_codec::{
         encode_acknowledgement, encode_registration_request, RegistrationRequest,
     },
     registration_handshake::{register_agent, register_gateway, RegistrationHandshakeError},
     ws_stream::websocket_config,
 };
-use futures_util::{SinkExt, StreamExt};
 use std::time::Duration;
 use tokio::{net::TcpListener, time::timeout};
 use tokio_tungstenite::{

@@ -2,7 +2,8 @@ mod common;
 
 use bytes::Bytes;
 use common::abortable_tcp_proxy::AbortableTcpProxy;
-use external_gateway_transport_prototype::{
+use futures_util::StreamExt;
+use gateway_transport_core::{
     active_tunnel_registry::{ActiveTunnelHandle, ActiveTunnelRegistry},
     authenticated_registration::{
         register_agent_connection, register_gateway_connection, AuthorizedGatewayYamuxSession,
@@ -14,7 +15,6 @@ use external_gateway_transport_prototype::{
     ws_stream::{websocket_config, WsByteStream, WsTaskObserver, DEFAULT_BUFFER_CAPACITY},
     yamux_session::{YamuxSession, YamuxSessionObserver, MAX_CONCURRENT_STREAMS},
 };
-use futures_util::StreamExt;
 use http::{Request, StatusCode};
 use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, StreamBody};
 use hyper::{
@@ -456,7 +456,7 @@ async fn authenticated_route_sessions(
         let agent_key = KeyPair::generate().unwrap();
         let agent_cert = agent_params.signed_by(&agent_key, &issuer).unwrap();
         let fingerprint =
-            external_gateway_transport_prototype::certificate_identity::CertificateFingerprint::from_der(
+            gateway_transport_core::certificate_identity::CertificateFingerprint::from_der(
                 agent_cert.der().as_ref(),
             );
         let tenant = Uuid::from_u128(0xaaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa + index as u128);

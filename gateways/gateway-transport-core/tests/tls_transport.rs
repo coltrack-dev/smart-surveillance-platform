@@ -1,5 +1,6 @@
 use bytes::Bytes;
-use external_gateway_transport_prototype::{
+use futures_util::io::{AsyncReadExt as FuturesReadExt, AsyncWriteExt as FuturesWriteExt};
+use gateway_transport_core::{
     certificate_identity::{AuthenticatedAgentIdentity, CertificateFingerprint},
     forwarding::TcpForwarder,
     http_gateway::HttpGateway,
@@ -15,7 +16,6 @@ use external_gateway_transport_prototype::{
     ws_stream::{websocket_config, WsByteStream, DEFAULT_BUFFER_CAPACITY},
     yamux_session::YamuxSession,
 };
-use futures_util::io::{AsyncReadExt as FuturesReadExt, AsyncWriteExt as FuturesWriteExt};
 use http::Request;
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
@@ -920,7 +920,7 @@ async fn tls_16_certificate_private_key_mismatch_is_rejected_at_configuration() 
     );
     assert!(client_config.is_err(), "mismatched Agent key was accepted");
 
-    let server_config = external_gateway_transport_prototype::tls::server_only_config(
+    let server_config = gateway_transport_core::tls::server_only_config(
         load_certificate_chain(&identity.certificate_path).unwrap(),
         load_private_key(&other_identity.private_key_path).unwrap(),
     );

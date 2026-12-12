@@ -1,10 +1,10 @@
-use external_gateway_transport_prototype::{
+use futures_util::io::{AsyncReadExt, AsyncWriteExt};
+use futures_util::{stream::FuturesUnordered, StreamExt};
+use gateway_transport_core::{
     forwarding::{ForwardResult, TcpForwarder},
     ws_stream::{websocket_config, WsByteStream, DEFAULT_BUFFER_CAPACITY},
     yamux_session::YamuxSession,
 };
-use futures_util::io::{AsyncReadExt, AsyncWriteExt};
-use futures_util::{stream::FuturesUnordered, StreamExt};
 use std::{net::SocketAddr, time::Duration};
 use tokio::{net::TcpListener, sync::mpsc};
 use tokio_tungstenite::{accept_async_with_config, connect_async_with_config};

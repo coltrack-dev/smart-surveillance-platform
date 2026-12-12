@@ -1,8 +1,6 @@
-use external_gateway_transport_prototype::ws_stream::{
-    websocket_config, WsByteStream, DEFAULT_BUFFER_CAPACITY,
-};
-use external_gateway_transport_prototype::yamux_session::YamuxSession;
 use futures_util::io::{AsyncReadExt, AsyncWriteExt};
+use gateway_transport_core::ws_stream::{websocket_config, WsByteStream, DEFAULT_BUFFER_CAPACITY};
+use gateway_transport_core::yamux_session::YamuxSession;
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio_tungstenite::{accept_async_with_config, connect_async_with_config};

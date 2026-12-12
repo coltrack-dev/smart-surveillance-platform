@@ -136,6 +136,22 @@ impl Drop for PumpCompletionGuard {
     }
 }
 
+fn handle_pong(
+    data: &[u8],
+    reader_outstanding: &mut watch::Receiver<Option<[u8; 16]>>,
+    matching_pong: &watch::Sender<Option<[u8; 16]>>,
+    heartbeat_stats: &watch::Sender<HeartbeatStats>,
+) {
+    let outstanding = *reader_outstanding.borrow_and_update();
+    let matched = outstanding.is_some_and(|expected| data == expected);
+    if let Some(expected) = outstanding {
+        if matched {
+            matching_pong.send_replace(Some(expected));
+            heartbeat_stats.send_modify(|stats| stats.matching_pongs_received += 1);
+        }
+    }
+}
+
 impl WsByteStream {
     /// Adapt a WebSocket using bounded buffers and the default heartbeat.
     pub fn new<S>(websocket: WebSocketStream<S>, capacity: usize) -> Self
@@ -175,47 +191,82 @@ impl WsByteStream {
             let _completion = PumpCompletionGuard(reader_completion);
             let mut reader_stop = reader_stop;
             let mut reader_outstanding = reader_outstanding;
+            let mut pending_binary = None;
             loop {
-                let message = tokio::select! {
-                    changed = reader_stop.changed() => {
-                        if changed.is_err() || *reader_stop.borrow_and_update() { break; }
-                        continue;
+                let message = if let Some(data) = pending_binary.take() {
+                    Some(Ok(Message::Binary(data)))
+                } else {
+                    tokio::select! {
+                        changed = reader_stop.changed() => {
+                            if changed.is_err() || *reader_stop.borrow_and_update() {
+                                break;
+                            }
+                            continue;
+                        }
+                        message = ws_source.next() => message,
                     }
-                    message = ws_source.next() => message,
                 };
                 match message {
                     Some(Ok(Message::Binary(data))) => {
                         if data.len() > MAX_MESSAGE_SIZE {
                             break;
                         }
-                        // A stalled Yamux consumer cannot park this owned task forever.
-                        if tokio::time::timeout(
+                        // Keep reading WebSocket control frames while this bounded
+                        // application write waits for duplex-buffer capacity. Retain
+                        // at most one following binary message to preserve wire order.
+                        let write = tokio::time::timeout(
                             heartbeat.pong_timeout,
                             tokio_io::AsyncWriteExt::write_all(&mut pump_write, &data),
-                        )
-                        .await
-                        .map_or(true, |result| result.is_err())
-                        {
-                            break;
+                        );
+                        tokio::pin!(write);
+                        let mut write_result = None;
+                        loop {
+                            tokio::select! {
+                                biased;
+                                result = &mut write => {
+                                    write_result = Some(result);
+                                    break;
+                                }
+                                changed = reader_stop.changed() => {
+                                    if changed.is_err() || *reader_stop.borrow_and_update() {
+                                        break;
+                                    }
+                                }
+                                message = ws_source.next(), if pending_binary.is_none() => {
+                                    match message {
+                                        Some(Ok(Message::Ping(_))) => {
+                                            // Tungstenite queues the automatic Pong. The
+                                            // next source poll flushes it before reading.
+                                        }
+                                        Some(Ok(Message::Pong(data))) => handle_pong(
+                                            data.as_ref(),
+                                            &mut reader_outstanding,
+                                            &matching_pong_tx,
+                                            &reader_heartbeat_stats,
+                                        ),
+                                        Some(Ok(Message::Binary(next))) => pending_binary = Some(next),
+                                        Some(Ok(Message::Close(_))) | None | Some(Err(_)) | Some(Ok(_)) => break,
+                                    }
+                                }
+                            }
+                        }
+                        match write_result {
+                            Some(Ok(Ok(()))) => {}
+                            Some(Err(_)) => break,
+                            Some(Ok(Err(_))) | None => break,
                         }
                     }
                     Some(Ok(Message::Ping(_))) => {
                         // Tungstenite queues and flushes the matching native Pong while
                         // reading the next frame. Do not place the control frame on Yamux.
                     }
-                    Some(Ok(Message::Pong(data))) => {
-                        let outstanding = *reader_outstanding.borrow_and_update();
-                        if let Some(expected) = outstanding {
-                            if data.as_ref() == expected {
-                                matching_pong_tx.send_replace(Some(expected));
-                                reader_heartbeat_stats.send_modify(|stats| {
-                                    stats.matching_pongs_received += 1;
-                                });
-                            }
-                        }
-                    }
-                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
-                    Some(Ok(_)) => break,
+                    Some(Ok(Message::Pong(data))) => handle_pong(
+                        data.as_ref(),
+                        &mut reader_outstanding,
+                        &matching_pong_tx,
+                        &reader_heartbeat_stats,
+                    ),
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) | Some(Ok(_)) => break,
                 }
             }
             let _ = tokio_io::AsyncWriteExt::shutdown(&mut pump_write).await;
@@ -238,7 +289,12 @@ impl WsByteStream {
                 tokio::select! {
                     biased;
                     changed = writer_stop.changed() => {
-                        if changed.is_err() || *writer_stop.borrow_and_update() { break; }
+                        if changed.is_err() {
+                            break;
+                        }
+                        if *writer_stop.borrow_and_update() {
+                            break;
+                        }
                     }
                     changed = writer_matching_pong.changed(), if outstanding.is_some() => {
                         if changed.is_err() {
@@ -260,17 +316,21 @@ impl WsByteStream {
                         break;
                     }
                     _ = ticker.tick(), if outstanding.is_none() => {
-                        let mut token = [0_u8; 16];
-                        if aws_lc_rs::rand::fill(&mut token).is_err() {
-                            break;
-                        }
+                        // The first crypto RNG call can initialize synchronously. Keep
+                        // that work off the async executor so it cannot stall timers.
+                        let token = match tokio::task::spawn_blocking(|| {
+                            let mut token = [0_u8; 16];
+                            aws_lc_rs::rand::fill(&mut token).map(|()| token)
+                        }).await {
+                            Ok(Ok(token)) => token,
+                            _ => break,
+                        };
                         outstanding_ping_tx.send_replace(Some(token));
                         let send_deadline = Instant::now() + heartbeat.pong_timeout;
-                        if timeout_at(send_deadline, ws_sink.send(Message::Ping(token.to_vec().into())))
-                            .await
-                            .map_or(true, |result| result.is_err())
-                        {
-                            break;
+                        match timeout_at(send_deadline, ws_sink.send(Message::Ping(token.to_vec().into()))).await {
+                            Err(_) => break,
+                            Ok(Err(_)) => break,
+                            Ok(Ok(())) => {}
                         }
                         writer_heartbeat_stats.send_modify(|stats| stats.pings_sent += 1);
                         outstanding = Some((token, Instant::now() + heartbeat.pong_timeout));
@@ -280,21 +340,20 @@ impl WsByteStream {
                             Ok(0) | Err(_) => break,
                             Ok(n) => {
                                 let write_deadline = deadline.unwrap_or_else(|| Instant::now() + heartbeat.pong_timeout);
-                                if timeout_at(
+                                match timeout_at(
                                     write_deadline,
                                     ws_sink.send(Message::Binary(buffer[..n].to_vec().into())),
                                 )
-                                .await
-                                .map_or(true, |result| result.is_err())
-                                {
-                                    break;
+                                .await {
+                                    Err(_) => break,
+                                    Ok(Err(_)) => break,
+                                    Ok(Ok(())) => {}
                                 }
                             }
                         }
                     }
                 }
             }
-
             outstanding_ping_tx.send_replace(None);
             stop_tx.send_replace(true);
             // Closing the WebSocket makes Yamux and its owner observe termination.

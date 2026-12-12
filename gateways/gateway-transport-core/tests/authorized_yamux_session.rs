@@ -1,4 +1,5 @@
-use external_gateway_transport_prototype::{
+use futures_util::io::{AsyncReadExt, AsyncWriteExt};
+use gateway_transport_core::{
     authenticated_registration::{register_agent_connection, register_gateway_connection},
     certificate_identity::CertificateFingerprint,
     installation_registry::{InstallationRegistry, InstallationRegistryEntryConfig},
@@ -6,7 +7,6 @@ use external_gateway_transport_prototype::{
     ws_stream::{WsByteStream, DEFAULT_BUFFER_CAPACITY},
     yamux_session::YamuxSession,
 };
-use futures_util::io::{AsyncReadExt, AsyncWriteExt};
 use rcgen::{
     BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
     KeyUsagePurpose,
@@ -339,7 +339,7 @@ async fn auth_yamux_03_installation_context_stays_bound_to_its_transport() {
 
 #[tokio::test]
 async fn auth_yamux_04_preserves_stream_limit_and_lifecycle() {
-    use external_gateway_transport_prototype::yamux_session::MAX_CONCURRENT_STREAMS;
+    use gateway_transport_core::yamux_session::MAX_CONCURRENT_STREAMS;
 
     timeout(Duration::from_secs(20), async {
         let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();

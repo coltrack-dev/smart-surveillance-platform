@@ -1,5 +1,15 @@
 # Acceptance plan
 
+## Phase 4.2B.1 — Production transport core extraction
+
+**Structure:** `gateways/gateway-transport-core` is a standalone Cargo package (`gateway-transport-core`) with `src/lib.rs`, production transport modules, integration tests, and its own `Cargo.lock`. The repository intentionally has no new root Cargo workspace. Future `external-gateway` and `gateway-agent` executables can each depend on this package by path, without coupling to `experiments/` or the Java services / `agents/video-ingest-agent`.
+
+The accepted Phase 4.2A source and its 13 integration test targets were promoted to the production package. The experiment directory and this append-only historical acceptance record remain intact. Public module APIs retain verified construction paths: Agent identity comes from TLS peer certificate verification and fingerprint authorization; registration resolves installation identity before a registered connection can create the authorized Yamux session. Test probes and unchecked constructors remain crate-private. The library currently exposes module-level interfaces needed by the future consumers; test-only observers are confined to integration tests or crate-private APIs.
+
+**Validation:** `cargo fmt --manifest-path gateways/gateway-transport-core/Cargo.toml -- --check` — PASS; `CARGO_BUILD_JOBS=1 cargo check --manifest-path gateways/gateway-transport-core/Cargo.toml --locked --all-targets` — PASS; `CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo test --manifest-path gateways/gateway-transport-core/Cargo.toml --locked` — PASS: 33 unit tests, 116 integration tests, and 5 compile-fail doctests (154 passed, 0 failed, 0 ignored); `git diff --check` — PASS. The isolated full-regression run initially encountered `UnexpectedEof` in `heartbeat_02`; its exact isolated rerun passed, and a complete sequential rerun passed all 154 cases. The `h2` dependency and source remain unchanged; Cargo emits the pre-existing unused-dependency warning. Test count matches the accepted Phase 4.2A baseline exactly, with all real transport targets preserved.
+
+**Remaining integration:** executable composition/configuration, production certificate provisioning and rotation, public HTTPS ingress/browser authorization, deployment/operations, and WAN acceptance remain future work. No Gateway or Agent executable is added by this phase.
+
 ## Phase 4.2A.1.5c.3c.3c.2 — Active tunnel lookup
 
 - `cargo fmt --all` and `cargo fmt --all -- --check` — PASS.
@@ -595,3 +605,33 @@ At the Phase 4.2A.1.6c–d checkpoint, HTTP recovery covered abrupt loopback tra
 ### Remaining limits
 
 Heartbeat detects a silent drop only after the configured interval plus response timeout; no bound is claimed for scheduler delay. The prototype uses the built-in 15s/10s defaults in normal composition and exposes configuration through transport/supervisor constructors for tests and explicit callers. A consumer that blocks a bounded byte-stream write beyond the configured timeout causes that affected transport to terminate. The blackhole test is deterministic loopback proxy evidence, not WAN/network-impairment evidence. There is no automatic HTTP request replay, production HTTPS ingress, distributed registry, or deployment acceptance. Full regression evidence is limited to the prototype crate and this run.
+
+## Phase 4.2B.1.1c — Concurrent WebSocket heartbeat diagnostics
+
+The repeated `UnexpectedEof` was initiated by the writer heartbeat deadline; its cancellation then closed the reader and surfaced EOF while the receiver was 8 KiB short of the requested 1 MiB payload in the earlier instrumented attempt. The preserved full nonce trace is `gateways/gateway-transport-core/diagnostics/phase42b11c-nonce-trace-failure.txt`. In that trace, the peer reader received the exact Ping nonce and the peer writer completed its Pong flush about 0.22 ms later; the originating reader did not report the matching Pong before its 40 ms test deadline. No bounded write timeout preceded the heartbeat timeout. Healthy Pong round trips under the same test load had reached about 33 ms, leaving little margin in the former 40 ms test deadline. This supports a test-only deadline that was too tight under concurrent binary traffic and scheduling variation; production defaults remain 15 s / 10 s.
+
+The WebSocket reader now continues polling control frames while a bounded duplex write is pending, retaining at most one subsequent Binary message so wire order and bounded memory remain intact. The heartbeat fixture alone now uses 120 ms interval / 80 ms Pong deadline; production heartbeat parameters, buffer/message limits, assertions, blackhole behavior and `h2` were not changed. Temporary pump diagnostics were removed after capturing the failing trace.
+
+### Actual validation
+
+- `heartbeat_02_concurrent_binary_traffic_keeps_liveness_and_integrity`, without diagnostic instrumentation — 20/20 PASS.
+- `ws_stream` — 14/14 PASS; `yamux_backpressure` — 9/9 PASS; `http_recovery` — 4/4 PASS; `reconnect_supervisor` — 7/7 PASS.
+- `CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo test --locked` — PASS: 33 unit tests, 116 integration tests and 5 compile-fail doctests (154 total); 0 failures, ignored tests or measured skips.
+- `cargo fmt -- --check`, `cargo check --locked --all-targets` and `git diff --check` — PASS. The pre-existing unused `h2` manifest warning remains.
+- Experimental compatibility facade — PASS with `cargo check --locked` after refreshing its existing workspace lockfile offline to record the already-declared path dependency on `gateway-transport-core`. No registry dependencies were added.
+
+This closes the focused loopback heartbeat investigation and validation only; no WAN/load claim is made. No commit or push was made.
+
+## Phase 4.2B.1.2a — Stale Pong diagnosis and final acceptance
+
+**Single authoritative implementation:** `gateways/gateway-transport-core` contains the extracted production implementation. `experiments/external-gateway-transport/prototype` is a compatibility facade that re-exports the production crate; it no longer carries a second implementation. The prototype facade compiles with `CARGO_BUILD_JOBS=1 cargo check --locked`.
+
+**Heartbeat corrections:** the concurrent binary test exposed reader-side starvation while a bounded duplex write was pending. The reader now polls control frames during that write and retains at most one following binary message to preserve ordering and bounded memory. The stale-Pong trace then showed first-use `aws_lc_rs::rand::fill` blocking the single-thread Tokio runtime for approximately 841 ms. In the captured run, nonce generation began at about 122 ms and finished near 964 ms; the first Ping and its 80 ms deadline were consequently armed only after the 500 ms observation had expired. Stale Pong frames were processed but never matched. Nonce generation now runs through `spawn_blocking`, and the stale-Pong test initializes the RNG before measuring the 500 ms liveness interval.
+
+The nonce remains a random 16-byte value generated by aws-lc-rs. RNG errors and `JoinError` both terminate the writer and therefore the transport. While RNG work is pending, aborting the async writer does not cancel a blocking task that has already started; that task performs only one bounded nonce fill and cannot queue repeatedly because the writer awaits each result before another heartbeat cycle. The Pong deadline is armed only after `ws_sink.send(Ping)` succeeds. The current outstanding nonce/deadline is replaced only after a matching Pong; stale Pongs do not change it. Production defaults remain 15 seconds interval / 10 seconds timeout. Temporary diagnostic instrumentation was removed.
+
+**Final acceptance results:** the existing successful `CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo test --locked` output reports 33 unit tests, 116 integration tests, and 5 compile-fail doctests: **154 passed, 0 failed, 0 ignored**. The full target list includes `ws_stream` (14/14), `yamux_backpressure` (9/9), `http_recovery` (4/4), `http_forwarding` (14/14), and `reconnect_supervisor` (7/7). The separately completed heartbeat repetitions remain stale-Pong 20/20 and concurrent-binary heartbeat 20/20. No production source or test logic changed after the successful full regression; only acceptance documentation changed for this closure.
+
+`cargo fmt --all -- --check`, `CARGO_BUILD_JOBS=1 cargo check --locked --all-targets`, experimental compatibility facade `CARGO_BUILD_JOBS=1 cargo check --locked`, and `git diff --check` passed for this source state. Cargo reports the existing unused `h2` dependency warning in the production crate and unused workspace dependency warnings in the facade workspace.
+
+**Remaining limitations:** `spawn_blocking` work already started cannot be forcibly canceled; Tokio may allow that bounded RNG operation to finish after transport cancellation. Heartbeat timing still depends on executor scheduling and is demonstrated only on loopback, not WAN. Silent-loss detection takes the configured interval plus Pong timeout. Sustained bounded-write backpressure can terminate the affected transport. Production executable composition, public HTTPS ingress, distributed registry, deployment operations, and WAN acceptance remain outside Phase 4.2B.1.

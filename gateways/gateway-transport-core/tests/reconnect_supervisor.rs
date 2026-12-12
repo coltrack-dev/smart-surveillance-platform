@@ -1,14 +1,14 @@
-use external_gateway_transport_prototype::{
+use futures_util::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    FutureExt, StreamExt,
+};
+use gateway_transport_core::{
     active_tunnel_registry::ActiveTunnelRegistry,
     authenticated_registration::{register_gateway_connection, AuthenticatedRegistrationError},
     certificate_identity::CertificateFingerprint,
     installation_registry::{InstallationRegistry, InstallationRegistryEntryConfig},
     reconnect_supervisor::{AgentReconnectSupervisor, RetryPolicy, SupervisorSessionObservers},
     tls::{agent_client_config, trusted_roots, AgentMtlsAcceptor},
-};
-use futures_util::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    FutureExt, StreamExt,
 };
 use rcgen::{
     BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
@@ -228,7 +228,7 @@ async fn shutdown_during_handshake(stage: HandshakeStage) {
                 Duration::from_secs(2),
                 tokio_tungstenite::accept_async_with_config(
                     tls,
-                    Some(external_gateway_transport_prototype::ws_stream::websocket_config()),
+                    Some(gateway_transport_core::ws_stream::websocket_config()),
                 ),
             )
             .await
@@ -443,7 +443,7 @@ async fn supervisor_06_duplicate_active_installation_is_rejected() {
             let mut rejected_gateway_observer = second_session.observer();
             assert!(matches!(
                 registry.publish(second_session).await,
-                Err(external_gateway_transport_prototype::active_tunnel_registry::ActiveTunnelRegistryError::DuplicateInstallation)
+                Err(gateway_transport_core::active_tunnel_registry::ActiveTunnelRegistryError::DuplicateInstallation)
             ));
             duplicate_attempts += 1;
             timeout(Duration::from_secs(2), rejected_gateway_observer.wait_terminated())
@@ -851,12 +851,12 @@ async fn supervisor_02_gateway_initially_unavailable() {
 }
 
 async fn exchange(
-    handle: &external_gateway_transport_prototype::active_tunnel_registry::ActiveTunnelHandle,
+    handle: &gateway_transport_core::active_tunnel_registry::ActiveTunnelHandle,
     upstream: &TcpListener,
     request: &[u8],
     response: &[u8],
 ) -> (
-    external_gateway_transport_prototype::yamux_session::ManagedStream,
+    gateway_transport_core::yamux_session::ManagedStream,
     tokio::net::TcpStream,
 ) {
     let mut stream = handle.open_stream().await.unwrap();

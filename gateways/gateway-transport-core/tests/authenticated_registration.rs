@@ -1,4 +1,5 @@
-use external_gateway_transport_prototype::{
+use futures_util::{SinkExt, StreamExt};
+use gateway_transport_core::{
     authenticated_registration::{
         register_agent_connection, register_gateway_connection, AuthenticatedRegistrationError,
     },
@@ -6,7 +7,6 @@ use external_gateway_transport_prototype::{
     installation_registry::{InstallationRegistry, InstallationRegistryEntryConfig},
     tls::{agent_client_config, connect_verified, trusted_roots, AgentMtlsAcceptor},
 };
-use futures_util::{SinkExt, StreamExt};
 use rcgen::{
     BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
     KeyUsagePurpose,
@@ -161,10 +161,10 @@ async fn auth_reg_04_installation_impersonation_is_rejected_after_authorization(
         });
         let socket = tokio::net::TcpStream::connect(address).await.unwrap();
         let agent_result = register_agent_connection(socket, &connector, "localhost", "wss://localhost/agent-tunnel", INSTALLATION_B).await;
-        assert!(matches!(agent_result, Err(AuthenticatedRegistrationError::Registration(external_gateway_transport_prototype::registration_handshake::RegistrationHandshakeError::Rejected))), "Agent unexpectedly received successful ACK: {agent_result:?}");
+        assert!(matches!(agent_result, Err(AuthenticatedRegistrationError::Registration(gateway_transport_core::registration_handshake::RegistrationHandshakeError::Rejected))), "Agent unexpectedly received successful ACK: {agent_result:?}");
         let gateway_result = gateway_task.await.expect("Gateway task should terminate");
         match gateway_result {
-            Err(AuthenticatedRegistrationError::Registration(external_gateway_transport_prototype::registration_handshake::RegistrationHandshakeError::InstallationMismatch)) => {}
+            Err(AuthenticatedRegistrationError::Registration(gateway_transport_core::registration_handshake::RegistrationHandshakeError::InstallationMismatch)) => {}
             Err(other) => panic!("expected installation UUID mismatch after TLS and registry authorization, got {other}"),
             Ok(_) => panic!("impersonated installation returned authorized connection"),
         }

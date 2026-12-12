@@ -6,26 +6,4 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-aws-lc-rs.workspace = true
-bytes.workspace = true
-h2.workspace = true
-http.workspace = true
-http-body-util.workspace = true
-hyper.workspace = true
-hyper-util.workspace = true
-tokio.workspace = true
-tokio-rustls.workspace = true
-tokio-tungstenite.workspace = true
-yamux.workspace = true
-futures-util = { workspace = true, features = ["io"] }
-uuid.workspace = true
-rustls.workspace = true
-rustls-pemfile.workspace = true
-tokio-util.workspace = true
-
-[dev-dependencies]
-rcgen.workspace = true
-
-[target.'cfg(unix)'.dependencies]
-libc.workspace = true
+gateway-transport-core = { path = "../../../gateways/gateway-transport-core" }

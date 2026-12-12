@@ -3,7 +3,7 @@ mod common;
 
 use bytes::Bytes;
 use common::abortable_tcp_proxy::{AbortableTcpProxy, SilentProxyMode, SilentTcpProxy};
-use external_gateway_transport_prototype::{
+use gateway_transport_core::{
     active_tunnel_registry::ActiveTunnelRegistry,
     authenticated_registration::register_gateway_connection,
     certificate_identity::CertificateFingerprint,
@@ -272,9 +272,7 @@ async fn observed_agent_supervisor(
 ) -> (
     watch::Sender<bool>,
     JoinHandle<anyhow::Result<()>>,
-    mpsc::Receiver<
-        external_gateway_transport_prototype::reconnect_supervisor::SupervisorSessionObservers,
-    >,
+    mpsc::Receiver<gateway_transport_core::reconnect_supervisor::SupervisorSessionObservers>,
 ) {
     let supervisor = AgentReconnectSupervisor {
         gateway: address,

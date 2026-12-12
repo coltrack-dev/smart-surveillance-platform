@@ -1,15 +1,15 @@
 mod common;
 
 use common::abortable_tcp_proxy::AbortableTcpProxy;
-use external_gateway_transport_prototype::{
-    ws_stream::{websocket_config, WsByteStream, DEFAULT_BUFFER_CAPACITY},
-    yamux_session::{ManagedStream, YamuxSession},
-};
 use futures_util::{
     future::poll_fn,
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     stream::FuturesUnordered,
     StreamExt,
+};
+use gateway_transport_core::{
+    ws_stream::{websocket_config, WsByteStream, DEFAULT_BUFFER_CAPACITY},
+    yamux_session::{ManagedStream, YamuxSession},
 };
 use std::{
     future::Future,
@@ -29,8 +29,8 @@ async fn pair_through_abortable_proxy() -> (
     YamuxSession,
     YamuxSession,
     AbortableTcpProxy,
-    external_gateway_transport_prototype::ws_stream::WsTaskObserver,
-    external_gateway_transport_prototype::ws_stream::WsTaskObserver,
+    gateway_transport_core::ws_stream::WsTaskObserver,
+    gateway_transport_core::ws_stream::WsTaskObserver,
 ) {
     let backend_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let backend_address = backend_listener.local_addr().unwrap();

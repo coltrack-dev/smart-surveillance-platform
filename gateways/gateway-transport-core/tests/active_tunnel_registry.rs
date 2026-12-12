@@ -1,4 +1,5 @@
-use external_gateway_transport_prototype::{
+use futures_util::io::{AsyncReadExt, AsyncWriteExt};
+use gateway_transport_core::{
     active_tunnel_registry::{ActiveTunnelRegistry, ActiveTunnelRegistryError},
     authenticated_registration::{register_agent_connection, register_gateway_connection},
     certificate_identity::CertificateFingerprint,
@@ -7,7 +8,6 @@ use external_gateway_transport_prototype::{
     ws_stream::{WsByteStream, DEFAULT_BUFFER_CAPACITY},
     yamux_session::YamuxSession,
 };
-use futures_util::io::{AsyncReadExt, AsyncWriteExt};
 use rcgen::{
     BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
     KeyUsagePurpose,
@@ -1678,7 +1678,7 @@ async fn active_tunnel_10a_concurrent_open_and_removal_lifecycle() {
 }
 
 async fn assert_reconnect_payload(
-    handle: &external_gateway_transport_prototype::active_tunnel_registry::ActiveTunnelHandle,
+    handle: &gateway_transport_core::active_tunnel_registry::ActiveTunnelHandle,
     agent: &mut YamuxSession,
     request: &[u8],
     response: &[u8],
@@ -2215,7 +2215,7 @@ async fn active_tunnel_11c_cancel_pending_yamux_open_recovers_entry_and_permit()
         // All existing application slots must still be obtainable; the
         // cancelled command's permit must have been released by RAII.
         let mut all_slots = Vec::new();
-        for _ in 0..external_gateway_transport_prototype::yamux_session::MAX_CONCURRENT_STREAMS {
+        for _ in 0..gateway_transport_core::yamux_session::MAX_CONCURRENT_STREAMS {
             all_slots.push(handle.open_stream().await.unwrap());
         }
         assert!(matches!(
