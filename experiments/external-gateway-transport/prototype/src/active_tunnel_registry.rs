@@ -144,7 +144,7 @@ struct ActiveTunnelEntry {
 /// can be delivered and validated as a complete API.
 pub struct ActiveTunnelRegistry {
     capacity: usize,
-    entries: Mutex<HashMap<InstallationId, ActiveTunnelEntry>>,
+    entries: Arc<Mutex<HashMap<InstallationId, ActiveTunnelEntry>>>,
     next_entry_token: AtomicU64,
 }
 
@@ -162,7 +162,7 @@ impl ActiveTunnelRegistry {
         }
         Ok(Self {
             capacity,
-            entries: Mutex::new(HashMap::with_capacity(capacity)),
+            entries: Arc::new(Mutex::new(HashMap::with_capacity(capacity))),
             next_entry_token: AtomicU64::new(1),
         })
     }
@@ -257,6 +257,7 @@ impl ActiveTunnelRegistry {
         };
         let installation = session.installation().clone();
         let fingerprint = session.certificate_fingerprint();
+        let mut observer = session.observer();
         let state = Arc::new(ActiveTunnelState::new(session));
         let handle = ActiveTunnelHandle {
             state: Arc::downgrade(&state),
@@ -264,6 +265,22 @@ impl ActiveTunnelRegistry {
             fingerprint,
         };
         entries.insert(installation_id, ActiveTunnelEntry { token, state });
+        let registry_entries = Arc::downgrade(&self.entries);
+        let entry_state = Arc::downgrade(&entries.get(&installation_id).unwrap().state);
+        tokio::spawn(async move {
+            observer.wait_terminated().await;
+            if let Some(entries) = registry_entries.upgrade() {
+                if let Some(entry_state) = entry_state.upgrade() {
+                    let mut entries = entries.lock().await;
+                    if let Some(removed) =
+                        remove_matching_entry(&mut entries, installation_id, &entry_state)
+                    {
+                        drop(entries);
+                        drop(removed);
+                    }
+                }
+            }
+        });
         Ok(handle)
     }
 

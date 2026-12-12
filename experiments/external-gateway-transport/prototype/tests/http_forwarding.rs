@@ -2230,8 +2230,8 @@ async fn route_01_through_route_06_registry_selects_isolated_authenticated_tunne
             .expect("Agent Yamux driver did not terminate after physical loss");
         let (status, _, body) =
             call(gateway_address, routed_request("/after-loss", Some(&id_a))).await;
-        assert_eq!(status, StatusCode::BAD_GATEWAY);
-        assert_eq!(body, "installation tunnel unavailable\n");
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body, "installation tunnel not found\n");
         let (status, _, body) = call(
             gateway_address,
             routed_request("/b-after-a-loss", Some(&id_b)),
@@ -2242,7 +2242,10 @@ async fn route_01_through_route_06_registry_selects_isolated_authenticated_tunne
         eprintln!("physical tunnel loss truncated A response at {loss_received} bytes");
 
         // ROUTE-05: removing A prevents future use of its old route; B remains live.
-        assert!(registry.remove(&handles[0]).await);
+        let removed_manually = registry.remove(&handles[0]).await;
+        if !removed_manually {
+            assert!(registry.lookup(installation_a).await.is_none());
+        }
         assert!(registry.lookup(installation_a).await.is_none());
         let (status, _, body) = call(
             gateway_address,
