@@ -4,6 +4,7 @@ pub mod certificate_identity;
 pub mod forwarding;
 pub mod http_gateway;
 pub mod installation_registry;
+pub mod reconnect_supervisor;
 pub mod registration_codec;
 pub mod registration_handshake;
 pub mod tls;

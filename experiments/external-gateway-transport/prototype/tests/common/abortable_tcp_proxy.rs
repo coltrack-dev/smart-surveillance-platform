@@ -16,6 +16,14 @@ impl AbortableTcpProxy {
     pub async fn start(target: SocketAddr) -> (SocketAddr, Self) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
+        (
+            address,
+            Self::start_on(std::sync::Arc::new(listener), target),
+        )
+    }
+
+    /// Reuse a listener across sequential physical connections.
+    pub fn start_on(listener: std::sync::Arc<TcpListener>, target: SocketAddr) -> Self {
         let (abort, mut aborted) = oneshot::channel();
         let task = tokio::spawn(async move {
             let (mut downstream, _) = tokio::select! {
@@ -32,13 +40,10 @@ impl AbortableTcpProxy {
             }
             // Aborting drops both TCP sockets without sending protocol shutdown.
         });
-        (
-            address,
-            Self {
-                abort: Some(abort),
-                task,
-            },
-        )
+        Self {
+            abort: Some(abort),
+            task,
+        }
     }
 
     pub async fn abort_and_wait(mut self) {

@@ -105,14 +105,30 @@ impl TcpForwarder {
 
     /// Owns the forwarding tasks and accepts new streams without blocking the Yamux driver.
     /// Completion and upstream errors are sent through a bounded event channel.
-    pub async fn serve(self, mut session: YamuxSession, events: mpsc::Sender<ForwardResult>) {
+    pub async fn serve(self, session: YamuxSession, events: mpsc::Sender<ForwardResult>) {
+        self.serve_until(session, events, std::future::pending())
+            .await;
+    }
+
+    /// Stop admission, abort and join owned stream tasks before releasing the session.
+    pub async fn serve_until<F: std::future::Future<Output = ()>>(
+        self,
+        mut session: YamuxSession,
+        events: mpsc::Sender<ForwardResult>,
+        stop: F,
+    ) {
+        tokio::pin!(stop);
         self.lifecycle.send_modify(|state| state.serving = true);
         let lifecycle = self.lifecycle.clone();
         let mut tasks = JoinSet::new();
         let mut accepting = true;
         while accepting || !tasks.is_empty() {
             if !accepting || tasks.len() >= self.max_tasks {
-                if let Some(result) = tasks.join_next().await {
+                let result = tokio::select! { biased;
+                    _ = &mut stop => break,
+                    result = tasks.join_next() => result,
+                };
+                if let Some(result) = result {
                     let event = result.unwrap_or_else(|error| ForwardResult {
                         result: Err(std::io::Error::other(format!(
                             "forward task failed: {error}"
@@ -125,13 +141,14 @@ impl TcpForwarder {
                 continue;
             }
             tokio::select! {
+                _ = &mut stop => break,
                 stream = session.accept_stream() => match stream {
                     Some(stream) => {
                         let forwarder = self.clone();
                         lifecycle.send_modify(|state| state.active_stream_tasks += 1);
-                        let task_lifecycle = lifecycle.clone();
+                        let task_guard = ForwardTaskGuard(lifecycle.clone());
                         tasks.spawn(async move {
-                            let _task_guard = ForwardTaskGuard(task_lifecycle);
+                            let _task_guard = task_guard;
                             forwarder.forward_stream(stream).await
                         });
                     }
@@ -147,6 +164,8 @@ impl TcpForwarder {
                 }
             }
         }
+        tasks.abort_all();
+        while tasks.join_next().await.is_some() {}
         lifecycle.send_modify(|state| state.serving = false);
     }
 
