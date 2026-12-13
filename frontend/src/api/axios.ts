@@ -1,9 +1,8 @@
 import axios from "axios";
 import { getAccessToken } from "@/auth/oidc";
+import { apiBaseUrl } from "@/runtimeConfig";
 
-const apiUrl =
-    import.meta.env.VITE_API_URL ??
-    `${window.location.protocol}//${window.location.hostname}:8080/api`;
+const apiUrl = apiBaseUrl;
 
 const api = axios.create({
 

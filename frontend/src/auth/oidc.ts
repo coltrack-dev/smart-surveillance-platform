@@ -1,12 +1,13 @@
 import Keycloak from 'keycloak-js'
+import { authMode, oidcClientId, oidcIssuer, oidcRealm, oidcRedirectUri } from '@/runtimeConfig'
 
-const oidcEnabled = import.meta.env.VITE_AUTH_MODE === 'oidc'
+const oidcEnabled = authMode === 'oidc'
 
 const keycloak = oidcEnabled
   ? new Keycloak({
-      url: import.meta.env.VITE_OIDC_ISSUER_URI.replace(/\/realms\/[^/]+\/?$/, ''),
-      realm: import.meta.env.VITE_OIDC_REALM,
-      clientId: import.meta.env.VITE_OIDC_CLIENT_ID
+      url: oidcIssuer!.replace(/\/realms\/[^/]+\/?$/, ''),
+      realm: oidcRealm!,
+      clientId: oidcClientId!
     })
   : null
 
@@ -19,7 +20,7 @@ function authenticationRedirectUri(): string {
   if (window.location.pathname.startsWith('/watch/')) {
     return `${window.location.origin}${window.location.pathname}${window.location.search}`
   }
-  return import.meta.env.VITE_OIDC_REDIRECT_URI || `${window.location.origin}/`
+  return oidcRedirectUri || `${window.location.origin}/`
 }
 
 export function isOidcEnabled(): boolean {
@@ -52,7 +53,7 @@ async function beginLogin(): Promise<void> {
   if (!keycloak) return
   const postLoginPath = `${window.location.pathname}${window.location.search}`
   if (window.location.pathname !== '/') sessionStorage.setItem('streaming.postLoginPath', postLoginPath)
-  const callbackUri = import.meta.env.VITE_OIDC_REDIRECT_URI || `${window.location.origin}/`
+  const callbackUri = oidcRedirectUri || `${window.location.origin}/`
   await keycloak.login({ redirectUri: callbackUri })
 }
 

@@ -1,5 +1,6 @@
 import axios from "axios";
 import { getAccessToken, isOidcEnabled } from "@/auth/oidc";
+import { apiBaseUrl } from "@/runtimeConfig";
 
 const TENANT_STORAGE_KEY = "streaming.selectedTenant";
 
@@ -18,9 +19,7 @@ export function getSelectedTenant(): string | null {
 
 const http = axios.create({
 
-    baseURL:
-        import.meta.env.VITE_API_URL ??
-        `${window.location.protocol}//${window.location.hostname}:8080/api`,
+    baseURL: apiBaseUrl,
 
     timeout: 5000
 
