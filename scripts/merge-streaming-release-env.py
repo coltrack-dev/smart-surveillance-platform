@@ -16,6 +16,7 @@ IMAGE_KEYS = {
     "STREAMING_PRODUCTION_STREAM_IMAGE",
     "STREAMING_PRODUCTION_WEBSOCKET_IMAGE",
 }
+GATEWAY_IMAGE_KEYS = {"EXTERNAL_GATEWAY_IMAGE", "GATEWAY_AGENT_IMAGE", "GATEWAY_ADMIN_IMAGE"}
 
 
 def read_env(path: Path, *, private: bool) -> dict[str, str]:
@@ -45,10 +46,10 @@ def main() -> int:
         local = len(sys.argv) == 5
         base = read_env(base_path, private=True)
         release = read_env(release_path, private=True)
-        if set(release) != IMAGE_KEYS:
-            raise ValueError("release environment must contain exactly the seven application image references")
+        if set(release) not in (IMAGE_KEYS, IMAGE_KEYS | GATEWAY_IMAGE_KEYS):
+            raise ValueError("release environment must contain one complete supported image generation")
         for key, reference in release.items():
-            valid = (re.fullmatch(r"surveillance/streaming-[a-z-]+:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", reference)
+            valid = (re.fullmatch(r"surveillance/(?:streaming-[a-z-]+|external-gateway|gateway-agent|gateway-admin):[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", reference)
                      if local else re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", reference))
             if not valid:
                 raise ValueError("release environment contains a mutable or malformed image reference")

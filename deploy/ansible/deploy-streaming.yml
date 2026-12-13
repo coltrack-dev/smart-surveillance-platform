@@ -72,11 +72,11 @@
     - name: Validate release manifest identity
       ansible.builtin.assert:
         that:
-          - streaming_release_manifest.schemaVersion == (2 if streaming_local_release | bool else 1)
+          - streaming_release_manifest.schemaVersion in ([2, 3] if streaming_local_release | bool else [1, 2])
           - streaming_release_manifest.mode | default('ghcr') == ('local' if streaming_local_release | bool else 'ghcr')
           - streaming_release_manifest.platform == 'linux/amd64'
           - streaming_release_manifest.sourceRevision is match('^[0-9a-f]{40}$')
-          - streaming_release_manifest.images | length == 7
+          - streaming_release_manifest.images | length == (10 if ((streaming_local_release | bool and streaming_release_manifest.schemaVersion == 3) or (not (streaming_local_release | bool) and streaming_release_manifest.schemaVersion == 2)) else 7)
           - streaming_release_manifest.releaseVersion is match('^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$')
           - not streaming_rollback_mode | bool or streaming_migration_compatibility_acknowledged | bool
         fail_msg: "Invalid release manifest or rollback compatibility was not explicitly confirmed."

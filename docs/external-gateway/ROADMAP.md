@@ -15,6 +15,14 @@ Sequence is provisional pending transport prototype and route/OIDC audit.
 
 WebRTC, HLS caching, arbitrary TCP forwarding and production QUIC remain outside MVP.
 
+## Phase 4.2B.6a — Gateway component packaging
+
+Release Dockerfiles and initial External Gateway/Customer Agent Compose role profiles are present under `gateways/` and `deploy/`. All three component images built and the packaged Gateway+Agent completed an authenticated mTLS tunnel smoke in an isolated internal network. These artifacts are not a qualified WAN deployment: provisioning/render workflow, key ownership checks for UID 10001, tunnel health monitoring, complete registry lifecycle, manifest promotion/rollback, capacity, WAN and load/soak remain open. See `PACKAGING.md` for executed results and operational boundaries.
+
+## Phase 4.2B.6b — Unified release builder and manifest
+
+The existing Phase 3.8 local builder, manifest validator, environment merger, Ansible schema gate and offline image-bundle helper now support a coordinated ten-image generation (seven customer streaming images plus External Gateway, Agent and Admin). Unified schema 3 captures clean source provenance, platform, build time, local image IDs, third-party image identities and registry digests when Docker reports them, compatibility inventory fingerprints and artifact checksums. Synthetic tests cover manifest generation/validation, missing images and incorrect local image identity. This is builder/manifest acceptance only; no complete ten-image release was generated in this phase. Production UID 10001 key ownership, bounded/query-safe logging and historical grant log retention, local HTTPS/OIDC operation, provisioning/update automation, WAN and capacity/load qualification remain operational requirements. See `PACKAGING.md` for commands and exact limits.
+
 ## Phase 4.2B.5e.1 closure and deferred MVP items
 
 The isolated MVP logging/remediation and pipeline-uniqueness gates passed for the demonstrated scope: Nginx raw error records are suppressed while query-free operational access fields remain; three Gateway interruptions preserved the single camera ingest pipeline and local HLS output. Historical Docker log entries from the prior unsafe Nginx error format remain restricted and must expire under approved retention after evidence-preservation requirements allow cleanup. They are not to be copied into later bundles.
@@ -23,4 +31,4 @@ Deferred MVP items remain open and are not acceptance claims: automatic retry of
 
 ## Phase 4.2B.5f integration checkpoint and Phase 4.2B.6 preparation
 
-The scoped final build/check regression and isolated HTTPS smoke passed. The accepted image tags, digests, active Compose files and RTSP fixture/network requirements are recorded in `ACCEPTANCE_PLAN.md`. Phase 4.2B.6 must make the currently temporary frontend/OIDC/stream configuration, canonical issuer and JWKS routing, and ingress TLS/query-safe logging settings reproducible through maintained deployment configuration. WAN deployment, capacity, full load/soak, historical grant-bearing log retention/cleanup, MediaMTX session enumeration and the 5e.1/5f deferred MVP items remain open; no production or unrestricted-SaaS readiness is claimed.
+The scoped final build/check regression and isolated HTTPS smoke passed. The accepted image tags, digests, active Compose files and RTSP fixture/network requirements are recorded in `ACCEPTANCE_PLAN.md`. Phase 4.2B.6 deployment automation must make frontend/OIDC/stream configuration, canonical issuer and JWKS routing, and ingress TLS/query-safe logging settings reproducible. WAN deployment, capacity, full load/soak, historical grant-bearing log retention/cleanup, MediaMTX session enumeration and the 5e.1/5f deferred MVP items remain open; no production or unrestricted-SaaS readiness is claimed.

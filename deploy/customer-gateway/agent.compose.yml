@@ -1,0 +1,22 @@
+services:
+  gateway-agent:
+    image: ${GATEWAY_AGENT_IMAGE:-surveillance/gateway-agent:0.1.0}
+    command: [/run/config/agent.conf]
+    volumes:
+      - ${GATEWAY_AGENT_CONFIG:?Set rendered Agent config}:/run/config/agent.conf:ro
+      - ${GATEWAY_AGENT_CERT_DIR:?Set Agent certificate directory}:/run/certs:ro
+    networks: [gateway-egress, local-ingress]
+    read_only: true
+    tmpfs: [/tmp:rw,noexec,nosuid,size=8m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging:
+      driver: local
+      options: {max-size: 10m, max-file: "5"}
+
+networks:
+  gateway-egress:
+    external: true
+  local-ingress:
+    external: true

@@ -33,6 +33,8 @@ docker-compose.override.yml
 !common/**
 !gateway/
 !gateway/**
+!gateways/
+!gateways/**
 !services/
 !services/**
 common/**/build/
@@ -42,3 +44,5 @@ gateway/**/.gradle/
 services/**/build/
 services/**/.gradle/
 services/**/data/
+gateways/**/target/
+gateways/**/diagnostics/

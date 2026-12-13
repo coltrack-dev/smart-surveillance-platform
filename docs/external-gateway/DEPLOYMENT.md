@@ -1,5 +1,7 @@
 # Deployment proposal
 
+Phase 4.2B.6a component image builds, initial role Compose profiles, mount/network boundaries and observed runtime limitations are documented in [`PACKAGING.md`](PACKAGING.md). The profiles are local deployment templates and have passed Compose config validation; the production render/provisioning workflow remains Phase 4.2B.6 work.
+
 Two independent Compose profiles/repositories or clearly separated Compose projects; no change to existing profiles.
 
 ```mermaid

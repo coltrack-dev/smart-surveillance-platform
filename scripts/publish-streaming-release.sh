@@ -11,6 +11,10 @@ cd "$repository_root"
 : "${STREAMING_OIDC_REDIRECT_URI:?Set the player redirect URI for the player build}"
 : "${RELEASE_MODE:=ghcr}"
 
+for tool in docker git jq sha256sum awk find sort xargs df; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "required release tool is missing: ${tool}" >&2; exit 2; }
+done
+
 [[ "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { echo "release version has an invalid format" >&2; exit 2; }
 if [[ "$RELEASE_MODE" == ghcr ]]; then
   [[ "$STREAMING_PUBLIC_API_URL" == https://* ]] || { echo "public API URL must use HTTPS" >&2; exit 2; }
@@ -100,6 +104,9 @@ validate_build_definition websocket-service . Dockerfile.service
 validate_build_definition camera-gateway . Dockerfile.service
 validate_build_definition video-ingest-agent agents/video-ingest-agent agents/video-ingest-agent/Dockerfile
 validate_build_definition broadcast-player frontend frontend/Dockerfile
+validate_build_definition external-gateway . gateways/Dockerfile.external-gateway
+validate_build_definition gateway-agent . gateways/Dockerfile.gateway-agent
+validate_build_definition gateway-admin . gateways/Dockerfile.gateway-admin
 
 tree="$(git rev-parse "${GITHUB_SHA}^{tree}")"
 if [[ "$RELEASE_MODE" == local ]]; then
@@ -115,8 +122,16 @@ metadata="$(mktemp "${RUNNER_TEMP:-/tmp}/streaming-build-meta.XXXXXX")"
 completed=false
 trap 'if [[ "$RELEASE_MODE" == local && "$completed" != true ]]; then printf "incomplete\\n" > "$output/BUILD_INCOMPLETE"; chmod 600 "$output/BUILD_INCOMPLETE"; fi; rm -f "$records" "$metadata"' EXIT
 
-for service in camera-service stream-service identity-service websocket-service camera-gateway video-ingest-agent broadcast-player; do
-  image="${registry}/streaming-${service}"
+release_services=(camera-service stream-service identity-service websocket-service camera-gateway video-ingest-agent broadcast-player external-gateway gateway-agent gateway-admin)
+image_repository() {
+  case "$1" in
+    external-gateway|gateway-agent|gateway-admin) printf '%s/%s' "$registry" "$1" ;;
+    *) printf '%s/streaming-%s' "$registry" "$1" ;;
+  esac
+}
+
+for service in "${release_services[@]}"; do
+  image="$(image_repository "$service")"
   for tag in "$RELEASE_VERSION" "sha-${GITHUB_SHA}-${RELEASE_VERSION}"; do
     if [[ "$RELEASE_MODE" == ghcr ]] && docker buildx imagetools inspect "${image}:${tag}" >/dev/null 2>&1; then
       echo "refusing to overwrite an existing release image tag" >&2
@@ -126,8 +141,8 @@ for service in camera-service stream-service identity-service websocket-service 
 done
 
 if [[ "$RELEASE_MODE" == local ]]; then
-  for service in camera-service stream-service identity-service websocket-service camera-gateway video-ingest-agent broadcast-player; do
-    if docker image inspect "${registry}/streaming-${service}:${RELEASE_VERSION}" >/dev/null 2>&1; then
+  for service in "${release_services[@]}"; do
+    if docker image inspect "$(image_repository "$service"):${RELEASE_VERSION}" >/dev/null 2>&1; then
       echo "refusing to overwrite an existing local release image tag" >&2
       exit 1
     fi
@@ -138,7 +153,8 @@ build_image() {
   if [[ "$RELEASE_MODE" == local ]]; then check_local_build_space 10; fi
   local service="$1" context="$2" dockerfile="$3" compose_var="$4"
   shift 4
-  local image="${registry}/streaming-${service}"
+  local image
+  image="$(image_repository "$service")"
   local args=("$@")
   local source_label="https://github.com/${GITHUB_REPOSITORY:-local-worktree}"
   if [[ "$RELEASE_MODE" == local ]]; then
@@ -148,6 +164,7 @@ build_image() {
       --label "org.opencontainers.image.source=${source_label}" \
       --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
       --label "org.opencontainers.image.version=${RELEASE_VERSION}" \
+      --label "org.opencontainers.image.sourceRevision=${GITHUB_SHA}" \
       --build-arg "SOURCE_REVISION=${GITHUB_SHA}" \
       --build-arg "RELEASE_VERSION=${RELEASE_VERSION}" \
       "${args[@]}" "$context"
@@ -160,6 +177,7 @@ build_image() {
       --label "org.opencontainers.image.source=${source_label}" \
       --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
       --label "org.opencontainers.image.version=${RELEASE_VERSION}" \
+      --label "org.opencontainers.image.sourceRevision=${GITHUB_SHA}" \
       --build-arg "SOURCE_REVISION=${GITHUB_SHA}" \
       --build-arg "RELEASE_VERSION=${RELEASE_VERSION}" \
       --cache-from "type=gha,scope=${service}" \
@@ -205,22 +223,54 @@ build_image broadcast-player frontend frontend/Dockerfile STREAMING_PRODUCTION_P
   --build-arg VITE_OIDC_CLIENT_ID=streaming-vue \
   --build-arg VITE_OIDC_REALM=streaming \
   --build-arg "VITE_OIDC_REDIRECT_URI=${STREAMING_OIDC_REDIRECT_URI}"
+build_image external-gateway . gateways/Dockerfile.external-gateway EXTERNAL_GATEWAY_IMAGE \
+  --build-arg "SOURCE_REVISION=${GITHUB_SHA}" --build-arg "VERSION=${RELEASE_VERSION#v}"
+build_image gateway-agent . gateways/Dockerfile.gateway-agent GATEWAY_AGENT_IMAGE \
+  --build-arg "SOURCE_REVISION=${GITHUB_SHA}" --build-arg "VERSION=${RELEASE_VERSION#v}"
+build_image gateway-admin . gateways/Dockerfile.gateway-admin GATEWAY_ADMIN_IMAGE \
+  --build-arg "SOURCE_REVISION=${GITHUB_SHA}" --build-arg "VERSION=${RELEASE_VERSION#v}"
 
 created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+machine_arch="$(uname -m)"
+case "$machine_arch" in x86_64) target_platform=linux/amd64 ;; *) echo "Streaming release is qualified only for linux/amd64, host is $machine_arch" >&2; exit 1 ;; esac
 player_config_fingerprint="$(printf '%s\n%s\n%s\n' \
   "$STREAMING_PUBLIC_API_URL" "$STREAMING_OIDC_ISSUER_URI" "$STREAMING_OIDC_REDIRECT_URI" \
   | sha256sum | awk '{print $1}')"
+third_party_json='[]'
+for dependency in \
+  'external-edge|nginx:1.28.0-alpine' \
+  'postgres|postgres:16.13-alpine' \
+  'keycloak|quay.io/keycloak/keycloak:26.8.2' \
+  'kafka|apache/kafka:3.9.1' \
+  'rate-limiter|redis:8.12.0-alpine3.23' \
+  'mediamtx|bluenviron/mediamtx:1.13.1'; do
+  name="${dependency%%|*}"
+  reference="${dependency#*|}"
+  inspected="$(docker image inspect --format '{{json .}}' "$reference")" || { echo "required third-party image is missing: $name" >&2; exit 1; }
+  third_party_json="$(jq -cn --argjson prior "$third_party_json" --arg name "$name" --arg reference "$reference" --argjson image "$inspected" \
+    '$prior + [{name:$name,tag:$reference,imageId:$image.Id,registryDigests:($image.RepoDigests // [])}]')"
+done
+configuration_fingerprint="$(sha256sum docker-compose.streaming.yml docker-compose.streaming.production.yml deploy/external-gateway/compose.yml deploy/customer-gateway/agent.compose.yml deploy/nginx/external-gateway-edge.conf.example deploy/nginx/streaming-edge.conf.j2 gateways/Dockerfile.external-gateway gateways/Dockerfile.gateway-agent gateways/Dockerfile.gateway-admin | sha256sum | awk '{print $1}')"
+migration_fingerprint="$(find services -type f -path '*/db/migration/*' -print0 | sort -z | xargs -0 -r sha256sum | sha256sum | awk '{print $1}')"
 jq -s --arg version "$RELEASE_VERSION" --arg revision "$GITHUB_SHA" \
   --arg tree "$tree" --arg created "$created" --arg registry "$registry" \
   --arg player_config "$player_config_fingerprint" \
+  --arg configuration_fingerprint "$configuration_fingerprint" \
+  --arg migration_fingerprint "$migration_fingerprint" --arg arch "$target_platform" \
+  --argjson third_party "$third_party_json" \
   --arg mode "$RELEASE_MODE" \
-  '{schemaVersion:(if $mode == "ghcr" then 1 else 2 end),mode:$mode,releaseVersion:$version,sourceRevision:$revision,sourceTree:$tree,createdAt:$created,registry:$registry,platform:"linux/amd64",playerBuildConfigSha256:$player_config,images:.}' \
+  '{schemaVersion:(if $mode == "ghcr" then 2 else 3 end),mode:$mode,releaseVersion:$version,sourceRevision:$revision,sourceTree:$tree,workingTree:{clean:true},createdAt:$created,registry:$registry,platform:$arch,playerBuildConfigSha256:$player_config,configurationSha256:$configuration_fingerprint,databaseMigrationInventorySha256:$migration_fingerprint,images:.,thirdPartyImages:$third_party,registryDigestSemantics:(if $mode == "local" then "imageId is local Docker content identity; registry digests are recorded only when Docker reports RepoDigests" else "digest is the registry manifest digest" end)}' \
   "$records" > "$output/release-manifest.json"
 chmod 600 "$output/release-manifest.json" "$release_env_file"
+(
+  cd "$output"
+  sha256sum release-manifest.json "$(basename "$release_env_file")" > SHA256SUMS
+)
+chmod 600 "$output/SHA256SUMS"
 if [[ "$RELEASE_MODE" == local ]]; then
   completed=true
   rm -f "$output/BUILD_INCOMPLETE"
-  echo "Built seven local Streaming application images and verified their image IDs; no registry was contacted."
+  echo "Built ten coordinated local first-party images and verified their image IDs; no registry was contacted."
 else
-  echo "Published seven digest-pinned Streaming application images; coordinated manifest is ready for reviewed deployment."
+  echo "Published ten digest-pinned first-party images; coordinated manifest is ready for reviewed deployment."
 fi

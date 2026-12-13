@@ -1,5 +1,7 @@
 # Phase 3.8B — CI/CD and single-host demonstration deployment
 
+For the coordinated ten-image customer streaming and External Gateway local release, see [Unified release builder and manifest](UNIFIED_RELEASE_MANIFEST.md).
+
 > **Current status (2026-12-06):** the local release path and Ansible single-host flow have since been qualified on the physical iMac. Release `.3` is active; `.7` was deployed, reconciled idempotently and rolled back to `.3`. The accepted functional gate and operator-confirmed playback are recorded in [Phase 3.8F.2](../../PHASE_3_8F2_REPORT.md). This document preserves implementation details from Phase 3.8B; historical “not run” statements below are not current evidence. GHCR publication remains optional and has not been authorized for this deployment. Production DNS/TLS/firewall, secrets, backup restoration and capacity qualification remain open.
 
 > **Phase 3.8C operating update:** the immediate target is a private local investor demo on the existing VMware host. Local build/deploy instructions live in [Local release procedure](../../LOCAL_RELEASE_PROCEDURE.md), [Local rehearsal runbook](../../LOCAL_DEPLOYMENT_REHEARSAL.md), [Release qualification](../../RELEASE_QUALIFICATION.md), and the [3.8C report](../../PHASE_3_8C_REPORT.md). GitHub jobs now require explicit repository variables and were not triggered or configured remotely.

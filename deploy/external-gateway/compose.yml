@@ -1,0 +1,39 @@
+name: external-gateway
+
+# Single public TCP port is Nginx 443. Default host binding is loopback;
+# operators must deliberately set EDGE_BIND_ADDRESS after deployment review.
+services:
+  edge:
+    image: ${EXTERNAL_EDGE_IMAGE:?Set the pinned Nginx image reference from the release manifest}
+    ports:
+      - "${EDGE_BIND_ADDRESS:-127.0.0.1}:443:443/tcp"
+    volumes:
+      - ${EXTERNAL_EDGE_CONFIG:?Set a rendered edge config}:/etc/nginx/nginx.conf:ro
+      - ${BROWSER_CERT_DIR:?Set browser certificate directory}:/etc/external-gateway/tls:ro
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx:rw,noexec,nosuid,size=16m
+      - /var/run:rw,noexec,nosuid,size=2m
+      - /tmp:rw,noexec,nosuid,size=8m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging:
+      driver: local
+      options: {max-size: 10m, max-file: "5"}
+
+  gateway:
+    image: ${EXTERNAL_GATEWAY_IMAGE:-surveillance/external-gateway:0.1.0}
+    command: [/run/config/gateway.conf]
+    volumes:
+      - ${GATEWAY_CONFIG:?Set rendered gateway config}:/run/config/gateway.conf:ro
+      - ${GATEWAY_CERT_DIR:?Set Gateway certificate directory}:/run/certs:ro
+    network_mode: service:edge
+    read_only: true
+    tmpfs: [/tmp:rw,noexec,nosuid,size=8m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging:
+      driver: local
+      options: {max-size: 10m, max-file: "5"}

@@ -27,15 +27,20 @@ EXPECTED_IMAGES = {
     "camera-gateway",
     "video-ingest-agent",
     "broadcast-player",
+    "external-gateway",
+    "gateway-agent",
+    "gateway-admin",
 }
 INFRASTRUCTURE_IMAGES = {
+    "EXTERNAL_EDGE_IMAGE": (["edge"], "external-edge"),
     "STREAMING_PRODUCTION_POSTGRES_IMAGE": (["streaming-postgres", "keycloak-postgres"], "postgres"),
     "STREAMING_PRODUCTION_KEYCLOAK_IMAGE": (["keycloak"], "keycloak"),
     "STREAMING_PRODUCTION_KAFKA_IMAGE": (["kafka"], "kafka"),
     "STREAMING_PRODUCTION_REDIS_IMAGE": (["playback-rate-limiter"], "redis"),
     "STREAMING_PRODUCTION_MEDIAMTX_IMAGE": (["mediamtx"], "mediamtx"),
 }
-LOCAL_TAG = re.compile(r"^surveillance/streaming-[a-z-]+:v[0-9]+\.[0-9]+\.[0-9]+(?:[.-][A-Za-z0-9_.-]+)?$")
+GATEWAY_IMAGES = {"external-gateway", "gateway-agent", "gateway-admin"}
+LOCAL_TAG = re.compile(r"^surveillance/(?:streaming-[a-z-]+|external-gateway|gateway-agent|gateway-admin):v[0-9]+\.[0-9]+\.[0-9]+(?:[.-][A-Za-z0-9_.-]+)?$")
 IMAGE_ID = re.compile(r"^sha256:[0-9a-f]{64}$")
 REVISION = re.compile(r"^[0-9a-f]{40}$")
 RELEASE_VERSION = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$")
@@ -52,16 +57,17 @@ def run(args: list[str], *, capture: bool = True) -> str:
 
 def read_release(path: Path) -> tuple[dict, list[dict]]:
     manifest = json.loads(path.read_text(encoding="utf-8"))
-    if (manifest.get("schemaVersion") != 2 or manifest.get("mode") != "local"
+    if (manifest.get("schemaVersion") not in (2, 3) or manifest.get("mode") != "local"
             or manifest.get("platform") != "linux/amd64"
             or not RELEASE_VERSION.fullmatch(manifest.get("releaseVersion", ""))
             or not REVISION.fullmatch(manifest.get("sourceRevision", ""))):
         raise ValueError(f"unsupported local release manifest: {path.name}")
     records = manifest.get("images")
-    if not isinstance(records, list) or len(records) != 7:
-        raise ValueError(f"release must contain seven images: {path.name}")
+    expected = EXPECTED_IMAGES if manifest["schemaVersion"] == 3 else EXPECTED_IMAGES - GATEWAY_IMAGES
+    if not isinstance(records, list) or len(records) != len(expected):
+        raise ValueError(f"release image count does not match its schema: {path.name}")
     by_name = {record.get("name"): record for record in records if isinstance(record, dict)}
-    if set(by_name) != EXPECTED_IMAGES:
+    if set(by_name) != expected:
         raise ValueError(f"release image set is invalid: {path.name}")
     for name, record in by_name.items():
         tag = record.get("tag", "")
@@ -101,14 +107,24 @@ def extend_infrastructure(root: Path, environment_files: list[Path]) -> None:
     if not environment_files:
         raise ValueError("at least one rendered release environment is required")
     environments = [parse_image_environment(path) for path in environment_files]
-    if any(set(item) != set(INFRASTRUCTURE_IMAGES) for item in environments):
+    legacy_keys = set(INFRASTRUCTURE_IMAGES) - {"EXTERNAL_EDGE_IMAGE"}
+    has_unified_release = any(
+        json.loads(path.read_text(encoding="utf-8")).get("schemaVersion") == 3
+        for path in (root / "releases").glob("*/release-manifest.json")
+    )
+    allowed_keys = {frozenset(INFRASTRUCTURE_IMAGES)} if has_unified_release else {
+        frozenset(INFRASTRUCTURE_IMAGES), frozenset(legacy_keys)
+    }
+    if any(frozenset(item) not in allowed_keys for item in environments):
         raise ValueError("release environment is missing a required pinned infrastructure reference")
     if any(item != environments[0] for item in environments[1:]):
         raise ValueError("accepted releases use different infrastructure references")
 
     records = []
     source_tags = []
-    for variable, (services, short_name) in INFRASTRUCTURE_IMAGES.items():
+    image_inventory = {key: value for key, value in INFRASTRUCTURE_IMAGES.items()
+                       if key in environments[0]}
+    for variable, (services, short_name) in image_inventory.items():
         reference = environments[0][variable]
         if not re.fullmatch(r"[A-Za-z0-9./:_-]+@sha256:[0-9a-f]{64}", reference):
             raise ValueError(f"invalid immutable image reference for {variable}")
@@ -170,7 +186,14 @@ def validate_infrastructure(root: Path, *, aliases: bool = False) -> None:
         return
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     records = manifest.get("images", [])
-    if manifest.get("schemaVersion") != 1 or len(records) != len(INFRASTRUCTURE_IMAGES):
+    has_unified_release = any(
+        json.loads(path.read_text(encoding="utf-8")).get("schemaVersion") == 3
+        for path in (root / "releases").glob("*/release-manifest.json")
+    )
+    valid_counts = {len(INFRASTRUCTURE_IMAGES)} if has_unified_release else {
+        len(INFRASTRUCTURE_IMAGES), len(INFRASTRUCTURE_IMAGES) - 1
+    }
+    if manifest.get("schemaVersion") != 1 or len(records) not in valid_counts:
         raise ValueError("infrastructure image manifest is invalid")
     for record in records:
         reference = record["localTag"] if aliases else record["sourceTag"]

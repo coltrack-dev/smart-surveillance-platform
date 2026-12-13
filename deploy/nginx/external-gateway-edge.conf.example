@@ -2,8 +2,9 @@
 # Nginx stream owns the single public TCP port and routes by TLS SNI:
 # browser SNI is terminated by the local HTTP listener; Agent TLS is passed
 # unchanged to external-gateway where mandatory client certificate auth runs.
-# Replace example.invalid names, installation UUIDs and TLS paths. The sample
-# binds loopback for acceptance; exposure requires separate deployment review.
+# Replace example.invalid names, installation UUIDs and TLS paths. The
+# container listens on 443; Compose binds the host to loopback by default.
+# Wider host bindings require separate deployment review.
 
 worker_processes auto;
 pid /tmp/external-gateway-nginx.pid;
@@ -29,7 +30,7 @@ stream {
     upstream browser_https { server 127.0.0.1:9443; }
     upstream agent_mtls { server 127.0.0.1:8443; }
     server {
-        listen 127.0.0.1:443;
+        listen 0.0.0.0:443;
         ssl_preread on;
         proxy_connect_timeout 2s;
         proxy_timeout 10m;
