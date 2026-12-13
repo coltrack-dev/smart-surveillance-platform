@@ -1,10 +1,15 @@
 # Dedicated single-host Streaming edge. Domains and certificate paths are supplied by Ansible.
+# Native Nginx error messages may include the complete request target, including
+# playback-grant query values. Keep actionable request/upstream diagnostics in
+# the query-free access log below and do not persist raw error messages.
+error_log /dev/null emerg;
 server_tokens off;
 ssl_protocols TLSv1.2 TLSv1.3;
 
 log_format streaming_privacy_safe '$remote_addr [$time_local] '
     '"$request_method $uri $server_protocol" $status $body_bytes_sent '
-    'rt=$request_time ua="$http_user_agent"';
+    'rt=$request_time us=$upstream_status urt=$upstream_response_time '
+    'ua="$http_user_agent"';
 access_log /var/log/nginx/streaming-access.log streaming_privacy_safe;
 
 map $http_upgrade $connection_upgrade {

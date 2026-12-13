@@ -3,6 +3,7 @@ type RuntimeConfig = {
   keycloakUrl?: string
   keycloakRealm?: string
   keycloakClientId?: string
+  keycloakRedirectUri?: string
   authMode?: string
 }
 
@@ -22,11 +23,18 @@ export const oidcClientId = configured(runtime.keycloakClientId, import.meta.env
 export const oidcIssuer = runtime.keycloakUrl
   ? `${configured(runtime.keycloakUrl, undefined, 'Keycloak URL')!.replace(/\/$/, '')}/realms/${oidcRealm ?? ''}`
   : configured(import.meta.env.VITE_OIDC_ISSUER_URI, undefined, 'OIDC issuer')
-export const oidcRedirectUri = import.meta.env.VITE_OIDC_REDIRECT_URI
+export const oidcRedirectUri = configured(
+  runtime.keycloakRedirectUri,
+  runtime.authMode === 'oidc' ? `${window.location.origin}/` : import.meta.env.VITE_OIDC_REDIRECT_URI,
+  'OIDC redirect URI'
+)
 
 if (authMode === 'oidc' && (!oidcRealm || !oidcClientId || !oidcIssuer)) {
   throw new Error('OIDC runtime configuration requires Keycloak URL, realm and client ID')
 }
 if (!apiBaseUrl.startsWith('/') && new URL(apiBaseUrl, window.location.origin).origin !== window.location.origin) {
   if (runtime.apiBaseUrl !== undefined) throw new Error('Runtime API URL must be same-origin')
+}
+if (runtime.keycloakRedirectUri !== undefined && new URL(oidcRedirectUri!, window.location.origin).origin !== window.location.origin) {
+  throw new Error('Runtime OIDC redirect URI must be same-origin')
 }

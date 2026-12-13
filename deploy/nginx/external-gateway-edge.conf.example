@@ -7,11 +7,19 @@
 
 worker_processes auto;
 pid /tmp/external-gateway-nginx.pid;
-error_log stderr notice;
+# Nginx native error records may include full request targets. Playback grants
+# are query values, so keep operational status/timing in safe access logs and
+# do not persist raw error messages.
+error_log /dev/null emerg;
 
 events { worker_connections 256; }
 
 stream {
+    log_format external_tunnel_privacy_safe '$remote_addr [$time_local] '
+        '$protocol $status sent=$bytes_sent received=$bytes_received '
+        'session=$session_time';
+    access_log /dev/stdout external_tunnel_privacy_safe;
+
     map $ssl_preread_server_name $tls_backend {
         browser-a.example.invalid browser_https;
         browser-b.example.invalid browser_https;
@@ -53,7 +61,8 @@ http {
     }
 
     log_format external_privacy_safe '$remote_addr [$time_local] '
-        '"$request_method $uri $server_protocol" $status $body_bytes_sent rt=$request_time';
+        '"$request_method $uri $server_protocol" $status $body_bytes_sent '
+        'rt=$request_time us=$upstream_status urt=$upstream_response_time';
     access_log /dev/stdout external_privacy_safe;
 
     server {

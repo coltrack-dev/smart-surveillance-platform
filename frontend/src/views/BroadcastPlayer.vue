@@ -47,6 +47,7 @@ function rotateViewerCredential() {
 }
 
 const publicId = computed(() => String(route.params.publicId ?? ''))
+const sessionPublicId = String(route.params.publicId ?? '')
 const playerUrl = computed(() => window.location.href)
 const embedCode = computed(() => {
   const url = new URL(playerUrl.value)
@@ -91,11 +92,14 @@ async function playbackAuthorization(forceRenewal = false, retryInvalidSession =
     throw new Error(response.status === 401 ? 'This broadcast is private or your membership is no longer active.' : 'The broadcast is offline or unavailable.')
   }
   const result = await response.json() as { token: string; expiresAt: string; playlistUrl: string }
-  // The API returns a path-only URL. Resolve it against the gateway origin,
-  // never the player origin, which would serve the SPA fallback instead of HLS.
+  const playlistUrl = new URL(result.playlistUrl, window.location.origin)
+  if (playlistUrl.origin !== window.location.origin || !playlistUrl.pathname.startsWith('/broadcast-play/')) {
+    throw new Error('Playback authorization returned an invalid playlist URL.')
+  }
+  // Protected HLS stays on the browser origin and crosses the same gateway path.
   cachedAuthorization = {
     ...result,
-    playlistUrl: new URL(result.playlistUrl, `${apiRoot}/`).toString(),
+    playlistUrl: playlistUrl.toString(),
     expiresAt: Date.parse(result.expiresAt),
   }
   return cachedAuthorization
@@ -240,7 +244,8 @@ onBeforeUnmount(() => {
   window.clearInterval(viewerRenewalTimer)
   if (viewerCredential) {
     const apiRoot = API_URL.replace(/\/$/, '')
-    void fetch(`${apiRoot}/playback/${encodeURIComponent(publicId.value)}/session`, {
+    // The router updates route params before this hook runs during navigation.
+    void fetch(`${apiRoot}/playback/${encodeURIComponent(sessionPublicId)}/session`, {
       method: 'DELETE', keepalive: true, headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ credential: viewerCredential })
     }).catch(() => undefined)

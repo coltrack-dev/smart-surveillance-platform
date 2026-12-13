@@ -14,11 +14,12 @@ const keycloak = oidcEnabled
 let initialization: Promise<boolean> | null = null
 
 function authenticationRedirectUri(): string {
-  // The public watch route may need to complete OIDC check-sso after an
-  // anonymous playback grant is denied. Keep that callback on the watch page
-  // so the player can retry with the authenticated viewer token.
+  // A private watch page can trigger check-sso before the Keycloak adapter has
+  // an access token in this tab. Keep the requested page across the canonical
+  // root callback because Keycloak clients use exact redirect URIs.
   if (window.location.pathname.startsWith('/watch/')) {
-    return `${window.location.origin}${window.location.pathname}${window.location.search}`
+    const postLoginPath = `${window.location.pathname}${window.location.search}`
+    if (postLoginPath !== '/') sessionStorage.setItem('streaming.postLoginPath', postLoginPath)
   }
   return oidcRedirectUri || `${window.location.origin}/`
 }
