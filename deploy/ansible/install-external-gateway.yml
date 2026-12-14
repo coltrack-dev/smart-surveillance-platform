@@ -1,0 +1,929 @@
+---
+- name: Provision and install the isolated External Gateway staging edge
+  hosts: external_gateway_server
+  gather_facts: true
+  vars:
+    gateway_release_manifest: "{{ playbook_dir }}/../../release-artifacts/v4.2.6-demo.1/release-manifest.json"
+    gateway_project_name: phase426b-vmware-gateway
+    gateway_install_root: /home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1
+    gateway_runtime_uid: 10001
+    gateway_runtime_gid: 10001
+    gateway_installation_uuid_file: "{{ gateway_install_root }}/operator/installation.uuid"
+    gateway_tenant_uuid_file: "{{ gateway_install_root }}/operator/tenant.uuid"
+  tasks:
+    - name: Require explicit deployment inputs and private-only bind address
+      ansible.builtin.assert:
+        that:
+          - gateway_tenant_uuid is defined
+          - gateway_edge_bind_address == '192.168.50.39'
+          - gateway_edge_private_hostname is defined
+          - gateway_browser_hostname is defined
+          - gateway_project_name == 'phase426b-vmware-gateway'
+          - ansible_facts.architecture in ['x86_64', 'amd64']
+        fail_msg: "Provide the protected tenant UUID and exact private staging inputs."
+
+    - name: Load accepted release manifest
+      ansible.builtin.set_fact:
+        gateway_release: "{{ lookup('ansible.builtin.file', gateway_release_manifest) | from_json }}"
+
+    - name: Validate manifest checkpoint and required image identities
+      ansible.builtin.assert:
+        that:
+          - gateway_release.releaseVersion == 'v4.2.6-demo.1'
+          - gateway_release.sourceRevision == '3d307707b4165a5862102e20f9b8ae35e503f990'
+          - gateway_release.platform == 'linux/amd64'
+          - gateway_release.images | selectattr('name', 'equalto', 'external-gateway') | list | length == 1
+          - gateway_release.thirdPartyImages | selectattr('name', 'equalto', 'external-edge') | list | length == 1
+
+    - name: Set image references only from accepted manifest
+      ansible.builtin.set_fact:
+        gateway_runtime_image: "{{ (gateway_release.images | selectattr('name', 'equalto', 'external-gateway') | first).reference }}"
+        gateway_admin_runtime_image: "{{ (gateway_release.images | selectattr('name', 'equalto', 'gateway-admin') | first).reference }}"
+        gateway_edge_runtime_image: "{{ (gateway_release.thirdPartyImages | selectattr('name', 'equalto', 'external-edge') | first).registryDigests | first }}"
+
+    - name: Create isolated installation directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ gateway_install_root }}", mode: "0711" }
+        - { path: "{{ gateway_install_root }}/operator", mode: "0711" }
+        - { path: "{{ gateway_install_root }}/runtime", mode: "0711" }
+        - { path: "{{ gateway_install_root }}/runtime/gateway-certs", mode: "0711" }
+        - { path: "{{ gateway_install_root }}/runtime/browser-certs", mode: "0711" }
+
+    - name: Check whether runtime config directory exists
+      ansible.builtin.stat:
+        path: "{{ gateway_install_root }}/runtime/config"
+      register: gateway_config_directory
+
+    - name: Restore installer ownership and runtime group on existing config directory
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=0:0
+          - --volume
+          - "{{ gateway_install_root }}/runtime:/runtime"
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_admin_runtime_image }}"
+          - -ec
+          - "chown -R 1000:10001 /runtime/config; chmod 2770 /runtime/config"
+      changed_when: false
+      when: gateway_config_directory.stat.exists
+
+    - name: Create protected runtime config directory
+      ansible.builtin.file:
+        path: "{{ gateway_install_root }}/runtime/config"
+        state: directory
+        mode: "2770"
+
+    - name: Check idempotent installation and tenant identifiers
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ gateway_installation_uuid_file }}"
+        - "{{ gateway_tenant_uuid_file }}"
+      register: gateway_identifier_stats
+
+    - name: Generate installation UUID only for a fresh deployment
+      ansible.builtin.command: python3 -c 'import uuid; print(uuid.uuid4())'
+      register: gateway_generated_installation_uuid
+      changed_when: true
+      when: not gateway_identifier_stats.results[0].stat.exists
+
+    - name: Persist installation UUID outside repository and release artifacts
+      ansible.builtin.copy:
+        dest: "{{ gateway_installation_uuid_file }}"
+        content: "{{ gateway_generated_installation_uuid.stdout }}\n"
+        mode: "0600"
+      when: not gateway_identifier_stats.results[0].stat.exists
+
+    - name: Persist explicit tenant UUID on first provisioning
+      ansible.builtin.copy:
+        dest: "{{ gateway_tenant_uuid_file }}"
+        content: "{{ gateway_tenant_uuid }}\n"
+        mode: "0600"
+      when: not gateway_identifier_stats.results[1].stat.exists
+
+    - name: Read persisted installation and tenant IDs
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - "{{ gateway_installation_uuid_file }}"
+        - "{{ gateway_tenant_uuid_file }}"
+      register: gateway_persisted_identifiers
+      no_log: true
+
+    - name: Store persisted IDs as facts
+      ansible.builtin.set_fact:
+        gateway_installation_uuid: "{{ gateway_persisted_identifiers.results[0].content | b64decode | trim }}"
+        gateway_persisted_tenant_uuid: "{{ gateway_persisted_identifiers.results[1].content | b64decode | trim }}"
+      no_log: true
+
+    - name: Reject tenant mapping drift on rerun
+      ansible.builtin.assert:
+        that:
+          - gateway_persisted_tenant_uuid == gateway_tenant_uuid
+          - gateway_installation_uuid is match('^[0-9a-f-]{36}$')
+      no_log: true
+
+    - name: Prepare gateway-admin-owned secure state directory
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=0:0
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator"
+          - --entrypoint
+          - /usr/bin/chown
+          - "{{ gateway_admin_runtime_image }}"
+          - "10001:10001"
+          - /operator
+      changed_when: false
+
+    - name: Create Agent CA and registry directories with runtime UID ownership
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator"
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_admin_runtime_image }}"
+          - -ec
+          - "mkdir -p /operator/admin-state; chmod 0700 /operator/admin-state"
+      changed_when: false
+
+    - name: Check whether the one-time Agent CA already exists as its owner
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator:ro"
+          - --entrypoint
+          - /usr/bin/test
+          - "{{ gateway_admin_runtime_image }}"
+          - -f
+          - /operator/agent-ca/agent-ca.key
+      register: gateway_agent_ca_key
+      changed_when: false
+      failed_when: false
+
+    - name: Remove only an empty CA output directory left by an interrupted first run
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator"
+          - --entrypoint
+          - /bin/rmdir
+          - "{{ gateway_admin_runtime_image }}"
+          - /operator/agent-ca
+      register: gateway_empty_ca_dir
+      changed_when: gateway_empty_ca_dir.rc == 0
+      failed_when: false
+      when: gateway_agent_ca_key.rc != 0
+
+    - name: Initialize dedicated staging Agent CA once
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator"
+          - "{{ gateway_admin_runtime_image }}"
+          - ca-init
+          - /operator/agent-ca
+          - "365"
+      when: gateway_agent_ca_key.rc != 0
+      no_log: true
+
+    - name: Check whether installation registry state exists as its owner
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator:ro"
+          - --entrypoint
+          - /usr/bin/test
+          - "{{ gateway_admin_runtime_image }}"
+          - -f
+          - /operator/admin-state/installations.state
+      register: gateway_registry_state
+      changed_when: false
+      failed_when: false
+
+    - name: Register installation once using gateway-admin
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator"
+          - "{{ gateway_admin_runtime_image }}"
+          - installation-add
+          - /operator/admin-state
+          - "{{ gateway_installation_uuid }}"
+          - "{{ gateway_persisted_tenant_uuid }}"
+      when: gateway_registry_state.rc != 0
+      no_log: true
+
+    - name: Verify existing registry still contains the persisted installation and tenant
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator:ro"
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_admin_runtime_image }}"
+          - -ec
+          - "grep -F 'installation={{ gateway_installation_uuid }}|{{ gateway_persisted_tenant_uuid }}|' /operator/admin-state/installations.state"
+      changed_when: false
+      no_log: true
+
+    - name: Check existing TLS materials
+      ansible.builtin.stat:
+        path: "{{ item.path }}"
+      loop:
+        - { path: "{{ gateway_install_root }}/runtime/gateway-certs/gateway.key" }
+        - { path: "{{ gateway_install_root }}/runtime/gateway-certs/gateway.crt" }
+        - { path: "{{ gateway_install_root }}/runtime/browser-certs/browser.key" }
+        - { path: "{{ gateway_install_root }}/runtime/browser-certs/browser.crt" }
+      register: gateway_tls_key_stats
+
+    - name: Refuse partial TLS state instead of replacing keys
+      ansible.builtin.assert:
+        that:
+          - gateway_tls_key_stats.results[0].stat.exists == gateway_tls_key_stats.results[1].stat.exists
+          - gateway_tls_key_stats.results[2].stat.exists == gateway_tls_key_stats.results[3].stat.exists
+          - gateway_tls_key_stats.results[0].stat.exists == gateway_tls_key_stats.results[2].stat.exists
+        fail_msg: "Partial Gateway/browser TLS pair state requires explicit operator recovery; installer will not rotate credentials."
+
+    - name: Generate separate Gateway server and browser TLS credentials once
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/runtime/{{ item.directory }}:/certs"
+          - --entrypoint
+          - /usr/bin/openssl
+          - "{{ gateway_admin_runtime_image }}"
+          - req
+          - -x509
+          - -newkey
+          - rsa:3072
+          - -nodes
+          - -days
+          - "365"
+          - -subj
+          - "/CN={{ item.common_name }}"
+          - -addext
+          - "subjectAltName=DNS:{{ item.common_name }}"
+          - -addext
+          - "extendedKeyUsage=serverAuth"
+          - -keyout
+          - "/certs/{{ item.name }}.key"
+          - -out
+          - "/certs/{{ item.name }}.crt"
+      loop:
+        - common_name: "{{ gateway_edge_private_hostname }}"
+          directory: gateway-certs
+          name: gateway
+        - common_name: "{{ gateway_browser_hostname }}"
+          directory: browser-certs
+          name: browser
+      when: not gateway_tls_key_stats.results[0].stat.exists
+      no_log: true
+
+    - name: Create a protected separate Gateway TLS CA directory
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator"
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_admin_runtime_image }}"
+          - -ec
+          - "mkdir -p /operator/gateway-tls-ca; chmod 0700 /operator/gateway-tls-ca"
+      changed_when: false
+
+    - name: Check the separate Gateway TLS CA key and certificate
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator:ro"
+          - --entrypoint
+          - /usr/bin/test
+          - "{{ gateway_admin_runtime_image }}"
+          - -f
+          - "{{ item }}"
+      loop:
+        - /operator/gateway-tls-ca/ca.key
+        - /operator/gateway-tls-ca/ca.crt
+      register: gateway_tls_ca_material
+      changed_when: false
+      failed_when: false
+
+    - name: Refuse a partial separate Gateway TLS CA instead of replacing it
+      ansible.builtin.assert:
+        that:
+          - gateway_tls_ca_material.results[0].rc == gateway_tls_ca_material.results[1].rc
+        fail_msg: "Partial Gateway TLS CA state requires explicit operator recovery; installer will not rotate it."
+
+    - name: Initialize the dedicated Gateway TLS CA once
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator"
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_admin_runtime_image }}"
+          - -ec
+          - >-
+            umask 077;
+            openssl req -x509 -newkey rsa:3072 -nodes -sha256 -days 365
+            -subj '/CN=Phase426b Gateway TLS Root'
+            -addext 'basicConstraints=critical,CA:TRUE,pathlen:0'
+            -addext 'keyUsage=critical,keyCertSign,cRLSign'
+            -keyout /operator/gateway-tls-ca/ca.key
+            -out /operator/gateway-tls-ca/ca.crt;
+            chmod 0444 /operator/gateway-tls-ca/ca.crt
+      when: gateway_tls_ca_material.results[0].rc != 0
+      no_log: true
+
+    - name: Render explicit Gateway server leaf certificate extensions
+      ansible.builtin.template:
+        src: templates/external-gateway-server-cert.ext.j2
+        dest: "{{ gateway_install_root }}/runtime/config/gateway-server-cert.ext"
+        owner: "1000"
+        group: "10001"
+        mode: "0640"
+
+    - name: Check existing Gateway server CSR and CA-signed leaf
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator:ro"
+          - --entrypoint
+          - /usr/bin/test
+          - "{{ gateway_admin_runtime_image }}"
+          - -f
+          - "{{ item }}"
+      loop:
+        - /operator/gateway-tls-ca/gateway.csr
+        - /operator/gateway-tls-ca/gateway-leaf.crt
+      register: gateway_tls_leaf_material
+      changed_when: false
+      failed_when: false
+
+    - name: Refuse partial Gateway TLS CSR and leaf state
+      ansible.builtin.assert:
+        that:
+          - gateway_tls_leaf_material.results[0].rc == gateway_tls_leaf_material.results[1].rc
+        fail_msg: "Partial Gateway TLS leaf state requires explicit operator recovery; installer will not rotate it."
+
+    - name: Create Gateway CSR from the existing server private key once
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator"
+          - --volume
+          - "{{ gateway_install_root }}/runtime/gateway-certs:/certs:ro"
+          - --entrypoint
+          - /usr/bin/openssl
+          - "{{ gateway_admin_runtime_image }}"
+          - req
+          - -new
+          - -sha256
+          - -key
+          - /certs/gateway.key
+          - -subj
+          - "/CN={{ gateway_edge_private_hostname }}"
+          - -addext
+          - "subjectAltName=DNS:{{ gateway_edge_private_hostname }}"
+          - -out
+          - /operator/gateway-tls-ca/gateway.csr
+      when: gateway_tls_leaf_material.results[0].rc != 0
+      no_log: true
+
+    - name: Sign the Gateway server CSR with the dedicated TLS CA once
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator"
+          - --volume
+          - "{{ gateway_install_root }}/runtime/config:/config:ro"
+          - --entrypoint
+          - /usr/bin/openssl
+          - "{{ gateway_admin_runtime_image }}"
+          - x509
+          - -req
+          - -sha256
+          - -in
+          - /operator/gateway-tls-ca/gateway.csr
+          - -CA
+          - /operator/gateway-tls-ca/ca.crt
+          - -CAkey
+          - /operator/gateway-tls-ca/ca.key
+          - -CAcreateserial
+          - -days
+          - "360"
+          - -extfile
+          - /config/gateway-server-cert.ext
+          - -out
+          - /operator/gateway-tls-ca/gateway-leaf.crt
+      when: gateway_tls_leaf_material.results[1].rc != 0
+      no_log: true
+
+    - name: Verify Gateway leaf chain, hostname and non-CA server usage
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator:ro"
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_admin_runtime_image }}"
+          - -ec
+          - >-
+            openssl verify -CAfile /operator/gateway-tls-ca/ca.crt
+            -purpose sslserver -verify_hostname {{ gateway_edge_private_hostname }}
+            /operator/gateway-tls-ca/gateway-leaf.crt;
+            openssl x509 -in /operator/gateway-tls-ca/gateway-leaf.crt
+            -noout -ext basicConstraints;
+            openssl x509 -in /operator/gateway-tls-ca/gateway-leaf.crt
+            -noout -ext extendedKeyUsage
+      register: gateway_tls_leaf_validation
+      changed_when: false
+
+    - name: Require Gateway server leaf to be non-CA and server-auth only
+      ansible.builtin.assert:
+        that:
+          - gateway_tls_leaf_validation.stdout is search('CA:FALSE')
+          - gateway_tls_leaf_validation.stdout is search('TLS Web Server Authentication')
+          - gateway_tls_leaf_validation.stdout is not search('TLS Web Client Authentication')
+
+    - name: Check whether the active Gateway certificate already matches the verified leaf
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator:ro"
+          - --volume
+          - "{{ gateway_install_root }}/runtime/gateway-certs:/certs:ro"
+          - --entrypoint
+          - /usr/bin/cmp
+          - "{{ gateway_admin_runtime_image }}"
+          - -s
+          - /operator/gateway-tls-ca/gateway-leaf.crt
+          - /certs/gateway.crt
+      register: gateway_tls_active_leaf_match
+      changed_when: false
+      failed_when: false
+
+    - name: Preserve the previous Gateway certificate before its demonstrated Rustls incompatibility is corrected
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator"
+          - --volume
+          - "{{ gateway_install_root }}/runtime/gateway-certs:/certs:ro"
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_admin_runtime_image }}"
+          - -ec
+          - "if [ ! -e /operator/gateway-tls-ca/previous-gateway.crt ]; then cp /certs/gateway.crt /operator/gateway-tls-ca/previous-gateway.crt; chmod 0444 /operator/gateway-tls-ca/previous-gateway.crt; fi"
+      when: gateway_tls_active_leaf_match.rc != 0
+      no_log: true
+
+    - name: Install the verified Gateway TLS root for Agent trust
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator:ro"
+          - --volume
+          - "{{ gateway_install_root }}/runtime/gateway-certs:/certs"
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_admin_runtime_image }}"
+          - -ec
+          - "cp /operator/gateway-tls-ca/ca.crt /certs/gateway-tls-ca.next.crt; chmod 0444 /certs/gateway-tls-ca.next.crt; mv -f /certs/gateway-tls-ca.next.crt /certs/gateway-tls-ca.crt"
+      register: gateway_tls_root_install
+      when: gateway_tls_active_leaf_match.rc != 0
+      changed_when: true
+
+    - name: Atomically replace only the Gateway certificate while retaining its private key
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator:ro"
+          - --volume
+          - "{{ gateway_install_root }}/runtime/gateway-certs:/certs"
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_admin_runtime_image }}"
+          - -ec
+          - "cp /operator/gateway-tls-ca/gateway-leaf.crt /certs/gateway.next.crt; chmod 0444 /certs/gateway.next.crt; mv -f /certs/gateway.next.crt /certs/gateway.crt"
+      register: gateway_tls_leaf_install
+      when: gateway_tls_active_leaf_match.rc != 0
+      changed_when: true
+
+    - name: Mark whether the Gateway service must reload its corrected TLS leaf
+      ansible.builtin.set_fact:
+        gateway_tls_leaf_changed: "{{ gateway_tls_active_leaf_match.rc != 0 }}"
+
+    - name: Copy public Agent CA certificate into runtime directory
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=0:0
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator:ro"
+          - --volume
+          - "{{ gateway_install_root }}/runtime/gateway-certs:/certs"
+          - --entrypoint
+          - /bin/cp
+          - "{{ gateway_admin_runtime_image }}"
+          - /operator/agent-ca/agent-ca.crt
+          - /certs/agent-ca.crt
+      changed_when: false
+
+    - name: Install Gateway base configuration template
+      ansible.builtin.template:
+        src: templates/external-gateway-base.conf.j2
+        dest: "{{ gateway_install_root }}/runtime/config/gateway-base.conf"
+        mode: "0640"
+
+    - name: Install query-safe default-deny External Edge configuration
+      ansible.builtin.template:
+        src: templates/external-gateway-edge.conf.j2
+        dest: "{{ gateway_install_root }}/runtime/config/nginx.conf"
+        mode: "0640"
+
+    - name: Install non-secret Compose environment from accepted manifest
+      ansible.builtin.copy:
+        dest: "{{ gateway_install_root }}/runtime/compose.env"
+        mode: "0600"
+        content: |
+          EXTERNAL_EDGE_IMAGE={{ gateway_edge_runtime_image }}
+          EDGE_BIND_ADDRESS={{ gateway_edge_bind_address }}
+          EXTERNAL_EDGE_CONFIG={{ gateway_install_root }}/runtime/config/nginx.conf
+          BROWSER_CERT_DIR={{ gateway_install_root }}/runtime/browser-certs
+          EXTERNAL_GATEWAY_IMAGE={{ gateway_runtime_image }}
+          GATEWAY_CONFIG={{ gateway_install_root }}/runtime/config/gateway.conf
+          GATEWAY_CERT_DIR={{ gateway_install_root }}/runtime/gateway-certs
+
+    - name: Prepare runtime ownership while preserving installer write access to config directory
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=0:0
+          - --volume
+          - "{{ gateway_install_root }}/runtime:/runtime"
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_admin_runtime_image }}"
+          - -ec
+          - "chown -R 1000:10001 /runtime/config; chmod 2770 /runtime/config; chown -R 10001:10001 /runtime/gateway-certs /runtime/browser-certs"
+      changed_when: false
+
+    - name: Check if Gateway config has already been exported
+      ansible.builtin.stat:
+        path: "{{ gateway_install_root }}/runtime/config/gateway.conf"
+      register: gateway_exported_config
+
+    - name: Export validated explicit Gateway registry configuration
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator"
+          - --volume
+          - "{{ gateway_install_root }}/runtime/config:/config"
+          - "{{ gateway_admin_runtime_image }}"
+          - gateway-export
+          - /operator/admin-state
+          - /config/gateway-base.conf
+          - /config/gateway.conf
+      register: gateway_export_result
+      changed_when: gateway_export_result.rc == 0
+      when: not gateway_exported_config.stat.exists
+
+    - name: Set runtime ownership on bind-mounted certificates and installer-owned config
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=0:0
+          - --volume
+          - "{{ gateway_install_root }}/runtime:/runtime"
+          - --entrypoint
+          - /usr/bin/chown
+          - "{{ gateway_admin_runtime_image }}"
+          - -R
+          - "10001:10001"
+          - /runtime/gateway-certs
+          - /runtime/browser-certs
+      changed_when: false
+
+    - name: Restore config ownership for repeatable rendering and runtime group access
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=0:0
+          - --volume
+          - "{{ gateway_install_root }}/runtime/config:/runtime/config"
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_admin_runtime_image }}"
+          - -ec
+          - "chown -R 1000:10001 /runtime/config; chmod 2770 /runtime/config"
+      changed_when: false
+
+    - name: Restrict mounted key and config file permissions
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=0:0
+          - --volume
+          - "{{ gateway_install_root }}/runtime:/runtime"
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_admin_runtime_image }}"
+          - -ec
+          - "chmod 0400 /runtime/gateway-certs/gateway.key /runtime/browser-certs/browser.key; chmod 0640 /runtime/config/gateway.conf /runtime/config/gateway-base.conf /runtime/config/nginx.conf; chmod 0444 /runtime/gateway-certs/gateway.crt /runtime/gateway-certs/agent-ca.crt /runtime/browser-certs/browser.crt; chmod 2770 /runtime/config; chmod 0711 /runtime/gateway-certs /runtime/browser-certs"
+      changed_when: false
+
+    - name: Verify no private key is world-readable and owners are UID/GID 10001
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/runtime:/runtime:ro"
+          - --entrypoint
+          - /usr/bin/stat
+          - "{{ gateway_admin_runtime_image }}"
+          - -c
+          - "%u:%g %a %n"
+          - "{{ item }}"
+      loop:
+        - /runtime/gateway-certs/gateway.key
+        - /runtime/browser-certs/browser.key
+        - /runtime/config/gateway.conf
+      register: gateway_runtime_permissions
+      changed_when: false
+
+    - name: Assert runtime UID/GID and restrictive modes
+      ansible.builtin.assert:
+        that:
+          - (item.stdout is search('^10001:10001 400 ') if 'gateway.key' in item.item or 'browser.key' in item.item else item.stdout is search('^1000:10001 640 '))
+      loop: "{{ gateway_runtime_permissions.results }}"
+
+    - name: Check accepted images exist locally and match manifest IDs
+      ansible.builtin.command:
+        argv:
+          - docker
+          - image
+          - inspect
+          - --format
+          - "{{'{{'}}.Id{{'}}'}}"
+          - "{{ item.reference }}"
+      loop: "{{ gateway_release.images | selectattr('name', 'in', ['external-gateway', 'gateway-admin']) | list }}"
+      register: gateway_image_checks
+      changed_when: false
+
+    - name: Assert accepted Gateway and Admin image IDs
+      ansible.builtin.assert:
+        that:
+          - item.stdout == item.item.imageId
+      loop: "{{ gateway_image_checks.results }}"
+
+    - name: Verify digest-pinned Edge image matches manifest identity
+      ansible.builtin.command:
+        argv:
+          - docker
+          - image
+          - inspect
+          - --format
+          - "{{'{{'}}.Id{{'}}'}}"
+          - "{{ gateway_edge_runtime_image }}"
+      register: gateway_edge_image_check
+      changed_when: false
+
+    - name: Assert accepted Edge image ID
+      ansible.builtin.assert:
+        that:
+          - gateway_edge_image_check.stdout == (gateway_release.thirdPartyImages | selectattr('name', 'equalto', 'external-edge') | first).imageId
+
+
+    - name: Validate Gateway Compose rendering without starting services
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - --project-name
+          - "{{ gateway_project_name }}"
+          - --env-file
+          - "{{ gateway_install_root }}/runtime/compose.env"
+          - --file
+          - "{{ playbook_dir }}/../external-gateway/compose.yml"
+          - config
+          - -q
+      changed_when: false
+
+    - name: Validate Nginx configuration using the accepted image without publishing ports
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --network=none
+          - --user=10001:10001
+          - --read-only
+          - --tmpfs
+          - /tmp:rw,noexec,nosuid,size=8m
+          - --tmpfs
+          - /var/cache/nginx:rw,noexec,nosuid,size=16m,uid=10001,gid=10001,mode=0700
+          - --volume
+          - "{{ gateway_install_root }}/runtime/config/nginx.conf:/etc/nginx/nginx.conf:ro"
+          - --volume
+          - "{{ gateway_install_root }}/runtime/browser-certs:/etc/external-gateway/tls:ro"
+          - --entrypoint
+          - nginx
+          - "{{ gateway_edge_runtime_image }}"
+          - -t
+      changed_when: false
+
+    - name: Start isolated External Gateway project without pulls
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - --project-name
+          - "{{ gateway_project_name }}"
+          - --env-file
+          - "{{ gateway_install_root }}/runtime/compose.env"
+          - --file
+          - "{{ playbook_dir }}/../external-gateway/compose.yml"
+          - up
+          - -d
+          - --pull
+          - never
+      register: gateway_compose_up
+      changed_when: "'Started' in gateway_compose_up.stdout or 'Created' in gateway_compose_up.stdout"
+
+    - name: Restart only Gateway after a demonstrated TLS leaf correction
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - --project-name
+          - "{{ gateway_project_name }}"
+          - --env-file
+          - "{{ gateway_install_root }}/runtime/compose.env"
+          - --file
+          - "{{ playbook_dir }}/../external-gateway/compose.yml"
+          - restart
+          - gateway
+      when: gateway_tls_leaf_changed | bool
+      changed_when: true
+
+    - name: Wait for Edge TLS socket on the private interface
+      ansible.builtin.wait_for:
+        host: "{{ gateway_edge_bind_address }}"
+        port: "{{ gateway_edge_host_port }}"
+        timeout: 45
+
+    - name: Verify actual running UID/GID for Gateway and Edge
+      ansible.builtin.command:
+        argv:
+          - docker
+          - inspect
+          - --format
+          - "{{'{{'}}.Config.User{{'}}'}} {{'{{'}}.State.Running{{'}}'}} {{'{{'}}.Image{{'}}'}}"
+          - "{{ gateway_project_name }}-gateway-1"
+          - "{{ gateway_project_name }}-edge-1"
+      register: gateway_runtime_identity
+      changed_when: false
+
+    - name: Verify installed runtime identities and running state
+      ansible.builtin.assert:
+        that:
+          - gateway_runtime_identity.stdout_lines | length == 2
+          - gateway_runtime_identity.stdout_lines[0] is match('^10001:10001 true sha256:')
+          - gateway_runtime_identity.stdout_lines[1] is match('^10001:10001 true sha256:')

@@ -1,0 +1,114 @@
+location = / {
+    limit_except GET HEAD { deny all; }
+    proxy_pass http://customer_frontend;
+}
+location = /index.html {
+    limit_except GET HEAD { deny all; }
+    proxy_pass http://customer_frontend;
+}
+location = /runtime-config.js {
+    limit_except GET HEAD { deny all; }
+    alias /etc/nginx/runtime-config.js;
+    default_type application/javascript;
+    add_header Cache-Control no-store always;
+}
+location ~ "^/assets/[A-Za-z0-9._-]+\.(js|css)$" {
+    limit_except GET HEAD { deny all; }
+    proxy_pass http://customer_frontend;
+}
+location = /app {
+    limit_except GET HEAD { deny all; }
+    proxy_pass http://customer_frontend;
+}
+location ~ "^/watch/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" {
+    limit_except GET HEAD { deny all; }
+    proxy_pass http://customer_frontend;
+}
+
+location = /api/cameras {
+    limit_except GET POST { deny all; }
+    proxy_pass http://customer_api/api/v1/cameras;
+}
+location = /api/v1/cameras {
+    limit_except GET POST { deny all; }
+    proxy_pass http://customer_api;
+}
+location = /api/v1/cameras/usage {
+    limit_except GET { deny all; }
+    proxy_pass http://customer_api;
+}
+location = /api/v1/identity/me {
+    limit_except GET { deny all; }
+    proxy_pass http://customer_api;
+}
+location = /api/v1/identity/me/memberships {
+    limit_except GET { deny all; }
+    proxy_pass http://customer_api;
+}
+location = /api/v1/organizations {
+    limit_except GET POST { deny all; }
+    proxy_pass http://customer_api;
+}
+location ~ "^/api/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" {
+    limit_except GET PATCH { deny all; }
+    proxy_pass http://customer_api;
+}
+location ~ "^/api/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}/(members|invitations)$" {
+    limit_except GET POST { deny all; }
+    proxy_pass http://customer_api;
+}
+location = /api/v1/broadcasts/usage {
+    limit_except GET { deny all; }
+    proxy_pass http://customer_api;
+}
+location = /api/v1/broadcasts/viewer-usage {
+    limit_except GET { deny all; }
+    proxy_pass http://customer_api;
+}
+location = /api/v1/broadcasts {
+    limit_except GET POST { deny all; }
+    proxy_pass http://customer_api;
+}
+location ~ "^/api/v1/broadcasts/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}/enabled$" {
+    limit_except PUT { deny all; }
+    proxy_pass http://customer_api;
+}
+location ~ "^/api/v1/broadcasts/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}/playback$" {
+    limit_except POST { deny all; }
+    proxy_pass http://customer_api;
+}
+location ~ "^/api/v1/streams/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" {
+    limit_except GET { deny all; }
+    proxy_pass http://customer_api;
+}
+location ~ "^/api/playback/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}/session$" {
+    limit_except POST DELETE { deny all; }
+    proxy_pass http://customer_api;
+}
+location ~ "^/api/playback/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}/token$" {
+    limit_except GET { deny all; }
+    proxy_pass http://customer_api;
+}
+location ~ "^/broadcast-play/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}/[A-Za-z0-9._-]+$" {
+    limit_except GET HEAD { deny all; }
+    proxy_pass http://customer_api;
+}
+
+location = /realms/streaming/.well-known/openid-configuration {
+    limit_except GET HEAD { deny all; }
+    proxy_pass http://customer_keycloak;
+}
+location ~ "^/realms/streaming/protocol/openid-connect/(auth|token|certs|logout|login-status-iframe\.html)$" {
+    limit_except GET POST HEAD { deny all; }
+    proxy_pass http://customer_keycloak;
+}
+location = /realms/streaming/login-actions/authenticate {
+    limit_except GET POST { deny all; }
+    proxy_pass http://customer_keycloak;
+}
+location ~ "^/resources/[A-Za-z0-9._/-]+$" {
+    limit_except GET HEAD { deny all; }
+    proxy_pass http://customer_keycloak;
+}
+
+location / { return 404; }

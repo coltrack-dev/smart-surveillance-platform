@@ -1,0 +1,193 @@
+---
+- name: Repoint the existing authorized Agent identity at the new local customer ingress
+  hosts: imac-staging
+  become: true
+  gather_facts: false
+  vars:
+    customer_project_root: /opt/smart-surveillance/streaming-v4.2.6-demo.1
+    customer_agent_config: "{{ customer_project_root }}/config/customer-agent"
+    customer_agent_cert_dir: /home/tatarino/.local/share/smart-surveillance/gateway-agent-smoke/v4.2.6-demo.1/credentials/credential-v2
+    customer_agent_env: "{{ customer_project_root }}/config/customer-agent.compose.env"
+    customer_agent_compose: "{{ customer_project_root }}/config/agent-customer.compose.yml"
+    customer_agent_image: surveillance/gateway-agent:v4.2.6-demo.1
+    customer_agent_admin_image: surveillance/gateway-admin:v4.2.6-demo.1
+  tasks:
+    - name: Require explicit installation, tenant and fixed upstream values
+      ansible.builtin.assert:
+        that:
+          - required_gateway_installation_uuid is match('^[0-9a-f-]{36}$')
+          - required_gateway_tenant_uuid == '776a1197-d333-4a5a-bcbd-2fb7463b1406'
+          - required_gateway_agent_tls_hostname == 'agent.phase426b.test'
+          - required_gateway_edge_private_address == '192.168.50.39'
+          - required_gateway_customer_upstream == '172.28.221.10:8080'
+
+    - name: Require a validated local HTTPS ingress before Agent replacement
+      ansible.builtin.command:
+        argv: [docker, ps, --filter, name=phase426b-customer-ingress-customer-ingress-1]
+      register: customer_ingress_running
+      changed_when: false
+
+    - name: Require local ingress to be active
+      ansible.builtin.assert:
+        that: ["'phase426b-customer-ingress-customer-ingress-1' in customer_ingress_running.stdout"]
+
+    - name: Inspect accepted Agent certificate, private key and Gateway CA files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ customer_agent_cert_dir }}/agent.crt"
+        - "{{ customer_agent_cert_dir }}/agent.key"
+        - "{{ customer_agent_cert_dir }}/gateway-tls-ca.crt"
+      register: customer_agent_credential_stats
+
+    - name: Require the existing accepted Agent identity and secure key permissions
+      ansible.builtin.assert:
+        that:
+          - customer_agent_credential_stats.results | map(attribute='stat.exists') | min
+          - customer_agent_credential_stats.results[1].stat.uid == 10001
+          - customer_agent_credential_stats.results[1].stat.gid == 10001
+          - customer_agent_credential_stats.results[1].stat.mode == '0400'
+          - customer_agent_credential_stats.results[0].stat.mode in ['0644', '0444']
+          - customer_agent_credential_stats.results[2].stat.mode in ['0644', '0444']
+
+    - name: Verify the Gateway server certificate against the Agent server-trust root
+      ansible.builtin.command:
+        argv: [openssl, verify, -CAfile, "{{ customer_agent_cert_dir }}/gateway-tls-ca.crt", "{{ customer_agent_cert_dir }}/gateway.crt"]
+      register: customer_agent_cert_verify
+      changed_when: false
+
+    - name: Inspect the existing authorized Agent client certificate
+      ansible.builtin.command:
+        argv: [openssl, x509, -in, "{{ customer_agent_cert_dir }}/agent.crt", -noout, -text, -checkend, "0"]
+      register: customer_agent_cert_identity
+      changed_when: false
+
+    - name: Require the Agent leaf constraints and existing installation SAN
+      ansible.builtin.assert:
+        that:
+          - "'CA:FALSE' in customer_agent_cert_identity.stdout"
+          - "'TLS Web Client Authentication' in customer_agent_cert_identity.stdout"
+          - required_gateway_installation_uuid in customer_agent_cert_identity.stdout
+          - "('urn:coltrack:installation:' + required_gateway_installation_uuid) in customer_agent_cert_identity.stdout"
+
+    - name: Verify the accepted Agent certificate and private key correspond
+      ansible.builtin.shell: >-
+        test "$(openssl x509 -in {{ customer_agent_cert_dir }}/agent.crt -noout -modulus | sha256sum | cut -d' ' -f1)"
+        = "$(openssl rsa -in {{ customer_agent_cert_dir }}/agent.key -noout -modulus 2>/dev/null | sha256sum | cut -d' ' -f1)"
+      changed_when: false
+      no_log: true
+
+    - name: Create UID 10001 Agent configuration directory
+      ansible.builtin.file:
+        path: "{{ customer_agent_config }}"
+        state: directory
+        owner: "10001"
+        group: "10001"
+        mode: "0750"
+
+    - name: Generate a fixed Agent config once with the accepted gateway-admin image
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ customer_agent_config }}:/config"
+          - "{{ customer_agent_admin_image }}"
+          - agent-config
+          - "{{ required_gateway_installation_uuid }}"
+          - "wss://{{ required_gateway_agent_tls_hostname }}:443/tunnel"
+          - "{{ required_gateway_agent_tls_hostname }}"
+          - "{{ required_gateway_edge_private_address }}:443"
+          - "{{ required_gateway_customer_upstream }}"
+          - /run/certs/gateway-tls-ca.crt
+          - /run/certs/agent.crt
+          - /run/certs/agent.key
+          - /config/agent.conf
+      args:
+        creates: "{{ customer_agent_config }}/agent.conf"
+      no_log: true
+
+    - name: Keep Agent config readable only to its runtime identity
+      ansible.builtin.file:
+        path: "{{ customer_agent_config }}/agent.conf"
+        owner: "10001"
+        group: "10001"
+        mode: "0400"
+
+    - name: Render the dedicated Agent Compose environment and service definition
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../customer-gateway/{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: "10001"
+        group: "10001"
+        mode: "0600"
+      loop:
+        - { src: agent-customer.compose.env.j2, dest: "{{ customer_agent_env }}" }
+
+    - name: Install the maintained read-only Agent Compose definition
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../customer-gateway/agent.compose.yml"
+        dest: "{{ customer_agent_compose }}"
+        owner: "10001"
+        group: "10001"
+        mode: "0640"
+
+    - name: Validate the dedicated Agent Compose project before stopping smoke processes
+      ansible.builtin.command:
+        argv: [docker, compose, --project-name, phase426b-customer-agent, --env-file, "{{ customer_agent_env }}", --file, "{{ customer_agent_compose }}", config, --quiet]
+      changed_when: false
+
+    - name: Check whether the dedicated smoke Agent is running
+      ansible.builtin.command:
+        argv: [docker, ps, --quiet, --filter, name=^/phase426b-agent-smoke-v2$]
+      register: customer_smoke_agent_running
+      changed_when: false
+
+    - name: Gracefully stop only the existing dedicated smoke Agent
+      ansible.builtin.command:
+        argv: [docker, stop, --time, "20", phase426b-agent-smoke-v2]
+      when: customer_smoke_agent_running.stdout | length > 0
+
+    - name: Check whether the isolated smoke upstream is running
+      ansible.builtin.command:
+        argv: [docker, ps, --quiet, --filter, name=^/phase426b-agent-smoke-upstream$]
+      register: customer_smoke_upstream_running
+      changed_when: false
+
+    - name: Gracefully stop only the isolated smoke upstream
+      ansible.builtin.command:
+        argv: [docker, stop, --time, "20", phase426b-agent-smoke-upstream]
+      when: customer_smoke_upstream_running.stdout | length > 0
+
+    - name: Start the customer Agent from the accepted imported release image
+      ansible.builtin.command:
+        argv: [docker, compose, --project-name, phase426b-customer-agent, --env-file, "{{ customer_agent_env }}", --file, "{{ customer_agent_compose }}", up, -d, --no-build, --pull, never, gateway-agent]
+      changed_when: true
+
+    - name: Verify actual Agent container identity
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, "{{ '{{.Config.User}}' }}", phase426b-customer-agent-gateway-agent-1]
+      register: customer_agent_runtime_user
+      changed_when: false
+
+    - name: Require UID/GID 10001 on the running Agent
+      ansible.builtin.assert:
+        that: ["customer_agent_runtime_user.stdout == '10001:10001'"]
+
+    - name: Wait for tunnel publication on VMware External Gateway
+      ansible.builtin.command:
+        argv: [docker, logs, --since, 10m, phase426b-vmware-gateway-gateway-1]
+      delegate_to: vmware-staging
+      register: customer_gateway_tunnel_log
+      changed_when: false
+      retries: 20
+      delay: 6
+      until: "'tunnel_published' in customer_gateway_tunnel_log.stdout"
+      no_log: true
+
+    - name: Report the authenticated Agent handoff
+      ansible.builtin.debug:
+        msg: "The existing mTLS Agent identity now targets customer-ingress:8080; smoke Agent/upstream are stopped and preserved; runtime UID/GID is 10001:10001."

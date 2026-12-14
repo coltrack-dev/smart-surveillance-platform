@@ -31,6 +31,24 @@ Packaging was checkpointed as `3d307707b4165a5862102e20f9b8ae35e503f990`. A clea
 
 The isolated MVP logging/remediation and pipeline-uniqueness gates passed for the demonstrated scope: Nginx raw error records are suppressed while query-free operational access fields remain; three Gateway interruptions preserved the single camera ingest pipeline and local HLS output. Historical Docker log entries from the prior unsafe Nginx error format remain restricted and must expire under approved retention after evidence-preservation requirements allow cleanup. They are not to be copied into later bundles.
 
+### Phase 4.2B.6c.2 — Two-host installation assessment
+
+The assessment found the missing External Gateway installer and stopped before provisioning. Its historical result is preserved in [`Phase 4.2B.6c.2 report`](../../PHASE_4_2B_6C2_REPORT.md).
+
+### Phase 4.2B.6c.2a — External Gateway installer and PKI
+
+The maintained VMware installer runs accepted Gateway and Edge images as UID/GID 10001, binds only the private VMware interface, keeps Gateway listeners loopback-only, configures bounded query-safe logs, and provisions dedicated staging credentials without rotating valid PKI. The packaged Agent TLS defect was corrected by issuing a CA:FALSE server leaf with the expected SAN/EKU; actual mTLS, WSS and tunneled HTTP acceptance passed. See [`Phase 4.2B.6c.2a report`](../../PHASE_4_2B_6C2A_REPORT.md).
+
+### Phase 4.2B.6c.2b — Customer platform installer and protected ingress
+
+The accepted customer platform was installed on iMac in a new project with fresh databases and volumes. At the 6c.2b checkpoint, Identity, Camera and Stream migrations reached V6, while a repeated installer attempt exposed slow Kafka provisioning. The historical checkpoint and original interrupted attempt are preserved in [`Phase 4.2B.6c.2b report`](../../PHASE_4_2B_6C2B_REPORT.md); the recovery and acceptance results are appended there under 6c.3.
+
+### Phase 4.2B.6c.3 — Recovery, repeatability and two-host browser acceptance
+
+**PASS for the requested staging scope.** Kafka provisioning now inventories broker state once and applies only missing topics, retention settings and ACLs. The interrupted exact release was resumed through Ansible; its private playback gate passed and the pending journal was cleared by the installer. A repeat installer took 70.28 seconds with no container replacement; the final recovery plus smoke invocation took 73.81 seconds. External Chromium completed fresh OIDC Code Flow with PKCE S256 and decoded protected 1280×720 playback for 60 seconds. With the new External Gateway and Edge stopped, a fresh browser independently decoded local loopback playback through an SSH SOCKS forward; Gateway/Agent were restored and the tunnel republished. Direct media and administrative routes remain denied. Detailed evidence is in [`Phase 4.2B.6c.2b report`](../../PHASE_4_2B_6C2B_REPORT.md).
+
+**Next acceptance:** qualify Gateway resource use against the planned 512 MiB and 1 GiB VPS profiles and separately instrument installation sub-phase timings. The current one-stream sample is not capacity qualification or an SLA. Public listener/DNS/firewall or production PKI work is outside this staging result.
+
 Deferred MVP items remain open and are not acceptance claims: automatic retry of an already interrupted browser player (manual authenticated watch reload recovery was demonstrated), invitation acceptance while dev-link generation is disabled, WebSocket integration, and investigation of the previous external camera-registration HTTP 403. MediaMTX live-session enumeration also remains unavailable while its management API is disabled; current uniqueness evidence is process ownership/path based.
 
 ## Phase 4.2B.5f integration checkpoint and Phase 4.2B.6 preparation

@@ -1,18 +1,22 @@
 name: external-gateway
 
-# Single public TCP port is Nginx 443. Default host binding is loopback;
-# operators must deliberately set EDGE_BIND_ADDRESS after deployment review.
+# Publish only the explicitly configured staging/private interface. Nginx runs
+# unprivileged on 8443 inside the container; host port 443 is the sole listener.
 services:
   edge:
     image: ${EXTERNAL_EDGE_IMAGE:?Set the pinned Nginx image reference from the release manifest}
+    pull_policy: never
+    user: "10001:10001"
+    entrypoint: [nginx]
+    command: [-g, "daemon off;"]
     ports:
-      - "${EDGE_BIND_ADDRESS:-127.0.0.1}:443:443/tcp"
+      - "${EDGE_BIND_ADDRESS:-127.0.0.1}:443:8443/tcp"
     volumes:
       - ${EXTERNAL_EDGE_CONFIG:?Set a rendered edge config}:/etc/nginx/nginx.conf:ro
       - ${BROWSER_CERT_DIR:?Set browser certificate directory}:/etc/external-gateway/tls:ro
     read_only: true
     tmpfs:
-      - /var/cache/nginx:rw,noexec,nosuid,size=16m
+      - /var/cache/nginx:rw,noexec,nosuid,size=16m,uid=10001,gid=10001,mode=0700
       - /var/run:rw,noexec,nosuid,size=2m
       - /tmp:rw,noexec,nosuid,size=8m
     cap_drop: [ALL]
@@ -24,13 +28,16 @@ services:
 
   gateway:
     image: ${EXTERNAL_GATEWAY_IMAGE:-surveillance/external-gateway:0.1.0}
+    pull_policy: never
+    user: "10001:10001"
     command: [/run/config/gateway.conf]
     volumes:
       - ${GATEWAY_CONFIG:?Set rendered gateway config}:/run/config/gateway.conf:ro
       - ${GATEWAY_CERT_DIR:?Set Gateway certificate directory}:/run/certs:ro
     network_mode: service:edge
     read_only: true
-    tmpfs: [/tmp:rw,noexec,nosuid,size=8m]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=8m
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     restart: unless-stopped

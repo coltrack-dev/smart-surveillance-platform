@@ -1,0 +1,42 @@
+---
+- name: Provision the isolated Phase 4.2B tenant identity in the fresh databases
+  hosts: imac-staging
+  become: true
+  gather_facts: false
+  vars:
+    customer_project_root: /opt/smart-surveillance/streaming-v4.2.6-demo.1
+    customer_env_file: /tmp/phase426b-customer-try3.env
+    customer_config_root: "{{ customer_project_root }}/config"
+    customer_owner_username: "{{ required_phase426b_owner_username | default('phase426b-owner') }}"
+    customer_owner_state_file: "{{ required_phase426b_owner_state_file | default('owner-bootstrap-credentials.json') }}"
+  tasks:
+    - name: Require healthy Identity and Keycloak services in the dedicated project
+      ansible.builtin.command:
+        argv: [docker, ps, --filter, "label=com.docker.compose.project=phase426b-imac18-2"]
+      register: customer_running_services
+      changed_when: false
+
+    - name: Require the identity service and Keycloak to be running
+      ansible.builtin.assert:
+        that:
+          - "'phase426b-imac18-2-identity-service-1' in customer_running_services.stdout"
+          - "'phase426b-imac18-2-keycloak-1' in customer_running_services.stdout"
+
+    - name: Install protected tenant and realm bootstrap helper
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/bootstrap-phase426b-owner.py"
+        dest: "{{ customer_config_root }}/bootstrap-phase426b-owner.py"
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Create the initial Keycloak owner and seed the Gateway-authorized tenant
+      ansible.builtin.command:
+        argv: "{{ ['python3', customer_config_root + '/bootstrap-phase426b-owner.py', customer_env_file, customer_config_root, '--username', customer_owner_username, '--state-file', customer_owner_state_file] + (['--subject', required_phase426b_owner_subject] if required_phase426b_owner_subject is defined else []) }}"
+      register: customer_owner_bootstrap
+      changed_when: "'owner provisioned' in customer_owner_bootstrap.stdout"
+      no_log: true
+
+    - name: Report tenant mapping acceptance without credentials
+      ansible.builtin.debug:
+        msg: "Gateway registry tenant 776a1197-d333-4a5a-bcbd-2fb7463b1406 is an active tenant with an OWNER; owner credentials are protected on iMac."

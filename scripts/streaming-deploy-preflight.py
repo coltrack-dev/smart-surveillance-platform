@@ -4,6 +4,7 @@
 import argparse
 import ipaddress
 import json
+import re
 import socket
 import subprocess
 import sys
@@ -26,8 +27,8 @@ def main() -> int:
     try:
         if compose_args and compose_args[0] == "--":
             compose_args = compose_args[1:]
-        if not options.project.startswith("phase38c-"):
-            raise ValueError("local rehearsal project must use the phase38c- prefix")
+        if not re.fullmatch(r"phase[0-9]+[a-z0-9]*-[a-z0-9-]+", options.project):
+            raise ValueError("local isolated project must use a phase-prefixed project name")
         existing = run(["docker", "ps", "--all", "--quiet", "--filter",
                         f"label=com.docker.compose.project={options.project}"]).split()
         if existing and not (Path(options.status_file).is_file() or Path(options.pending_file).is_file()):

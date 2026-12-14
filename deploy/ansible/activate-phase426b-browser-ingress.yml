@@ -1,0 +1,150 @@
+---
+- name: Activate the reviewed Phase 4.2B browser route allowlist on External Edge
+  hosts: vmware-staging
+  become: false
+  gather_facts: false
+  vars:
+    gateway_install_root: /home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1
+    gateway_runtime_env_file: "{{ gateway_install_root }}/runtime/compose.env"
+    gateway_compose_file: "{{ playbook_dir }}/../../deploy/external-gateway/compose.yml"
+    gateway_browser_routes_enabled: true
+    gateway_release_manifest_local: "{{ required_release_manifest_local | default(playbook_dir + '/../../release-artifacts/v4.2.6-demo.1/release-manifest.json') }}"
+  pre_tasks:
+    - name: Resolve the Edge image directly from the accepted release manifest
+      ansible.builtin.set_fact:
+        gateway_release_manifest: "{{ lookup('ansible.builtin.file', gateway_release_manifest_local) | from_json }}"
+        gateway_edge_runtime_image: "{{ (lookup('ansible.builtin.file', gateway_release_manifest_local) | from_json).thirdPartyImages | selectattr('name', 'equalto', 'external-edge') | map(attribute='registryDigests') | first | first }}"
+        gateway_admin_runtime_image: "{{ (lookup('ansible.builtin.file', gateway_release_manifest_local) | from_json).images | selectattr('name', 'equalto', 'gateway-admin') | map(attribute='reference') | first }}"
+
+  tasks:
+    - name: Require the validated customer ingress and canonical host mapping
+      ansible.builtin.assert:
+        that:
+          - gateway_browser_hostname is match('^[a-z0-9.-]+$')
+          - gateway_installation_uuid is match('^[0-9a-f-]{36}$')
+
+    - name: Render the protected browser allowlist candidate
+      ansible.builtin.template:
+        src: templates/external-gateway-edge.conf.j2
+        dest: /tmp/phase426b-external-edge.candidate.conf
+        mode: "0644"
+
+    - name: Validate candidate Nginx config with the already imported accepted image
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --read-only
+          - --tmpfs
+          - /var/cache/nginx:rw,noexec,nosuid,size=16m,uid=10001,gid=10001,mode=0700
+          - --tmpfs
+          - /var/run:rw,noexec,nosuid,size=2m
+          - --tmpfs
+          - /tmp:rw,noexec,nosuid,size=8m
+          - --volume
+          - /tmp/phase426b-external-edge.candidate.conf:/etc/nginx/nginx.conf:ro
+          - --volume
+          - "{{ gateway_install_root }}/runtime/browser-certs:/etc/external-gateway/tls:ro"
+          - --entrypoint
+          - nginx
+          - "{{ gateway_edge_runtime_image }}"
+          - -t
+      changed_when: false
+
+    - name: Fingerprint rendered Edge candidate
+      ansible.builtin.command:
+        argv: [sha256sum, /tmp/phase426b-external-edge.candidate.conf]
+      register: gateway_edge_candidate_digest
+      changed_when: false
+
+    - name: Fingerprint config mounted into the live Edge container
+      ansible.builtin.command:
+        argv: [docker, exec, phase426b-vmware-gateway-edge-1, sha256sum, /etc/nginx/nginx.conf]
+      register: gateway_edge_active_digest
+      changed_when: false
+
+    - name: Determine whether the read-only file bind needs remounting
+      ansible.builtin.set_fact:
+        gateway_edge_config_changed: "{{ gateway_edge_candidate_digest.stdout.split()[0] != gateway_edge_active_digest.stdout.split()[0] }}"
+
+    - name: Preserve the active edge config before applying the candidate
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=0:0
+          - --volume
+          - "{{ gateway_install_root }}:/installation"
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_admin_runtime_image }}"
+          - -ec
+          - >-
+            if [ ! -e /installation/operator/browser-ca/edge-pre-allowlist.conf ]; then
+              cp /installation/runtime/config/nginx.conf /installation/operator/browser-ca/edge-pre-allowlist.conf;
+              chown 1000:1000 /installation/operator/browser-ca/edge-pre-allowlist.conf;
+              chmod 0600 /installation/operator/browser-ca/edge-pre-allowlist.conf;
+            fi
+      register: gateway_edge_config_backup
+      changed_when: gateway_edge_config_backup.rc == 0
+      when: gateway_edge_config_changed | bool
+
+    - name: Activate the candidate in place so the existing read-only bind mount sees it
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=0:0
+          - --volume
+          - "{{ gateway_install_root }}:/installation"
+          - --volume
+          - /tmp/phase426b-external-edge.candidate.conf:/tmp/edge.candidate.conf:ro
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_admin_runtime_image }}"
+          - -ec
+          - >-
+            cp /tmp/edge.candidate.conf /installation/runtime/config/nginx.conf.next;
+            chown 1000:10001 /installation/runtime/config/nginx.conf.next;
+            chmod 0640 /installation/runtime/config/nginx.conf.next;
+            mv -f /installation/runtime/config/nginx.conf.next /installation/runtime/config/nginx.conf
+      changed_when: true
+      when: gateway_edge_config_changed | bool
+
+    - name: Recreate only the dedicated Edge and Gateway so file bind mounts see the validated config
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - --project-name
+          - "{{ gateway_project_name }}"
+          - --env-file
+          - "{{ gateway_runtime_env_file }}"
+          - --file
+          - "{{ gateway_compose_file }}"
+          - up
+          - -d
+          - --force-recreate
+          - --no-build
+          - --pull
+          - never
+          - edge
+          - gateway
+      changed_when: true
+      when: gateway_edge_config_changed | bool
+
+    - name: Verify the running Edge Nginx configuration
+      ansible.builtin.command:
+        argv: [docker, exec, phase426b-vmware-gateway-edge-1, nginx, -t]
+      changed_when: false
+
+    - name: Report the activated path policy
+      ansible.builtin.debug:
+        msg: "External Edge routes only the explicit frontend, OIDC, camera, stream, broadcast, viewer-session and protected-play paths through the installation tunnel; all unmatched paths return 404."

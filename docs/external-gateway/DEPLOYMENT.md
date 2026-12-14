@@ -1,6 +1,14 @@
-# Deployment proposal
+# Deployment status
 
-Phase 4.2B.6a component image builds, initial role Compose profiles, mount/network boundaries and observed runtime limitations are documented in [`PACKAGING.md`](PACKAGING.md). The profiles are local deployment templates and have passed Compose config validation; the production render/provisioning workflow remains Phase 4.2B.6 work.
+Phase 4.2B.6c.2b installed the accepted customer platform on iMac and enabled the exact protected browser route allowlist through the External Gateway on VMware. The authenticated Agent tunnel is active. Runtime and route evidence, migration versions, network/volume names, image identities, commands, timing limitations and the remaining acceptance scope are in the [Phase 4.2B.6c.2b report](../PHASE_4_2B_6C2B_REPORT.md). The earlier Gateway PKI/runtime acceptance is in the [Phase 4.2B.6c.2a report](../PHASE_4_2B_6C2A_REPORT.md).
+
+The staging browser origin is `https://browser.phase426b.test`, explicitly resolved to either iMac loopback or the private VMware Edge address `192.168.50.39`. Both endpoints use a dedicated staging-only CA. No system DNS, hosts file, firewall, or public listener was changed. Gateway and Agent stay on the accepted release identities and run as UID/GID `10001:10001`; Gateway HTTP remains loopback-only.
+
+Customer installation root is `/opt/smart-surveillance/streaming-v4.2.6-demo.1`; Gateway state is `/home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1/`. Keep their staging credentials, CA keys, owner bootstrap file and Agent identity separate from Git and release metadata. Do not reuse the credentials from `phase425a1` or `phase38c-imac18-2`.
+
+The installer did not regenerate valid credentials during the repeated ingress preparation. A full customer installer repeatability benchmark did not complete: the repeat attempt stalled in Kafka ACL/topic provisioning and the dedicated Kafka container was restarted and returned healthy. Do not claim installer idempotency or the 15-minute objective as accepted. Resolve that behavior and run the full repeatability, browser login and protected playback checks in Phase 4.2B.6c.3.
+
+Staging certificate rotation remains operator-controlled and is documented in [`STAGING_TLS_ROTATION.md`](STAGING_TLS_ROTATION.md). It is separate from normal provisioning.
 
 Two independent Compose profiles/repositories or clearly separated Compose projects; no change to existing profiles.
 

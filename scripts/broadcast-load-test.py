@@ -8,6 +8,8 @@ file and the tenant UUID. Per-viewer credentials stay in process memory.
 
 import argparse
 from collections import Counter
+import http.client
+import ipaddress
 import json
 import os
 import random
@@ -15,6 +17,7 @@ import secrets
 import ssl
 import stat
 import statistics
+import socket
 import tempfile
 import threading
 import time
@@ -24,6 +27,34 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 LATENCY_SAMPLE_CAPACITY = 50_000
+
+
+class ConnectAddressHTTPSConnection(http.client.HTTPSConnection):
+    """Connect to a fixed IP while preserving URL hostname TLS verification."""
+
+    def __init__(self, host, *, connect_address, **kwargs):
+        super().__init__(host, **kwargs)
+        self.connect_address = connect_address
+
+    def connect(self):
+        sock = socket.create_connection((self.connect_address, self.port), self.timeout, self.source_address)
+        if self._tunnel_host:
+            self.sock = sock
+            self._tunnel()
+            sock = self.sock
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+class ConnectAddressHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, *, context, connect_address):
+        super().__init__(context=context)
+        self.connect_address = connect_address
+
+    def https_open(self, request):
+        return self.do_open(
+            lambda host, **kwargs: ConnectAddressHTTPSConnection(
+                host, connect_address=self.connect_address, **kwargs),
+            request, context=self._context)
 
 
 def fetch(opener, url, timeout=8, data=None, headers=None, method=None):
@@ -123,6 +154,7 @@ def main():
     parser.add_argument("--oidc-host-header", help="TLS-edge host header for the OIDC token endpoint")
     parser.add_argument("--tenant-id", help="tenant UUID for PRIVATE Broadcast admission")
     parser.add_argument("--ca-file", help="CA certificate used to verify a private TLS edge")
+    parser.add_argument("--connect-address", help="connect to this IP while verifying the URL hostname and TLS SAN")
     parser.add_argument("--host-header", help="explicit TLS-edge virtual host for loopback smoke tests")
     args = parser.parse_args()
     # Qualification profiles top out at the documented stress target. The
@@ -133,10 +165,16 @@ def main():
         parser.error("renew-interval must be at least one second")
     if args.tenant_id and not args.oidc_token_file:
         parser.error("tenant-id requires oidc-token-file")
+    if args.connect_address:
+        try:
+            args.connect_address = str(ipaddress.ip_address(args.connect_address))
+        except ValueError:
+            parser.error("connect-address must be an IPv4 or IPv6 address")
 
     tls_context = ssl.create_default_context(cafile=args.ca_file) if args.ca_file else ssl.create_default_context()
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
-                                         urllib.request.HTTPSHandler(context=tls_context))
+    https_handler = (ConnectAddressHTTPSHandler(context=tls_context, connect_address=args.connect_address)
+                     if args.connect_address else urllib.request.HTTPSHandler(context=tls_context))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), https_handler)
     try:
         token_provider = OidcTokenProvider(args.oidc_token_file, opener, args.oidc_token_url,
                                            args.oidc_client_id, args.oidc_host_header) if args.oidc_token_file else None

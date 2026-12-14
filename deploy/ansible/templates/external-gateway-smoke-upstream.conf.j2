@@ -1,0 +1,17 @@
+worker_processes 1;
+pid /tmp/smoke-nginx.pid;
+error_log /dev/null emerg;
+events { worker_connections 32; }
+http {
+    log_format smoke '$request_method $uri $status';
+    access_log /dev/stdout smoke;
+    server {
+        listen 127.0.0.1:19090;
+        server_name _;
+        location = /health {
+            default_type text/plain;
+            return 200 "phase426b-agent-tunnel-ok\n";
+        }
+        location / { return 404; }
+    }
+}

@@ -1,0 +1,91 @@
+worker_processes auto;
+pid /tmp/external-gateway-nginx.pid;
+error_log /dev/null emerg;
+events { worker_connections 256; }
+
+stream {
+    log_format external_tunnel_privacy_safe '$remote_addr [$time_local] '
+        '$protocol $status sent=$bytes_sent received=$bytes_received '
+        'session=$session_time';
+    access_log /dev/stdout external_tunnel_privacy_safe;
+    map $ssl_preread_server_name $tls_backend {
+        {{ gateway_browser_hostname }} browser_https;
+        {{ gateway_edge_private_hostname }} agent_mtls;
+        default "";
+    }
+    upstream browser_https { server 127.0.0.1:9444; }
+    upstream agent_mtls { server 127.0.0.1:9443; }
+    server {
+        listen 0.0.0.0:8443;
+        ssl_preread on;
+        proxy_connect_timeout 2s;
+        proxy_timeout 10m;
+        proxy_pass $tls_backend;
+    }
+}
+
+http {
+    server_tokens off;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_tickets off;
+    client_header_timeout 10s;
+    client_body_timeout 30s;
+    client_header_buffer_size 1k;
+    large_client_header_buffers 4 8k;
+    map $host $installation_id {
+        default "";
+        {{ gateway_browser_hostname }} {{ gateway_installation_uuid }};
+    }
+    map "$http_content_length:$http_transfer_encoding" $ambiguous_framing {
+        default 0;
+        ~.+:.+ 1;
+    }
+    map $request $absolute_form_request {
+        default 0;
+        ~*^[A-Z]+[[:space:]]+https?:// 1;
+    }
+    log_format external_privacy_safe '$remote_addr [$time_local] '
+        '"$request_method $uri $server_protocol" $status $body_bytes_sent '
+        'rt=$request_time us=$upstream_status urt=$upstream_response_time';
+    access_log /dev/stdout external_privacy_safe;
+
+    server {
+        listen 127.0.0.1:9444 ssl default_server;
+        server_name _;
+        ssl_certificate /etc/external-gateway/tls/browser.crt;
+        ssl_certificate_key /etc/external-gateway/tls/browser.key;
+        return 421;
+    }
+    server {
+        listen 127.0.0.1:9444 ssl;
+        server_name {{ gateway_browser_hostname }};
+        ssl_certificate /etc/external-gateway/tls/browser.crt;
+        ssl_certificate_key /etc/external-gateway/tls/browser.key;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy no-referrer always;
+        if ($ssl_server_name != $host) { return 421; }
+        if ($installation_id = "") { return 421; }
+        if ($ambiguous_framing) { return 400; }
+        if ($absolute_form_request) { return 400; }
+        if ($request_method = CONNECT) { return 405; }
+        if ($http_upgrade != "") { return 400; }
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header x-experimental-installation-id $installation_id;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        location ~* ^/(?:api/v1/recordings|api/recordings|recordings)(?:/|$) { return 404; }
+        location ~* ^/(?:internal|actuator|metrics|prometheus|acceptance)(?:/|$) { return 404; }
+{% if gateway_browser_routes_enabled | default(false) %}
+{% include 'external-gateway-browser-allowlist.conf.j2' %}
+{% else %}
+        # Keep browser routing closed until the customer ingress allowlist is installed.
+        location / { return 404; }
+{% endif %}
+    }
+}

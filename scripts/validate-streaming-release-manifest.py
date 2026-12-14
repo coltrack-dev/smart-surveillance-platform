@@ -69,14 +69,27 @@ def read_env(path: Path) -> dict[str, str]:
 
 
 def main() -> int:
-    if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] != "--local"):
-        print("usage: validate-streaming-release-manifest.py MANIFEST.json PRODUCTION_ENV [--local]", file=sys.stderr)
+    if len(sys.argv) < 3:
+        print("usage: validate-streaming-release-manifest.py MANIFEST.json PRODUCTION_ENV [--local] [--offline-import] [--player-build-env FILE]", file=sys.stderr)
         return 2
     try:
-        local = len(sys.argv) == 4
+        options = sys.argv[3:]
+        local = "--local" in options
+        offline_import = "--offline-import" in options
+        build_env_path = None
+        if "--player-build-env" in options:
+            index = options.index("--player-build-env")
+            if index + 1 >= len(options):
+                raise ValueError("player build config path is missing")
+            build_env_path = Path(options[index + 1])
+            del options[index:index + 2]
+        remaining = [option for option in options if option not in {"--local", "--offline-import"}]
+        if len(remaining) or (("--local" in options) != local):
+            raise ValueError("unsupported manifest validation option")
         manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
         manifest_path, env_path = Path(sys.argv[1]), Path(sys.argv[2])
         env = read_env(env_path)
+        build_env = read_env(build_env_path) if build_env_path else env
         legacy_schema = 2 if local else 1
         unified_schema = 3 if local else 2
         expected_mode = "local" if local else "ghcr"
@@ -106,7 +119,7 @@ def main() -> int:
             artifact_env = read_env(image_env_path)
         else:
             artifact_env = {}
-        player_config = "\n".join(env.get(key, "") for key in (
+        player_config = "\n".join(build_env.get(key, "") for key in (
             "STREAMING_PUBLIC_API_URL", "STREAMING_OIDC_ISSUER_URI", "STREAMING_OIDC_REDIRECT_URI")) + "\n"
         config_hash = hashlib.sha256(player_config.encode("utf-8")).hexdigest()
         if not re.fullmatch(r"[0-9a-f]{64}", manifest.get("playerBuildConfigSha256", "")):
@@ -170,9 +183,13 @@ def main() -> int:
                 except json.JSONDecodeError:
                     image = {}
                 observed_digests = sorted(image.get("RepoDigests") or [])
+                expected_digests = sorted(registry_digests)
+                digest_mismatch = (not set(expected_digests).issubset(observed_digests)
+                                   if offline_import else expected_digests != observed_digests)
                 if (inspected.returncode or image.get("Id") != record["imageId"]
-                        or sorted(registry_digests) != observed_digests):
-                    raise ValueError("installed third-party image identity differs from the release manifest")
+                        or (expected_digests and observed_digests and digest_mismatch)
+                        or (expected_digests and not observed_digests and not offline_import)):
+                    raise ValueError(f"installed third-party image identity differs from the release manifest: {name}")
         print(json.dumps({"result": "PASS", "releaseVersion": manifest["releaseVersion"],
                           "sourceRevision": manifest["sourceRevision"], "applicationImages": len(records)}))
         return 0

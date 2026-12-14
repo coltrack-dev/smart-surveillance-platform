@@ -1,0 +1,328 @@
+---
+- name: Prepare isolated local customer ingress for Phase 4.2B
+  hosts: imac-staging
+  become: true
+  gather_facts: false
+  vars:
+    customer_project_name: phase426b-imac18-2
+    customer_project_root: /opt/smart-surveillance/streaming-v4.2.6-demo.1
+    customer_ingress_root: "{{ customer_project_root }}/customer-ingress"
+    customer_operator_root: "{{ customer_project_root }}/operator/browser-ca"
+    customer_browser_hostname: browser.phase426b.test
+    customer_ca_root: "{{ customer_operator_root }}"
+    customer_runtime_config_source: "{{ required_customer_runtime_config_source | default('') }}"
+    customer_ingress_compose: "{{ customer_ingress_root }}/customer-ingress.compose.yml"
+  tasks:
+    - name: Require the new streaming release and private runtime configuration
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ customer_project_root }}/streaming-release-status.json"
+        - "{{ customer_runtime_config_source }}"
+        - "{{ customer_project_root }}/release/v4.2.6-demo.1/streaming-compose.env"
+      register: customer_ingress_prerequisites
+
+    - name: Require an accepted digest-pinned ingress image reference
+      ansible.builtin.assert:
+        that:
+          - required_customer_ingress_image is match('^nginx@sha256:[0-9a-f]{64}$')
+
+    - name: Require the release installer to have completed before ingress
+      ansible.builtin.assert:
+        that:
+          - customer_ingress_prerequisites.results | map(attribute='stat.exists') | min
+        fail_msg: "The isolated platform release or runtime browser configuration is incomplete."
+
+    - name: Verify the streaming Compose application network exists
+      ansible.builtin.command:
+        argv: [docker, network, inspect, "{{ customer_project_name }}_default"]
+      register: customer_app_network
+      changed_when: false
+
+    - name: Create the ingress-only internal bridge if absent
+      ansible.builtin.shell: >-
+        docker network inspect phase426b-customer-local-ingress >/dev/null 2>&1
+        || docker network create --driver bridge --internal --subnet 172.28.221.0/24 phase426b-customer-local-ingress
+      register: customer_local_network_create
+      changed_when: customer_local_network_create.stdout | length > 0
+
+    - name: Create the Agent private-LAN egress bridge if absent
+      ansible.builtin.shell: >-
+        docker network inspect phase426b-customer-agent-egress >/dev/null 2>&1
+        || docker network create --driver bridge --subnet 172.28.220.0/24 phase426b-customer-agent-egress
+      register: customer_egress_network_create
+      changed_when: customer_egress_network_create.stdout | length > 0
+
+    - name: Create separate protected operator and runtime directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ customer_project_root }}", owner: tatarino, group: "10001", mode: "0750" }
+        - { path: "{{ customer_operator_root }}", owner: tatarino, group: tatarino, mode: "0700" }
+        - { path: "{{ customer_ingress_root }}", owner: "10001", group: "10001", mode: "0750" }
+        - { path: "{{ customer_ingress_root }}/tls", owner: "10001", group: "10001", mode: "0700" }
+
+    - name: Inspect browser CA key and certificate state
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ customer_ca_root }}/ca.key"
+        - "{{ customer_ca_root }}/ca.crt"
+      register: customer_ca_state
+
+    - name: Refuse partial local browser CA state
+      ansible.builtin.assert:
+        that:
+          - customer_ca_state.results[0].stat.exists == customer_ca_state.results[1].stat.exists
+        fail_msg: "Partial local browser CA state requires explicit operator recovery; no key will be replaced."
+
+    - name: Generate a dedicated staging browser trust root once
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - req
+          - -x509
+          - -newkey
+          - rsa:3072
+          - -nodes
+          - -days
+          - "365"
+          - -subj
+          - /CN=phase426b-local-browser-staging-ca
+          - -addext
+          - basicConstraints=critical,CA:TRUE,pathlen:0
+          - -addext
+          - keyUsage=critical,keyCertSign,cRLSign
+          - -keyout
+          - "{{ customer_ca_root }}/ca.key"
+          - -out
+          - "{{ customer_ca_root }}/ca.crt"
+      become_user: tatarino
+      when: not customer_ca_state.results[0].stat.exists
+      no_log: true
+
+    - name: Inspect local browser leaf key and certificate state
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ customer_ingress_root }}/tls/browser.key"
+        - "{{ customer_ingress_root }}/tls/browser.crt"
+      register: customer_leaf_state
+
+    - name: Refuse partial browser leaf state
+      ansible.builtin.assert:
+        that:
+          - customer_leaf_state.results[0].stat.exists == customer_leaf_state.results[1].stat.exists
+        fail_msg: "Partial browser leaf state requires explicit certificate rotation."
+
+    - name: Generate local browser key and CSR once
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - req
+          - -new
+          - -newkey
+          - rsa:3072
+          - -nodes
+          - -subj
+          - "/CN={{ customer_browser_hostname }}"
+          - -addext
+          - "subjectAltName=DNS:{{ customer_browser_hostname }}"
+          - -keyout
+          - "{{ customer_ingress_root }}/tls/browser.key"
+          - -out
+          - "{{ customer_operator_root }}/browser.csr"
+      when: not customer_leaf_state.results[0].stat.exists
+      no_log: true
+
+    - name: Write strict server leaf extensions
+      ansible.builtin.copy:
+        dest: "{{ customer_operator_root }}/browser.ext"
+        owner: tatarino
+        group: tatarino
+        mode: "0600"
+        content: |
+          basicConstraints=critical,CA:FALSE
+          keyUsage=critical,digitalSignature,keyEncipherment
+          extendedKeyUsage=serverAuth
+          subjectAltName=DNS:{{ customer_browser_hostname }}
+
+    - name: Sign the browser leaf with the staging-only local trust root once
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - x509
+          - -req
+          - -sha256
+          - -days
+          - "365"
+          - -in
+          - "{{ customer_operator_root }}/browser.csr"
+          - -CA
+          - "{{ customer_ca_root }}/ca.crt"
+          - -CAkey
+          - "{{ customer_ca_root }}/ca.key"
+          - -CAcreateserial
+          - -extfile
+          - "{{ customer_operator_root }}/browser.ext"
+          - -out
+          - "{{ customer_ingress_root }}/tls/browser.crt"
+      args:
+        creates: "{{ customer_ingress_root }}/tls/browser.crt"
+      no_log: true
+
+    - name: Set UID 10001 browser key access and public certificate permissions
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ customer_ingress_root }}/tls/browser.key", owner: "10001", group: "10001", mode: "0400" }
+        - { path: "{{ customer_ingress_root }}/tls/browser.crt", owner: "10001", group: "10001", mode: "0444" }
+
+    - name: Verify leaf SAN, CA constraints and serverAuth EKU
+      ansible.builtin.command:
+        argv: [openssl, x509, -in, "{{ customer_ingress_root }}/tls/browser.crt", -noout, -text, -checkhost, "{{ customer_browser_hostname }}"]
+      register: customer_leaf_inspection
+      changed_when: false
+
+    - name: Require the expected browser leaf constraints
+      ansible.builtin.assert:
+        that:
+          - "'CA:FALSE' in customer_leaf_inspection.stdout"
+          - "('DNS:' + customer_browser_hostname) in customer_leaf_inspection.stdout"
+          - "'TLS Web Server Authentication' in customer_leaf_inspection.stdout"
+
+    - name: Render the fail-closed local Nginx listener and exact route allowlist
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../customer-gateway/{{ item.src }}"
+        dest: "{{ customer_ingress_root }}/{{ item.dest }}"
+        owner: "10001"
+        group: "10001"
+        mode: "0640"
+      loop:
+        - { src: local-ingress.conf.j2, dest: nginx.conf }
+        - { src: customer-routes.conf.j2, dest: customer-routes.conf }
+        - { src: customer-ingress.compose.yml.j2, dest: customer-ingress.compose.yml }
+      register: customer_ingress_templates
+
+    - name: Install same-origin frontend runtime configuration
+      ansible.builtin.copy:
+        src: "{{ customer_runtime_config_source }}"
+        dest: "{{ customer_ingress_root }}/runtime-config.js"
+        owner: "10001"
+        group: "10001"
+        mode: "0444"
+
+    - name: Validate the isolated customer ingress Compose definition
+      ansible.builtin.command:
+        argv: [docker, compose, --project-name, phase426b-customer-ingress, --file, "{{ customer_ingress_compose }}", config, --quiet]
+      changed_when: false
+
+    - name: Inspect rendered local ingress configuration checksums
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        checksum_algorithm: sha256
+      loop:
+        - "{{ customer_ingress_root }}/nginx.conf"
+        - "{{ customer_ingress_root }}/customer-routes.conf"
+      register: customer_ingress_host_config_hashes
+
+    - name: Inspect configuration checksums mounted in the running local ingress
+      ansible.builtin.command:
+        argv: [docker, exec, phase426b-customer-ingress-customer-ingress-1, sha256sum, /etc/nginx/nginx.conf, /etc/nginx/customer-routes.conf]
+      register: customer_ingress_live_config_hashes
+      changed_when: false
+      failed_when: false
+
+    - name: Determine whether the local ingress must remount rendered configuration
+      ansible.builtin.set_fact:
+        customer_ingress_force_recreate: >-
+          {{ customer_ingress_live_config_hashes.rc != 0
+             or (customer_ingress_live_config_hashes.stdout_lines | map('regex_replace', ' .*$', '') | list)
+                != (customer_ingress_host_config_hashes.results | map(attribute='stat.checksum') | list)
+             or (customer_ingress_templates.results | selectattr('changed') | list | length > 0) }}
+
+    - name: Validate customer Nginx configuration against the accepted image and private key
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --network
+          - "{{ customer_project_name }}_default"
+          - --tmpfs
+          - /tmp:rw,noexec,nosuid,size=16m
+          - --volume
+          - "{{ customer_ingress_root }}/nginx.conf:/etc/nginx/nginx.conf:ro"
+          - --volume
+          - "{{ customer_ingress_root }}/customer-routes.conf:/etc/nginx/customer-routes.conf:ro"
+          - --volume
+          - "{{ customer_ingress_root }}/tls:/etc/nginx/tls:ro"
+          - --entrypoint
+          - nginx
+          - "{{ required_customer_ingress_image }}"
+          - -t
+      changed_when: false
+
+    - name: Start only the dedicated local customer ingress
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'compose', '--project-name', 'phase426b-customer-ingress', '--file', customer_ingress_compose, 'up', '-d', '--no-build', '--pull', 'never'] + (['--force-recreate'] if customer_ingress_force_recreate | bool else []) + ['customer-ingress'] }}"
+      register: customer_ingress_start
+      changed_when: "customer_ingress_force_recreate | bool or 'Recreated' in customer_ingress_start.stdout or 'Started' in customer_ingress_start.stdout or 'Created' in customer_ingress_start.stdout"
+
+    - name: Verify the live ingress runs as UID and GID 10001
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, "{{ '{{.Config.User}}' }}", phase426b-customer-ingress-customer-ingress-1]
+      register: customer_ingress_user
+      changed_when: false
+
+    - name: Require the actual runtime identity
+      ansible.builtin.assert:
+        that: ["customer_ingress_user.stdout == '10001:10001'"]
+
+    - name: Verify live Nginx configuration
+      ansible.builtin.command:
+        argv: [docker, exec, phase426b-customer-ingress-customer-ingress-1, nginx, -t]
+      changed_when: false
+
+    - name: Verify independent local HTTPS frontend
+      ansible.builtin.command:
+        argv:
+          - curl
+          - --silent
+          - --show-error
+          - --output
+          - /dev/null
+          - --write-out
+          - "%{http_code}"
+          - --resolve
+          - "{{ customer_browser_hostname }}:443:127.0.0.1"
+          - --cacert
+          - "{{ customer_ca_root }}/ca.crt"
+          - "https://{{ customer_browser_hostname }}/"
+      register: customer_frontend_status
+      changed_when: false
+
+    - name: Require successful local frontend response
+      ansible.builtin.assert:
+        that: ["customer_frontend_status.stdout == '200'"]
+
+    - name: Verify the canonical local OIDC discovery issuer
+      ansible.builtin.shell: >-
+        curl --silent --show-error --fail --resolve {{ customer_browser_hostname }}:443:127.0.0.1
+        --cacert {{ customer_ca_root }}/ca.crt
+        https://{{ customer_browser_hostname }}/realms/streaming/.well-known/openid-configuration
+        | python3 -c 'import json,sys; d=json.load(sys.stdin); expected="https://{{ customer_browser_hostname }}/realms/streaming"; assert d.get("issuer")==expected; print("OIDC issuer verified")'
+      changed_when: false
+
+    - name: Report customer ingress installation scope
+      ansible.builtin.debug:
+        msg: "Local customer HTTPS ingress started on 127.0.0.1:443; browser host {{ customer_browser_hostname }}; route policy remains explicit and default-deny."

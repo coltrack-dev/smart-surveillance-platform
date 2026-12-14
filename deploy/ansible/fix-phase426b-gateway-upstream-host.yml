@@ -1,0 +1,82 @@
+---
+- name: Set the canonical browser Host for the Phase 4.2B customer upstream
+  hosts: vmware-staging
+  become: true
+  gather_facts: false
+  vars:
+    gateway_install_root: /home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1
+    gateway_admin_image: surveillance/gateway-admin:v4.2.6-demo.1
+  tasks:
+    - name: Require the accepted staging origin and installation mapping
+      ansible.builtin.assert:
+        that:
+          - gateway_browser_hostname == 'browser.phase426b.test'
+          - gateway_installation_uuid == '57bae43a-4974-4914-9b9a-87d99bcb8c6b'
+
+    - name: Render the maintained Gateway base config with canonical upstream Host
+      ansible.builtin.template:
+        src: templates/external-gateway-base.conf.j2
+        dest: "{{ gateway_install_root }}/runtime/config/gateway-base.conf"
+        owner: "1000"
+        group: "10001"
+        mode: "0640"
+
+    - name: Export validated registry configuration to a new file
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator"
+          - --volume
+          - "{{ gateway_install_root }}/runtime/config:/config"
+          - "{{ gateway_admin_image }}"
+          - gateway-export
+          - /operator/admin-state
+          - /config/gateway-base.conf
+          - /config/gateway-next.conf
+      args:
+        creates: "{{ gateway_install_root }}/runtime/config/gateway-next.conf"
+      register: gateway_export_result
+
+    - name: Preserve current validated Gateway config before replacement
+      ansible.builtin.copy:
+        remote_src: true
+        src: "{{ gateway_install_root }}/runtime/config/gateway.conf"
+        dest: "{{ gateway_install_root }}/runtime/config/gateway.before-canonical-host.conf"
+        owner: "1000"
+        group: "10001"
+        mode: "0640"
+        force: false
+
+    - name: Atomically activate exported canonical-host config
+      ansible.builtin.command:
+        argv:
+          - mv
+          - -f
+          - "{{ gateway_install_root }}/runtime/config/gateway-next.conf"
+          - "{{ gateway_install_root }}/runtime/config/gateway.conf"
+      when: gateway_export_result.changed
+
+    - name: Restart only the dedicated phase426b Gateway service
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - --project-name
+          - phase426b-vmware-gateway
+          - --env-file
+          - "{{ gateway_install_root }}/runtime/compose.env"
+          - --file
+          - "{{ playbook_dir }}/../external-gateway/compose.yml"
+          - restart
+          - gateway
+      when: gateway_export_result.changed
+
+    - name: Require canonical upstream Host in the active Gateway config
+      ansible.builtin.command:
+        argv: [grep, --fixed-strings, "upstream_host={{ gateway_browser_hostname }}", "{{ gateway_install_root }}/runtime/config/gateway.conf"]
+      changed_when: false
