@@ -1,0 +1,16 @@
+{
+  "after": {
+    "mode": "0600",
+    "owner": "1000:1000",
+    "sha256": "5e0841e35ee9d1f03c90f641bfa1181076b213371c73f14e119ea6261126effe"
+  },
+  "authorization": "User authorized permission-only correction on 2026-12-15",
+  "before": {
+    "mode": "0664",
+    "owner": "1000:1000",
+    "sha256": "5e0841e35ee9d1f03c90f641bfa1181076b213371c73f14e119ea6261126effe"
+  },
+  "contentAndOwnershipUnchanged": true,
+  "operation": "chmod-only permission correction",
+  "path": "/tmp/phase426b-customer-config-try3/realm-streaming.json"
+}

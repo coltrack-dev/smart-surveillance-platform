@@ -24,6 +24,9 @@
     streaming_keycloak_realm_import_file: "{{ required_keycloak_realm_import_file | default('/etc/smart-surveillance/realm-streaming.json') }}"
     streaming_smoke_token_file: "{{ required_playback_smoke_token_file | default('') }}"
     streaming_migration_compatibility_acknowledged: false
+    streaming_migration_review_file: "{{ required_migration_compatibility_review_file | default('') }}"
+    streaming_rollback_review_file: "{{ required_rollback_compatibility_review_file | default('') }}"
+    streaming_transition_scope: "{{ required_streaming_transition_scope | default('customer-platform') }}"
     streaming_rollback_mode: false
     streaming_monitoring_enabled: false
     streaming_recover_interrupted: false
@@ -35,6 +38,9 @@
     streaming_smoke_oidc_token_url: "{{ required_playback_smoke_oidc_token_url | default('https://' + streaming_identity_domain + '/realms/streaming/protocol/openid-connect/token') }}"
     streaming_smoke_api_host: "{{ required_playback_smoke_host_header | default(streaming_api_domain) }}"
     streaming_smoke_oidc_host: "{{ required_playback_smoke_oidc_host_header | default(streaming_identity_domain) }}"
+    streaming_smoke_oidc_issuer: "{{ required_playback_smoke_oidc_issuer | default('https://' + streaming_identity_domain + '/realms/streaming') }}"
+    streaming_smoke_oidc_ca_file: "{{ required_playback_smoke_oidc_ca_file | default(required_customer_browser_ca_file | default('')) }}"
+    streaming_smoke_oidc_connect_address: "{{ required_playback_smoke_oidc_connect_address | default(required_gateway_edge_private_address | default('')) }}"
     streaming_smoke_script: "{{ required_playback_smoke_script | default(streaming_release_source + '/scripts/broadcast-load-test.py' if streaming_remote_local_release | bool else playbook_dir + '/../../scripts/broadcast-load-test.py') }}"
 
   pre_tasks:
@@ -58,10 +64,9 @@
           - streaming_first_install_bootstrap | bool or required_playback_smoke_token_file is defined
           - streaming_first_install_bootstrap | bool or required_playback_smoke_tenant_id is defined
           - streaming_first_install_bootstrap | bool or required_playback_smoke_broadcast_id is defined
-          - not (streaming_refresh_oidc_smoke_token | bool) or (streaming_remote_local_release | bool and streaming_local_release | bool and required_playback_smoke_oidc_client_id is defined)
+          - not (streaming_refresh_oidc_smoke_token | bool) or (streaming_remote_local_release | bool and streaming_local_release | bool and required_playback_smoke_oidc_client_id is defined and streaming_smoke_oidc_ca_file | length > 0 and streaming_smoke_oidc_connect_address | length > 0)
           - not (streaming_first_install_bootstrap | bool) or (streaming_remote_local_release | bool and streaming_local_release | bool and not streaming_rollback_mode | bool)
           - streaming_local_release | bool or streaming_nginx_listen_address | default('127.0.0.1') == '127.0.0.1' or streaming_ingress_boundary_approved | default(false) | bool
-          - not (streaming_rollback_mode | bool) or streaming_migration_compatibility_acknowledged | bool
         fail_msg: "Missing external inputs, dedicated-host assertion, or explicit ingress/rollback acknowledgement."
 
     - name: Read coordinated release manifest from controller
@@ -78,8 +83,7 @@
           - streaming_release_manifest.sourceRevision is match('^[0-9a-f]{40}$')
           - streaming_release_manifest.images | length == (10 if ((streaming_local_release | bool and streaming_release_manifest.schemaVersion == 3) or (not (streaming_local_release | bool) and streaming_release_manifest.schemaVersion == 2)) else 7)
           - streaming_release_manifest.releaseVersion is match('^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$')
-          - not streaming_rollback_mode | bool or streaming_migration_compatibility_acknowledged | bool
-        fail_msg: "Invalid release manifest or rollback compatibility was not explicitly confirmed."
+        fail_msg: "Invalid release manifest."
 
     - name: Set versioned release paths
       ansible.builtin.set_fact:
@@ -88,6 +92,7 @@
         streaming_merged_env_file: "{{ streaming_install_root }}/release/{{ streaming_release_manifest.releaseVersion }}/streaming-compose.env"
         streaming_current_status_file: "{{ streaming_install_root }}/streaming-release-status.json"
         streaming_pending_status_file: "{{ streaming_install_root }}/streaming-deployment-pending.json"
+        streaming_release_history_file: "{{ streaming_install_root }}/streaming-known-good-releases.json"
         streaming_config_root: "{{ streaming_install_root + '/config' if streaming_local_release | bool else '/etc/smart-surveillance' }}"
         streaming_manifest_validator: "{{ (streaming_install_root + '/config/validate-streaming-release-manifest.py') if required_player_build_config_file is defined else (streaming_release_source + '/scripts/validate-streaming-release-manifest.py') }}"
         streaming_preflight_script: "{{ (streaming_install_root + '/config/streaming-deploy-preflight.py') if streaming_demo_dedicated_host | default(false) | bool else (streaming_release_source + '/scripts/streaming-deploy-preflight.py') }}"
@@ -115,8 +120,169 @@
           - streaming_recover_interrupted | bool
           - (streaming_pending_status_raw.content | b64decode | from_json).releaseVersion == streaming_release_manifest.releaseVersion
           - (streaming_pending_status_raw.content | b64decode | from_json).sourceRevision == streaming_release_manifest.sourceRevision
+          - ((streaming_pending_status_raw.content | b64decode | from_json).manifestSha256 | default(lookup('ansible.builtin.file', streaming_release_manifest_local) | hash('sha256'))) == (lookup('ansible.builtin.file', streaming_release_manifest_local) | hash('sha256'))
         fail_msg: "A previous deployment was interrupted; resume only its exact release with streaming_recover_interrupted=true."
       when: streaming_pending_status_stat.stat.exists
+
+    - name: Inspect the existing project and release status without changing it
+      block:
+        - name: Check existing project containers before mutation
+          ansible.builtin.command:
+            argv: [docker, ps, --all, --quiet, --filter, "label=com.docker.compose.project={{ streaming_project_name }}"]
+          register: streaming_existing_project
+          changed_when: false
+
+        - name: Inspect current release status before mutation
+          ansible.builtin.stat:
+            path: "{{ streaming_current_status_file }}"
+          register: streaming_current_status_stat
+
+        - name: Read current release status before mutation
+          ansible.builtin.slurp:
+            src: "{{ streaming_current_status_file }}"
+          register: streaming_current_status_raw
+          when: streaming_current_status_stat.stat.exists
+
+        - name: Preserve the current release record for operation classification
+          ansible.builtin.set_fact:
+            streaming_current_release_record: "{{ (streaming_current_status_raw.content | b64decode | from_json) if streaming_current_status_stat.stat.exists else none }}"
+      no_log: true
+
+    - name: Build target Compose arguments for read-only operation classification
+      ansible.builtin.set_fact:
+        streaming_compose_prefix: "{{ (['--profile', 'monitoring'] if streaming_monitoring_enabled | bool else []) + ['--project-name', streaming_project_name, '--env-file', streaming_merged_env_file, '--file', streaming_release_source + '/docker-compose.streaming.yml', '--file', streaming_release_source + '/docker-compose.streaming.production.yml'] + ([ '--file', streaming_release_source + '/docker-compose.streaming.local.yml'] if streaming_local_release | bool else []) + ([ '--file', streaming_offline_bundle_directory + '/docker-compose.streaming.offline.yml'] if streaming_remote_local_release | bool else []) }}"
+
+    - name: Inspect active manifest and rendered environment for an exact same-release candidate
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        checksum_algorithm: sha256
+      loop:
+        - "{{ streaming_release_directory }}/release-manifest.json"
+        - "{{ streaming_merged_env_file }}"
+      register: streaming_noop_files
+      when: streaming_current_status_stat.stat.exists and
+            streaming_current_release_record.releaseVersion | default('') == streaming_release_manifest.releaseVersion and
+            streaming_current_release_record.sourceRevision | default('') == streaming_release_manifest.sourceRevision
+      no_log: true
+
+    - name: Fingerprint protected inputs for an exact same-release candidate
+      ansible.builtin.script:
+        cmd: >-
+          {{ playbook_dir }}/../../scripts/phase38f2/deployment-operation.py fingerprint
+          {{ [streaming_release_directory + '/release-manifest.json', streaming_secret_env_file, streaming_merged_env_file, streaming_keycloak_realm_import_file] + ([streaming_tls_directory + '/fullchain.pem', streaming_tls_directory + '/privatekey.pem'] if not (streaming_local_release | bool) else []) + ([streaming_release_directory + '/player-build-config.env'] if required_player_build_config_file is defined else []) | join(' ') }}
+      register: streaming_noop_configuration_fingerprint
+      changed_when: false
+      failed_when: false
+      when: streaming_noop_files is defined and streaming_noop_files.results | length == 2 and
+            streaming_noop_files.results | selectattr('stat.exists', 'equalto', true) | list | length == 2
+      no_log: true
+
+    - name: Revalidate the immutable manifest and all local image identities for a no-op candidate
+      ansible.builtin.script:
+        cmd: >-
+          {{ playbook_dir }}/../../scripts/validate-streaming-release-manifest.py
+          {{ streaming_release_directory }}/release-manifest.json
+          {{ streaming_merged_env_file }}
+          --local
+          {% if streaming_remote_local_release | bool %}--offline-import{% endif %}
+          {% if required_player_build_config_file is defined %}--player-build-env {{ streaming_release_directory }}/player-build-config.env{% endif %}
+      register: streaming_noop_manifest_validation
+      changed_when: false
+      failed_when: false
+      when: streaming_noop_files is defined and streaming_noop_files.results | length == 2 and
+            streaming_noop_files.results | selectattr('stat.exists', 'equalto', true) | list | length == 2
+      no_log: true
+
+    - name: Inspect running container image and Compose configuration identities
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'inspect', '--format', '{' ~ '{' ~ 'index .Config.Labels \"com.docker.compose.service\"' ~ '}' ~ '}' ~ '|' ~ '{' ~ '{' ~ '.Image' ~ '}' ~ '}' ~ '|' ~ '{' ~ '{' ~ 'index .Config.Labels \"com.docker.compose.config-hash\"' ~ '}' ~ '}' ~ '|' ~ '{' ~ '{' ~ '.State.Status' ~ '}' ~ '}' ~ '|' ~ '{' ~ '{' ~ 'if .State.Health' ~ '}' ~ '}' ~ '{' ~ '{' ~ '.State.Health.Status' ~ '}' ~ '}' ~ '{' ~ '{' ~ 'else' ~ '}' ~ '}' ~ 'none' ~ '{' ~ '{' ~ 'end' ~ '}' ~ '}'] + streaming_existing_project.stdout_lines }}"
+      register: streaming_noop_runtime_inspection
+      changed_when: false
+      failed_when: false
+      when: streaming_existing_project.stdout_lines | length > 0
+      no_log: true
+
+    - name: List effective Compose services without applying configuration
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'compose'] + streaming_compose_prefix + ['config', '--services'] }}"
+      register: streaming_noop_compose_services
+      changed_when: false
+      failed_when: false
+      when: streaming_noop_files is defined and streaming_noop_files.results | length == 2 and
+            streaming_noop_files.results | selectattr('stat.exists', 'equalto', true) | list | length == 2
+      no_log: true
+
+    - name: Inspect effective Compose service hashes without applying configuration
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'compose'] + streaming_compose_prefix + ['config', '--hash', item] }}"
+      loop: "{{ streaming_noop_compose_services.stdout_lines | default([]) }}"
+      register: streaming_noop_compose_hashes
+      changed_when: false
+      failed_when: false
+      when: streaming_noop_compose_services is defined and streaming_noop_compose_services.rc == 0
+      no_log: true
+
+    - name: Read live Flyway history for no-op admission without changing databases
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'compose'] + streaming_compose_prefix + ['exec', '-T', 'streaming-postgres', 'psql', '-U', 'streaming_admin', '-d', 'streaming', '-At', '-c', \"SELECT json_build_object('identity',(SELECT json_agg(json_build_array(version::text,checksum,success) ORDER BY installed_rank) FROM identity.flyway_identity_schema_history),'camera',(SELECT json_agg(json_build_array(version::text,checksum,success) ORDER BY installed_rank) FROM public.flyway_camera_schema_history),'stream',(SELECT json_agg(json_build_array(version::text,checksum,success) ORDER BY installed_rank) FROM public.flyway_stream_schema_history))::text;\"] }}"
+      register: streaming_noop_migration_state
+      changed_when: false
+      failed_when: false
+      when: streaming_noop_files is defined and streaming_noop_files.results | length == 2 and
+            streaming_noop_files.results | selectattr('stat.exists', 'equalto', true) | list | length == 2
+      no_log: true
+
+    - name: Assemble secret-free deployment operation evidence
+      ansible.builtin.set_fact:
+        streaming_operation_evidence:
+          projectPresent: "{{ streaming_existing_project.stdout_lines | length > 0 }}"
+          status: "{{ streaming_current_release_record }}"
+          target: "{{ streaming_release_manifest }}"
+          pending: "{{ streaming_pending_status_stat.stat.exists }}"
+          pendingJournal: "{{ (streaming_pending_status_raw.content | b64decode | from_json) if streaming_pending_status_stat.stat.exists else none }}"
+          rollback: "{{ streaming_rollback_mode | bool }}"
+          recover: "{{ streaming_recover_interrupted | bool }}"
+          targetManifestSha256: "{{ lookup('ansible.builtin.file', streaming_release_manifest_local) | hash('sha256') }}"
+          installedManifestSha256: "{{ streaming_noop_files.results[0].stat.checksum if streaming_noop_files is defined and streaming_noop_files.results | length == 2 and streaming_noop_files.results[0].stat.exists else '' }}"
+          manifestArtifactsVerified: "{{ streaming_noop_manifest_validation is defined and streaming_noop_manifest_validation.rc == 0 }}"
+          configurationFingerprint: "{{ (streaming_noop_configuration_fingerprint.stdout | from_json).sha256 if streaming_noop_configuration_fingerprint is defined and streaming_noop_configuration_fingerprint.rc == 0 else '' }}"
+          runtimeContainerInspection: "{{ streaming_noop_runtime_inspection.stdout | default('') }}"
+          targetComposeHashesRaw: "{{ streaming_noop_compose_hashes.results | default([]) | map(attribute='stdout') | join('\n') }}"
+          databaseMigrationStateSnapshot: "{{ streaming_noop_migration_state.stdout | from_json if streaming_noop_migration_state is defined and streaming_noop_migration_state.rc == 0 else none }}"
+      no_log: true
+
+    - name: Classify deployment operation before protected-state changes
+      ansible.builtin.script:
+        cmd: "{{ playbook_dir }}/../../scripts/phase38f2/deployment-operation.py classify-base64 {{ streaming_operation_evidence | to_json | b64encode }}"
+      register: streaming_operation_classification_raw
+      changed_when: false
+      no_log: true
+
+    - name: Save the fail-closed operation classification
+      ansible.builtin.set_fact:
+        streaming_operation_classification: "{{ streaming_operation_classification_raw.stdout | from_json }}"
+
+    - name: Require backup inputs before staging any state-changing operation
+      ansible.builtin.assert:
+        that:
+          - streaming_backup_destination is defined
+          - streaming_backup_gpg_recipient is defined
+          - streaming_backup_extra_environment is defined
+          - streaming_current_status_stat.stat.exists
+        fail_msg: "This operation changes or may change protected state; it requires backup inputs and an active status record to identify the backup source."
+      when: streaming_operation_classification.backupRequired | bool
+
+    - name: Reject an existing project without a successful status or exact recovery journal
+      ansible.builtin.assert:
+        that:
+          - streaming_pending_status_stat.stat.exists
+          - streaming_recover_interrupted | bool
+        fail_msg: "Existing deployment containers have no successful status; inspect and explicitly recover the exact pending release before changing state."
+      when: streaming_existing_project.stdout_lines | length > 0 and not streaming_current_status_stat.stat.exists
+
+    - name: End a positively verified same-release no-op before protected mutation
+      ansible.builtin.meta: end_play
+      when: streaming_operation_classification.operation == 'verified-same-release-no-op'
 
     - name: Create deployment and protected configuration directories
       ansible.builtin.file:
@@ -373,6 +539,14 @@
         mode: "0700"
       when: streaming_local_release | bool and streaming_demo_dedicated_host | default(false) | bool
 
+    - name: Install fail-closed release transition verifier
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/phase38f2/release-transition.py"
+        dest: "{{ streaming_install_root }}/config/phase38f2-release-transition.py"
+        owner: "{{ streaming_local_state_owner if streaming_local_release | bool else 'root' }}"
+        group: "{{ streaming_local_state_group if streaming_local_release | bool else 'root' }}"
+        mode: "0700"
+
     - name: Install efficient authenticated Kafka state reconciler for dedicated local release
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/../../scripts/streaming-kafka-provision-efficient.sh"
@@ -400,17 +574,6 @@
       when: streaming_local_release | bool
       no_log: true
 
-    - name: Check whether this Compose project has existing containers or state
-      ansible.builtin.command:
-        argv: [docker, ps, --all, --quiet, --filter, "label=com.docker.compose.project={{ streaming_project_name }}"]
-      register: streaming_existing_project
-      changed_when: false
-
-    - name: Inspect the last successful release record
-      ansible.builtin.stat:
-        path: "{{ streaming_current_status_file }}"
-      register: streaming_current_status_stat
-
     - name: Read current status for first-install smoke recovery
       ansible.builtin.slurp:
         src: "{{ streaming_current_status_file }}"
@@ -432,26 +595,70 @@
         fail_msg: "First-install smoke staging requires a new empty project or explicit recovery of its exact pending release."
       when: streaming_first_install_bootstrap | bool
 
-    - name: Read the active release record for any existing project
-      when: streaming_existing_project.stdout | trim | length > 0 and streaming_current_status_stat.stat.exists
+    - name: Read the active release record whenever a prior status exists
+      when: streaming_current_status_stat.stat.exists
       block:
-        - name: Read the active release identity before migration acknowledgement
-          ansible.builtin.slurp:
-            src: "{{ streaming_current_status_file }}"
-          register: streaming_active_release_identity
-
-        - name: Require explicit migration compatibility review before an upgrade
-          ansible.builtin.assert:
-            that: [streaming_migration_compatibility_acknowledged | bool]
-            fail_msg: "Review migration compatibility and set streaming_migration_compatibility_acknowledged=true before upgrading an existing database."
-          when: >-
-            (streaming_active_release_identity.content | b64decode | from_json).releaseVersion != streaming_release_manifest.releaseVersion
-            or (streaming_active_release_identity.content | b64decode | from_json).sourceRevision != streaming_release_manifest.sourceRevision
-
         - name: Read active release record
           ansible.builtin.slurp:
             src: "{{ streaming_current_status_file }}"
           register: streaming_current_status_raw
+
+        - name: Preserve the active release record for migration and transition preflight
+          ansible.builtin.set_fact:
+            streaming_previous_release: "{{ streaming_current_status_raw.content | b64decode | from_json }}"
+            streaming_previous_source: "{{ streaming_install_root }}/releases/{{ (streaming_current_status_raw.content | b64decode | from_json).sourceRevision }}"
+            streaming_previous_env: "{{ streaming_install_root }}/release/{{ (streaming_current_status_raw.content | b64decode | from_json).releaseVersion }}/streaming-compose.env"
+            streaming_previous_manifest_file: "{{ streaming_install_root }}/release/{{ (streaming_current_status_raw.content | b64decode | from_json).releaseVersion }}/release-manifest.json"
+
+        - name: Verify the retained active manifest before preserving it as a rollback target
+          ansible.builtin.stat:
+            path: "{{ streaming_previous_manifest_file }}"
+            checksum_algorithm: sha256
+          register: streaming_previous_manifest_stat
+
+        - name: Read the known-good release history before transition
+          ansible.builtin.stat:
+            path: "{{ streaming_release_history_file }}"
+          register: streaming_release_history_stat
+
+        - name: Load existing known-good release history
+          ansible.builtin.slurp:
+            src: "{{ streaming_release_history_file }}"
+          register: streaming_release_history_raw
+          when: streaming_release_history_stat.stat.exists
+
+        - name: Keep only previously accepted known-good release entries
+          ansible.builtin.set_fact:
+            streaming_known_good_entries: "{{ ((streaming_release_history_raw.content | b64decode | from_json).releases | default([])) if streaming_release_history_stat.stat.exists else [] }}"
+
+        - name: Add the active release to known-good history when its acceptance passed
+          ansible.builtin.set_fact:
+            streaming_known_good_entries: "{{ (streaming_known_good_entries | rejectattr('releaseVersion', 'equalto', streaming_previous_release.releaseVersion) | list) + ([{'releaseVersion': streaming_previous_release.releaseVersion, 'sourceRevision': streaming_previous_release.sourceRevision, 'databaseMigrationInventorySha256': streaming_previous_release.databaseMigrationInventorySha256 | default(''), 'manifestSha256': streaming_previous_manifest_stat.stat.checksum, 'knownGood': true}] if streaming_previous_release.playbackSmoke == 'PASS' and streaming_previous_manifest_stat.stat.exists else []) }}"
+
+        - name: Preserve the reviewed migration compatibility input
+          ansible.builtin.copy:
+            src: "{{ streaming_migration_review_file }}"
+            dest: "{{ streaming_install_root }}/config/migration-compatibility-review.json"
+            owner: "{{ streaming_local_state_owner if streaming_local_release | bool else 'root' }}"
+            group: "{{ streaming_local_state_group if streaming_local_release | bool else 'root' }}"
+            mode: "0600"
+          when: streaming_migration_review_file | length > 0
+
+        - name: Preserve the reviewed rollback state compatibility input
+          ansible.builtin.copy:
+            src: "{{ streaming_rollback_review_file }}"
+            dest: "{{ streaming_install_root }}/config/rollback-compatibility-review.json"
+            owner: "{{ streaming_local_state_owner if streaming_local_release | bool else 'root' }}"
+            group: "{{ streaming_local_state_group if streaming_local_release | bool else 'root' }}"
+            mode: "0600"
+          when: streaming_rollback_mode | bool and streaming_rollback_review_file | length > 0
+
+        - name: Validate exact release transition, database compatibility and local target images
+          ansible.builtin.command:
+            argv: "{{ ['python3', streaming_install_root + '/config/phase38f2-release-transition.py', '--scope', streaming_transition_scope, '--target-manifest', streaming_release_directory + '/release-manifest.json', '--current-status', streaming_current_status_file, '--check-images'] + (['--rollback', '--known-good-history', streaming_release_history_file, '--rollback-review', streaming_install_root + '/config/rollback-compatibility-review.json'] if streaming_rollback_mode | bool else []) + (['--migration-review', streaming_install_root + '/config/migration-compatibility-review.json'] if streaming_migration_review_file | length > 0 else []) }}"
+          register: streaming_transition_preflight
+          changed_when: false
+          no_log: true
 
         - name: Set previous source and environment paths
           ansible.builtin.set_fact:
@@ -466,7 +673,7 @@
               - streaming_backup_gpg_recipient is defined
               - streaming_backup_extra_environment is defined
             fail_msg: "An existing deployment requires encrypted backup inputs before upgrade."
-          when: not streaming_recover_interrupted | bool
+          when: streaming_operation_classification.backupRequired | bool
 
         - name: Stage the current backup helper for local deployments
           ansible.builtin.copy:
@@ -475,7 +682,7 @@
             owner: "{{ streaming_local_state_owner }}"
             group: "{{ streaming_local_state_group }}"
             mode: "0700"
-          when: streaming_local_release | bool and not streaming_recover_interrupted | bool
+          when: streaming_local_release | bool and streaming_operation_classification.backupRequired | bool
 
         - name: Back up the currently active release and databases before upgrade
           ansible.builtin.command:
@@ -486,7 +693,7 @@
             # baseline predates local backup support.
             argv: "{{ ['bash', (streaming_install_root + '/config/phase38f2-backup-streaming-production.sh' if streaming_local_release | bool else (streaming_previous_source if streaming_rollback_mode | bool else streaming_release_source) + '/scripts/backup-streaming-production.sh'), '--project-name', streaming_project_name, '--env-file', streaming_previous_env, '--file', streaming_previous_source + '/docker-compose.streaming.yml', '--file', streaming_previous_source + '/docker-compose.streaming.production.yml'] + (['--file', streaming_previous_source + '/docker-compose.streaming.local.yml'] if streaming_local_release | bool else []) }}"
           environment: "{{ streaming_backup_extra_environment | combine({'BACKUP_ENV_FILE': streaming_previous_env, 'BACKUP_DESTINATION': streaming_backup_destination, 'BACKUP_GPG_RECIPIENT': streaming_backup_gpg_recipient, 'STREAMING_BACKUP_REPO_ROOT': (streaming_previous_source if streaming_local_release | bool and streaming_rollback_mode | bool else streaming_release_source)}) | combine({'BACKUP_LOCAL_MODE': 'true'} if streaming_local_release | bool else {}) }}"
-          when: not streaming_recover_interrupted | bool
+          when: streaming_operation_classification.backupRequired | bool
           no_log: true
           become: "{{ not (streaming_local_release | bool and streaming_remote_local_release | bool) }}"
 
@@ -504,7 +711,7 @@
         owner: "{{ streaming_local_state_owner if streaming_local_release | bool else 'root' }}"
         group: "{{ streaming_local_state_group if streaming_local_release | bool else 'root' }}"
         mode: "0600"
-        content: "{{ {'releaseVersion': streaming_release_manifest.releaseVersion, 'sourceRevision': streaming_release_manifest.sourceRevision, 'mode': ('local' if streaming_local_release | bool else 'ghcr'), 'phase': 'deployment-started'} | to_nice_json }}"
+        content: "{{ {'fromRelease': (streaming_previous_release.releaseVersion | default('none')), 'fromSourceRevision': (streaming_previous_release.sourceRevision | default('none')), 'releaseVersion': streaming_release_manifest.releaseVersion, 'sourceRevision': streaming_release_manifest.sourceRevision, 'manifestSha256': (lookup('ansible.builtin.file', streaming_release_manifest_local) | hash('sha256')), 'scope': streaming_transition_scope, 'mode': ('local' if streaming_local_release | bool else 'ghcr'), 'phase': 'deployment-started'} | to_nice_json }}"
 
     - name: Verify Compose version supports multiple env files and required CLI options
       ansible.builtin.command: docker compose version --short
@@ -726,16 +933,18 @@
         argv:
           - python3
           - "{{ streaming_install_root }}/config/phase38f2-refresh-oidc-smoke-token.py"
-          - --realm-file
-          - "{{ streaming_keycloak_realm_import_file }}"
           - --token-file
           - "{{ streaming_smoke_token_file }}"
           - --token-url
           - "{{ streaming_smoke_oidc_token_url }}"
           - --client-id
           - "{{ required_playback_smoke_oidc_client_id }}"
-          - --host-header
-          - "{{ streaming_smoke_oidc_host }}"
+          - --issuer
+          - "{{ streaming_smoke_oidc_issuer }}"
+          - --ca-file
+          - "{{ streaming_smoke_oidc_ca_file }}"
+          - --connect-address
+          - "{{ streaming_smoke_oidc_connect_address }}"
       register: streaming_smoke_token_refresh
       changed_when: false
       no_log: true
@@ -780,13 +989,38 @@
       register: streaming_deploy_status
       changed_when: false
 
+    - name: Fingerprint the accepted manifest and protected runtime configuration
+      ansible.builtin.script:
+        cmd: >-
+          {{ playbook_dir }}/../../scripts/phase38f2/deployment-operation.py fingerprint
+          {{ [streaming_release_directory + '/release-manifest.json', streaming_secret_env_file, streaming_merged_env_file, streaming_keycloak_realm_import_file] + ([streaming_tls_directory + '/fullchain.pem', streaming_tls_directory + '/privatekey.pem'] if not (streaming_local_release | bool) else []) + ([streaming_release_directory + '/player-build-config.env'] if required_player_build_config_file is defined else []) | join(' ') }}
+      register: streaming_deployment_configuration_fingerprint
+      changed_when: false
+      no_log: true
+
+    - name: Record live Flyway histories after migration-enabled services are ready
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'compose'] + streaming_compose_prefix + ['exec', '-T', 'streaming-postgres', 'psql', '-U', 'streaming_admin', '-d', 'streaming', '-At', '-c', \"SELECT json_build_object('identity',(SELECT json_agg(json_build_array(version::text,checksum,success) ORDER BY installed_rank) FROM identity.flyway_identity_schema_history),'camera',(SELECT json_agg(json_build_array(version::text,checksum,success) ORDER BY installed_rank) FROM public.flyway_camera_schema_history),'stream',(SELECT json_agg(json_build_array(version::text,checksum,success) ORDER BY installed_rank) FROM public.flyway_stream_schema_history))::text;\"] }}"
+      register: streaming_deployment_migration_state
+      changed_when: false
+      no_log: true
+
     - name: Save release and health status for operators
       ansible.builtin.copy:
         dest: "{{ streaming_current_status_file }}"
         owner: "{{ streaming_local_state_owner if streaming_local_release | bool else 'root' }}"
         group: "{{ streaming_local_state_group if streaming_local_release | bool else 'root' }}"
         mode: "0640"
-        content: "{{ {'releaseVersion': streaming_release_manifest.releaseVersion, 'sourceRevision': streaming_release_manifest.sourceRevision, 'playbackSmoke': ('PENDING' if streaming_first_install_bootstrap | bool else 'PASS'), 'composeStatus': streaming_deploy_status.stdout | from_json} | to_nice_json }}"
+        content: "{{ {'releaseVersion': streaming_release_manifest.releaseVersion, 'sourceRevision': streaming_release_manifest.sourceRevision, 'databaseMigrationInventorySha256': streaming_release_manifest.databaseMigrationInventorySha256, 'databaseMigrationState': 'verified', 'databaseMigrationVerification': 'migration-enabled service readiness and live Flyway histories passed', 'databaseMigrationStateSnapshot': streaming_deployment_migration_state.stdout | from_json, 'manifestSha256': (lookup('ansible.builtin.file', streaming_release_manifest_local) | hash('sha256')), 'deploymentConfigurationSha256': (streaming_deployment_configuration_fingerprint.stdout | from_json).sha256, 'playbackSmoke': ('PENDING' if streaming_first_install_bootstrap | bool else 'PASS'), 'knownGood': (not (streaming_first_install_bootstrap | bool)), 'composeStatus': streaming_deploy_status.stdout | from_json} | to_nice_json }}"
+
+    - name: Record the current release as known-good only after health and playback gates pass
+      ansible.builtin.copy:
+        dest: "{{ streaming_release_history_file }}"
+        owner: "{{ streaming_local_state_owner if streaming_local_release | bool else 'root' }}"
+        group: "{{ streaming_local_state_group if streaming_local_release | bool else 'root' }}"
+        mode: "0600"
+        content: "{{ {'schemaVersion': 1, 'releases': ((streaming_known_good_entries | default([]) | rejectattr('releaseVersion', 'equalto', streaming_release_manifest.releaseVersion) | list) + ([{'releaseVersion': streaming_release_manifest.releaseVersion, 'sourceRevision': streaming_release_manifest.sourceRevision, 'databaseMigrationInventorySha256': streaming_release_manifest.databaseMigrationInventorySha256, 'manifestSha256': (lookup('ansible.builtin.file', streaming_release_manifest_local) | hash('sha256')), 'knownGood': true}] if not (streaming_first_install_bootstrap | bool) else []))} | to_nice_json }}"
+      when: not streaming_first_install_bootstrap | bool
 
     - name: Clear deployment journal only after playback and health acceptance pass
       ansible.builtin.file:
