@@ -3,13 +3,17 @@
   hosts: external_gateway_server
   gather_facts: true
   vars:
-    gateway_release_manifest: "{{ playbook_dir }}/../../release-artifacts/v4.2.6-demo.1/release-manifest.json"
+    gateway_release_manifest: "{{ required_gateway_release_manifest | default(playbook_dir + '/../../release-artifacts/v4.2.6-demo.1/release-manifest.json') }}"
     gateway_project_name: phase426b-vmware-gateway
     gateway_install_root: /home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1
     gateway_runtime_uid: 10001
     gateway_runtime_gid: 10001
     gateway_installation_uuid_file: "{{ gateway_install_root }}/operator/installation.uuid"
     gateway_tenant_uuid_file: "{{ gateway_install_root }}/operator/tenant.uuid"
+    gateway_agent_compatibility_contract_file: "{{ required_gateway_agent_compatibility_contract | default(playbook_dir + '/../release-compatibility/phase426b-staging.json') }}"
+    gateway_state_root: "{{ gateway_install_root }}/operator/release-state/external-gateway"
+    gateway_release_lifecycle_tool: "{{ gateway_install_root }}/operator/release-lifecycle.py"
+    gateway_rollback_review_file: "{{ required_release_lifecycle_rollback_review_file | default('') }}"
   tasks:
     - name: Require explicit deployment inputs and private-only bind address
       ansible.builtin.assert:
@@ -29,17 +33,186 @@
     - name: Validate manifest checkpoint and required image identities
       ansible.builtin.assert:
         that:
-          - gateway_release.releaseVersion == 'v4.2.6-demo.1'
-          - gateway_release.sourceRevision == '3d307707b4165a5862102e20f9b8ae35e503f990'
+          - gateway_release.releaseVersion is match('^v[0-9]+\\.[0-9]+\\.[0-9]+([.-][A-Za-z0-9_.-]+)?$')
+          - gateway_release.sourceRevision is match('^[0-9a-f]{40}$')
           - gateway_release.platform == 'linux/amd64'
           - gateway_release.images | selectattr('name', 'equalto', 'external-gateway') | list | length == 1
           - gateway_release.thirdPartyImages | selectattr('name', 'equalto', 'external-edge') | list | length == 1
+        fail_msg: "The supplied manifest does not contain a complete amd64 External Gateway release."
+
+    - name: Verify the selected release artifact checksums
+      ansible.builtin.command:
+        argv: [sha256sum, --check, SHA256SUMS]
+        chdir: "{{ gateway_release_manifest | dirname }}"
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+    - name: Require explicit active Agent identity for this Gateway transition
+      ansible.builtin.assert:
+        that:
+          - required_gateway_active_agent_release_version is defined
+          - required_gateway_active_agent_release_version is match('^v[0-9]+\\.[0-9]+\\.[0-9]+([.-][A-Za-z0-9_.-]+)?$')
+        fail_msg: "Provide the currently deployed Agent release version before changing the Gateway."
+
+    - name: Read the exact Gateway/Agent compatibility contract when versions differ
+      ansible.builtin.set_fact:
+        gateway_agent_compatibility_contract: "{{ lookup('ansible.builtin.file', gateway_agent_compatibility_contract_file) | from_json }}"
+      when: gateway_release.releaseVersion != required_gateway_active_agent_release_version
+
+    - name: Require this exact Gateway and Agent version pair to be accepted
+      ansible.builtin.assert:
+        that:
+          - gateway_agent_compatibility_contract_file is defined
+          - gateway_agent_compatibility_contract.schemaVersion == 1
+          - gateway_agent_compatibility_contract.evidence | length > 0
+          - "{'gateway': gateway_release.releaseVersion, 'agent': required_gateway_active_agent_release_version} in gateway_agent_compatibility_contract.acceptedPairs"
+        fail_msg: "The target Gateway is not accepted with the active Agent version."
+      when: gateway_release.releaseVersion != required_gateway_active_agent_release_version
 
     - name: Set image references only from accepted manifest
       ansible.builtin.set_fact:
         gateway_runtime_image: "{{ (gateway_release.images | selectattr('name', 'equalto', 'external-gateway') | first).reference }}"
         gateway_admin_runtime_image: "{{ (gateway_release.images | selectattr('name', 'equalto', 'gateway-admin') | first).reference }}"
         gateway_edge_runtime_image: "{{ (gateway_release.thirdPartyImages | selectattr('name', 'equalto', 'external-edge') | first).registryDigests | first }}"
+
+    - name: Inspect target Gateway and Admin image identities before changing runtime configuration
+      ansible.builtin.command:
+        argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ item.reference }}"]
+      loop: "{{ gateway_release.images | selectattr('name', 'in', ['external-gateway', 'gateway-admin']) | list }}"
+      register: gateway_target_image_checks
+      changed_when: false
+
+    - name: Require exact target Gateway and Admin image IDs
+      ansible.builtin.assert:
+        that: [item.stdout == item.item.imageId]
+        fail_msg: "A selected target Gateway/Admin image is absent or mismatches the release manifest."
+      loop: "{{ gateway_target_image_checks.results }}"
+
+    - name: Inspect target Edge image identity before changing runtime configuration
+      ansible.builtin.command:
+        argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ gateway_edge_runtime_image }}"]
+      register: gateway_target_edge_image_check
+      changed_when: false
+
+    - name: Require exact target Edge image ID
+      ansible.builtin.assert:
+        that:
+          - gateway_target_edge_image_check.stdout == (gateway_release.thirdPartyImages | selectattr('name', 'equalto', 'external-edge') | first).imageId
+        fail_msg: "The selected Edge image is absent or mismatches the release manifest."
+
+    - name: Create protected External Gateway lifecycle state directory
+      ansible.builtin.file:
+        path: "{{ gateway_state_root }}"
+        state: directory
+        owner: "{{ ansible_user_id }}"
+        group: "{{ ansible_user_gid }}"
+        mode: "0700"
+      become: true
+
+    - name: Install the shared atomic release lifecycle utility for External Gateway
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/phase38f2/release-lifecycle.py"
+        dest: "{{ gateway_release_lifecycle_tool }}"
+        owner: "{{ ansible_user_id }}"
+        group: "{{ ansible_user_gid }}"
+        mode: "0700"
+      become: true
+
+    - name: Preserve the selected Gateway release manifest in lifecycle state
+      ansible.builtin.copy:
+        src: "{{ gateway_release_manifest }}"
+        dest: "{{ gateway_state_root }}/target-manifest.json"
+        owner: "{{ ansible_user_id }}"
+        group: "{{ ansible_user_gid }}"
+        mode: "0600"
+      become: true
+
+    - name: Inspect External Gateway lifecycle status and pending journal
+      ansible.builtin.stat:
+        path: "{{ gateway_state_root }}/{{ item }}"
+      loop: [status.json, pending.json]
+      register: gateway_lifecycle_stats
+
+    - name: Fail closed on an untracked Gateway transition journal
+      ansible.builtin.assert:
+        that:
+          - not gateway_lifecycle_stats.results[1].stat.exists
+        fail_msg: "Gateway lifecycle has a pending journal but no current status; inspect it before recovery."
+      when: not gateway_lifecycle_stats.results[0].stat.exists
+
+    - name: Require an operator-reviewed recovery document before restoring the previous Gateway release
+      ansible.builtin.assert:
+        that:
+          - gateway_rollback_review_file | length > 0
+          - required_release_lifecycle_restore_previous | default(false) | bool
+        fail_msg: "Restoring a previous Gateway release requires an explicit state-compatibility review and recovery request."
+      when: gateway_lifecycle_stats.results[1].stat.exists and (required_release_lifecycle_restore_previous | default(false) | bool)
+
+    - name: Preserve exact-pair Gateway rollback review
+      ansible.builtin.copy:
+        src: "{{ gateway_rollback_review_file }}"
+        dest: "{{ gateway_state_root }}/rollback-review.json"
+        owner: "{{ ansible_user_id }}"
+        group: "{{ ansible_user_gid }}"
+        mode: "0600"
+      become: true
+      when: gateway_lifecycle_stats.results[1].stat.exists and (required_release_lifecycle_restore_previous | default(false) | bool)
+
+    - name: Authorize Gateway restore only against the recorded known-good release
+      ansible.builtin.command:
+        argv: [python3, "{{ gateway_release_lifecycle_tool }}", authorize-recovery, --state-root, "{{ gateway_state_root | dirname }}", --scope, external-gateway, --json-file, "{{ gateway_state_root }}/rollback-review.json"]
+      register: gateway_recovery_authorization
+      changed_when: "(gateway_recovery_authorization.stdout | from_json).result == 'RESTORE_AUTHORIZED'"
+      when: gateway_lifecycle_stats.results[1].stat.exists and (required_release_lifecycle_restore_previous | default(false) | bool)
+
+    - name: Begin or resume the exact External Gateway release transition
+      ansible.builtin.command:
+        argv: "{{ ['python3', gateway_release_lifecycle_tool, 'begin', '--state-root', (gateway_state_root | dirname), '--scope', 'external-gateway', '--manifest', gateway_state_root + '/target-manifest.json'] + (['--recover'] if gateway_lifecycle_stats.results[1].stat.exists and ((required_release_lifecycle_recover | default(false) | bool) or (required_release_lifecycle_restore_previous | default(false) | bool)) else []) }}"
+      register: gateway_lifecycle_begin
+      changed_when: false
+      when: gateway_lifecycle_stats.results[0].stat.exists
+
+    - name: Require explicit exact-target recovery for a pending Gateway transition
+      ansible.builtin.assert:
+        that:
+          - required_release_lifecycle_recover | default(false) | bool
+          - (gateway_lifecycle_begin.stdout | from_json).result in ['RECOVERY', 'RECOVERY_RESTORE']
+        fail_msg: "Gateway transition is interrupted; pass required_release_lifecycle_recover=true only for its exact target."
+      when: gateway_lifecycle_stats.results[1].stat.exists
+
+    - name: Mark the first lifecycle-managed Gateway run as adoption
+      ansible.builtin.set_fact:
+        gateway_lifecycle_begin:
+          stdout: '{"result":"ADOPT","phase":"none"}'
+      when: not gateway_lifecycle_stats.results[0].stat.exists
+
+    - name: Read pending Gateway target for authorized rollback snapshot restoration
+      ansible.builtin.slurp:
+        src: "{{ gateway_state_root }}/pending.json"
+      register: gateway_pending_raw
+      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result == 'RECOVERY_RESTORE'
+
+    - name: Capture previous Gateway configuration before a version transition
+      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result == 'STARTED'
+      block:
+        - name: Create private Gateway rollback snapshot directory
+          ansible.builtin.file:
+            path: "{{ gateway_state_root }}/snapshots/{{ gateway_release.releaseVersion }}"
+            state: directory
+            mode: "0700"
+
+        - name: Snapshot the previous mounted configuration and Compose image references
+          ansible.builtin.copy:
+            src: "{{ item.src }}"
+            dest: "{{ gateway_state_root }}/snapshots/{{ gateway_release.releaseVersion }}/{{ item.name }}"
+            remote_src: true
+            mode: "0600"
+          loop:
+            - { src: "{{ gateway_install_root }}/runtime/config/gateway.conf", name: gateway.conf }
+            - { src: "{{ gateway_install_root }}/runtime/config/gateway-base.conf", name: gateway-base.conf }
+            - { src: "{{ gateway_install_root }}/runtime/config/nginx.conf", name: nginx.conf }
+            - { src: "{{ gateway_install_root }}/runtime/compose.env", name: compose.env }
 
     - name: Create isolated installation directories
       ansible.builtin.file:
@@ -793,42 +966,18 @@
           - (item.stdout is search('^10001:10001 400 ') if 'gateway.key' in item.item or 'browser.key' in item.item else item.stdout is search('^1000:10001 640 '))
       loop: "{{ gateway_runtime_permissions.results }}"
 
-    - name: Check accepted images exist locally and match manifest IDs
-      ansible.builtin.command:
-        argv:
-          - docker
-          - image
-          - inspect
-          - --format
-          - "{{'{{'}}.Id{{'}}'}}"
-          - "{{ item.reference }}"
-      loop: "{{ gateway_release.images | selectattr('name', 'in', ['external-gateway', 'gateway-admin']) | list }}"
-      register: gateway_image_checks
-      changed_when: false
-
-    - name: Assert accepted Gateway and Admin image IDs
-      ansible.builtin.assert:
-        that:
-          - item.stdout == item.item.imageId
-      loop: "{{ gateway_image_checks.results }}"
-
-    - name: Verify digest-pinned Edge image matches manifest identity
-      ansible.builtin.command:
-        argv:
-          - docker
-          - image
-          - inspect
-          - --format
-          - "{{'{{'}}.Id{{'}}'}}"
-          - "{{ gateway_edge_runtime_image }}"
-      register: gateway_edge_image_check
-      changed_when: false
-
-    - name: Assert accepted Edge image ID
-      ansible.builtin.assert:
-        that:
-          - gateway_edge_image_check.stdout == (gateway_release.thirdPartyImages | selectattr('name', 'equalto', 'external-edge') | first).imageId
-
+    - name: Restore previous Gateway mounted configuration from the transaction snapshot
+      ansible.builtin.copy:
+        src: "{{ gateway_state_root }}/snapshots/{{ (gateway_pending_raw.content | b64decode | from_json).target.releaseVersion }}/{{ item.name }}"
+        dest: "{{ item.dest }}"
+        remote_src: true
+        mode: "0600"
+      loop:
+        - { name: gateway.conf, dest: "{{ gateway_install_root }}/runtime/config/gateway.conf" }
+        - { name: gateway-base.conf, dest: "{{ gateway_install_root }}/runtime/config/gateway-base.conf" }
+        - { name: nginx.conf, dest: "{{ gateway_install_root }}/runtime/config/nginx.conf" }
+        - { name: compose.env, dest: "{{ gateway_install_root }}/runtime/compose.env" }
+      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result == 'RECOVERY_RESTORE'
 
     - name: Validate Gateway Compose rendering without starting services
       ansible.builtin.command:
@@ -869,6 +1018,13 @@
           - -t
       changed_when: false
 
+    - name: Mark Gateway configuration and Nginx syntax accepted before replacement
+      ansible.builtin.command:
+        argv: [python3, "{{ gateway_release_lifecycle_tool }}", advance, --state-root, "{{ gateway_state_root | dirname }}", --scope, external-gateway, --phase, configured]
+      register: gateway_phase_configured
+      changed_when: "(gateway_phase_configured.stdout | from_json).result == 'UPDATED'"
+      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result in ['STARTED', 'RECOVERY', 'RECOVERY_RESTORE'] and (gateway_lifecycle_begin.stdout | from_json).phase in ['prepared', 'configured', 'recovering']
+
     - name: Start isolated External Gateway project without pulls
       ansible.builtin.command:
         argv:
@@ -886,6 +1042,13 @@
           - never
       register: gateway_compose_up
       changed_when: "'Started' in gateway_compose_up.stdout or 'Created' in gateway_compose_up.stdout"
+
+    - name: Mark Gateway and Edge replacement complete
+      ansible.builtin.command:
+        argv: [python3, "{{ gateway_release_lifecycle_tool }}", advance, --state-root, "{{ gateway_state_root | dirname }}", --scope, external-gateway, --phase, replaced]
+      register: gateway_phase_replaced
+      changed_when: "(gateway_phase_replaced.stdout | from_json).result == 'UPDATED'"
+      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result in ['STARTED', 'RECOVERY', 'RECOVERY_RESTORE'] and (gateway_lifecycle_begin.stdout | from_json).phase in ['prepared', 'configured', 'replaced', 'recovering']
 
     - name: Restart only Gateway after a demonstrated TLS leaf correction
       ansible.builtin.command:
@@ -927,3 +1090,89 @@
           - gateway_runtime_identity.stdout_lines | length == 2
           - gateway_runtime_identity.stdout_lines[0] is match('^10001:10001 true sha256:')
           - gateway_runtime_identity.stdout_lines[1] is match('^10001:10001 true sha256:')
+
+    - name: Verify strict-TLS external frontend and tunnel request from iMac
+      ansible.builtin.command:
+        argv:
+          - curl
+          - --fail
+          - --silent
+          - --show-error
+          - --resolve
+          - "{{ gateway_browser_hostname }}:{{ gateway_edge_host_port }}:{{ gateway_edge_bind_address }}"
+          - --cacert
+          - "{{ hostvars['imac-staging'].required_customer_browser_ca_file }}"
+          - --output
+          - /dev/null
+          - --write-out
+          - "%{http_code}"
+          - "https://{{ gateway_browser_hostname }}:{{ gateway_edge_host_port }}/"
+      delegate_to: imac-staging
+      register: gateway_external_tls_acceptance
+      changed_when: false
+      retries: 12
+      delay: 5
+      until: gateway_external_tls_acceptance.stdout == '200'
+
+    - name: Mark External Gateway acceptance complete
+      ansible.builtin.command:
+        argv: [python3, "{{ gateway_release_lifecycle_tool }}", advance, --state-root, "{{ gateway_state_root | dirname }}", --scope, external-gateway, --phase, accepted]
+      register: gateway_phase_accepted
+      changed_when: "(gateway_phase_accepted.stdout | from_json).result == 'UPDATED'"
+      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result in ['STARTED', 'RECOVERY', 'RECOVERY_RESTORE']
+
+    - name: Commit Gateway release after Nginx, listener, TLS and tunnel route gates pass
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ gateway_release_lifecycle_tool }}"
+          - commit
+          - --state-root
+          - "{{ gateway_state_root | dirname }}"
+          - --scope
+          - external-gateway
+          - --accept
+          - nginx_configuration_valid
+          - --accept
+          - private_listener_ready
+          - --accept
+          - strict_tls_external_http_200_through_agent_tunnel
+      register: gateway_lifecycle_commit
+      changed_when: "(gateway_lifecycle_commit.stdout | from_json).result == 'COMMITTED'"
+      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result in ['STARTED', 'RECOVERY']
+
+    - name: Commit an accepted previous Gateway release and retain recovery diagnostics
+      ansible.builtin.command:
+        argv: [python3, "{{ gateway_release_lifecycle_tool }}", recovery-commit, --state-root, "{{ gateway_state_root | dirname }}", --scope, external-gateway, --accept, nginx_configuration_valid, --accept, private_listener_ready, --accept, strict_tls_external_http_200_through_agent_tunnel]
+      register: gateway_recovery_commit
+      changed_when: "(gateway_recovery_commit.stdout | from_json).result == 'RECOVERED'"
+      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result == 'RECOVERY_RESTORE'
+
+    - name: Acknowledge completed Gateway recovery only after acceptance passed
+      ansible.builtin.command:
+        argv: [python3, "{{ gateway_release_lifecycle_tool }}", ack-recovery, --state-root, "{{ gateway_state_root | dirname }}", --scope, external-gateway]
+      register: gateway_recovery_ack
+      changed_when: "(gateway_recovery_ack.stdout | from_json).result == 'ACKNOWLEDGED'"
+      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result == 'RECOVERY_RESTORE'
+
+    - name: Adopt the already accepted Gateway release on first lifecycle-managed run
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ gateway_release_lifecycle_tool }}"
+          - adopt
+          - --state-root
+          - "{{ gateway_state_root | dirname }}"
+          - --scope
+          - external-gateway
+          - --manifest
+          - "{{ gateway_state_root }}/target-manifest.json"
+          - --accept
+          - nginx_configuration_valid
+          - --accept
+          - private_listener_ready
+          - --accept
+          - strict_tls_external_http_200_through_agent_tunnel
+      register: gateway_lifecycle_adopt
+      changed_when: "(gateway_lifecycle_adopt.stdout | from_json).result == 'ADOPTED'"
+      when: not gateway_lifecycle_stats.results[0].stat.exists
