@@ -10,7 +10,7 @@ services:
     entrypoint: [nginx]
     command: [-g, "daemon off;"]
     ports:
-      - "${EDGE_BIND_ADDRESS:-127.0.0.1}:443:8443/tcp"
+      - "${EDGE_BIND_ADDRESS:-127.0.0.1}:${EDGE_HOST_PORT:-443}:8443/tcp"
     volumes:
       - ${EXTERNAL_EDGE_CONFIG:?Set a rendered edge config}:/etc/nginx/nginx.conf:ro
       - ${BROWSER_CERT_DIR:?Set browser certificate directory}:/etc/external-gateway/tls:ro
@@ -22,6 +22,8 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
+    cpus: ${EDGE_CPUS:-0.20}
+    mem_limit: ${EDGE_MEMORY_LIMIT:-64m}
     logging:
       driver: local
       options: {max-size: 10m, max-file: "5"}
@@ -41,6 +43,8 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
+    cpus: ${GATEWAY_CPUS:-0.70}
+    mem_limit: ${GATEWAY_MEMORY_LIMIT:-192m}
     logging:
       driver: local
       options: {max-size: 10m, max-file: "5"}
