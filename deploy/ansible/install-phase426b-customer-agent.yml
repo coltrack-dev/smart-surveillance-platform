@@ -4,22 +4,106 @@
   become: true
   gather_facts: false
   vars:
-    customer_project_root: /opt/smart-surveillance/streaming-v4.2.6-demo.1
+    customer_project_root: "{{ required_customer_project_root | default('/opt/smart-surveillance/streaming-v4.2.6-demo.1') }}"
+    customer_agent_project_name: "{{ required_customer_agent_project_name | default('phase426b-customer-agent') }}"
+    customer_gateway_project_name: "{{ required_gateway_project_name | default(required_customer_project_name | default('phase426b-vmware-gateway')) }}"
+    customer_agent_installation_uuid: "{{ required_gateway_customer_installation_uuid | default(required_gateway_installation_uuid) }}"
+    customer_gateway_inventory_host: "{{ required_gateway_inventory_host | default('vmware-staging') }}"
+    customer_gateway_socket: "{{ required_gateway_edge_public_address | default(required_gateway_edge_private_address | default('')) }}"
     customer_agent_config: "{{ customer_project_root }}/config/customer-agent"
-    customer_agent_cert_dir: /home/tatarino/.local/share/smart-surveillance/gateway-agent-smoke/v4.2.6-demo.1/credentials/credential-v2
+    customer_agent_cert_dir: "{{ required_customer_agent_cert_dir | default('/home/tatarino/.local/share/smart-surveillance/gateway-agent-smoke/v4.2.6-demo.1/credentials/credential-v2') }}"
     customer_agent_env: "{{ customer_project_root }}/config/customer-agent.compose.env"
     customer_agent_compose: "{{ customer_project_root }}/config/agent-customer.compose.yml"
-    customer_agent_image: surveillance/gateway-agent:v4.2.6-demo.1
-    customer_agent_admin_image: surveillance/gateway-admin:v4.2.6-demo.1
+    customer_agent_release_manifest: "{{ required_customer_agent_release_manifest | default(playbook_dir + '/../../release-artifacts/v4.2.6-demo.1/release-manifest.json') }}"
+    customer_gateway_agent_contract_file: "{{ required_gateway_agent_compatibility_contract | default(playbook_dir + '/../release-compatibility/phase426b-staging.json') }}"
+    customer_agent_state_root: "{{ customer_project_root }}/config/release-state/gateway-agent"
+    customer_agent_local_network: "{{ required_gateway_customer_agent_network | default('local-ingress') }}"
+    customer_ingress_container: phase426b-customer-ingress-customer-ingress-1
+    customer_release_lifecycle_tool: "{{ customer_project_root }}/config/release-lifecycle.py"
+    customer_agent_rollback_review_file: "{{ required_release_lifecycle_rollback_review_file | default('') }}"
+    customer_demo_preservation_root: "{{ required_configuration_only_preservation_root | default('/home/tatarino/.local/share/smart-surveillance/phase43-public-demo-preserved/customer-agent') }}"
   tasks:
+    - name: Require explicit configuration-only public demo authorization
+      ansible.builtin.assert:
+        that:
+          - required_configuration_only_demo | default(false) | bool
+          - required_configuration_only_release_version == 'v4.2.6-demo.1'
+          - required_customer_public_browser_hostname == 'video.tatarinovlabs.com'
+          - customer_project_root == '/opt/smart-surveillance/streaming-v4.2.6-demo.1'
+          - required_customer_agent_cert_dir is search('/gateway-agent-public/customer-85303205-d54d-471b-8f47-e59b5b718f5a/v4.2.6-demo.1/credentials/credential-v2$')
+        fail_msg: "This Agent writer requires the explicit public demo profile and its separate Agent credential directory."
+      when: required_customer_public_browser_hostname | default('') | length > 0
+
+    - name: Require installed application release before public Agent configuration
+      ansible.builtin.slurp:
+        src: "{{ customer_project_root }}/streaming-release-status.json"
+      register: customer_demo_release_status_raw
+      no_log: true
+      when: required_customer_public_browser_hostname | default('') | length > 0
+
+    - name: Require exact installed release for the configuration-only Agent path
+      ansible.builtin.assert:
+        that:
+          - (customer_demo_release_status_raw.content | b64decode | from_json).releaseVersion == required_configuration_only_release_version
+          - (customer_demo_release_status_raw.content | b64decode | from_json).sourceRevision == required_configuration_only_source_revision
+        fail_msg: "The installed application release differs from the explicitly authorized configuration-only demo release."
+      when: required_customer_public_browser_hostname | default('') | length > 0
+
     - name: Require explicit installation, tenant and fixed upstream values
       ansible.builtin.assert:
         that:
-          - required_gateway_installation_uuid is match('^[0-9a-f-]{36}$')
-          - required_gateway_tenant_uuid == '776a1197-d333-4a5a-bcbd-2fb7463b1406'
-          - required_gateway_agent_tls_hostname == 'agent.phase426b.test'
-          - required_gateway_edge_private_address == '192.168.50.39'
-          - required_gateway_customer_upstream == '172.28.221.10:8080'
+          - customer_agent_installation_uuid is match('^[0-9a-f-]{36}$')
+          - required_gateway_tenant_uuid is match('^[0-9a-f-]{36}$')
+          - required_gateway_agent_tls_hostname is match('^[A-Za-z0-9.-]+$')
+          - required_gateway_edge_private_address | default('') is match('^$|^[A-Za-z0-9.-]+$')
+          - required_gateway_customer_upstream is match('^[A-Za-z0-9.-]+:[0-9]{1,5}$')
+
+    - name: Load Agent target release manifest
+      ansible.builtin.set_fact:
+        customer_agent_release: "{{ lookup('ansible.builtin.file', customer_agent_release_manifest) | from_json }}"
+
+    - name: Require manifest-bound Agent and admin images for an amd64 release
+      ansible.builtin.assert:
+        that:
+          - customer_agent_release.platform == 'linux/amd64'
+          - customer_agent_release.sourceRevision is match('^[0-9a-f]{40}$')
+          - customer_agent_release.images | selectattr('name', 'equalto', 'gateway-agent') | list | length == 1
+          - customer_agent_release.images | selectattr('name', 'equalto', 'gateway-admin') | list | length == 1
+
+    - name: Verify selected Agent release artifact checksums
+      ansible.builtin.command:
+        argv: [sha256sum, --check, SHA256SUMS]
+        chdir: "{{ customer_agent_release_manifest | dirname }}"
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+    - name: Select Agent and admin image references from the target manifest
+      ansible.builtin.set_fact:
+        customer_agent_image: "{{ (customer_agent_release.images | selectattr('name', 'equalto', 'gateway-agent') | first).reference }}"
+        customer_agent_admin_image: "{{ (customer_agent_release.images | selectattr('name', 'equalto', 'gateway-admin') | first).reference }}"
+
+    - name: Require explicit active Gateway identity for this Agent transition
+      ansible.builtin.assert:
+        that:
+          - required_gateway_active_release_version is defined
+          - required_gateway_active_release_version is match('^v[0-9]+\\.[0-9]+\\.[0-9]+([.-][A-Za-z0-9_.-]+)?$')
+        fail_msg: "Provide the currently deployed Gateway release version before changing the Agent."
+
+    - name: Read the exact Gateway/Agent compatibility contract when versions differ
+      ansible.builtin.set_fact:
+        customer_gateway_agent_contract: "{{ lookup('ansible.builtin.file', customer_gateway_agent_contract_file) | from_json }}"
+      when: customer_agent_release.releaseVersion != required_gateway_active_release_version
+
+    - name: Require this exact Gateway and Agent version pair to be accepted
+      ansible.builtin.assert:
+        that:
+          - customer_gateway_agent_contract_file is defined
+          - customer_gateway_agent_contract.schemaVersion == 1
+          - customer_gateway_agent_contract.evidence | length > 0
+          - "{'gateway': required_gateway_active_release_version, 'agent': customer_agent_release.releaseVersion} in customer_gateway_agent_contract.acceptedPairs"
+        fail_msg: "The target Agent is not accepted with the active Gateway version."
+      when: customer_agent_release.releaseVersion != required_gateway_active_release_version
 
     - name: Require a validated local HTTPS ingress before Agent replacement
       ansible.builtin.command:
@@ -27,9 +111,84 @@
       register: customer_ingress_running
       changed_when: false
 
+    - name: Create protected first-copy Agent configuration preservation directory
+      ansible.builtin.file:
+        path: "{{ customer_demo_preservation_root }}"
+        state: directory
+        owner: tatarino
+        group: tatarino
+        mode: "0700"
+      when: required_customer_public_browser_hostname | default('') | length > 0
+
+    - name: Inspect existing Agent configuration for preservation
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ customer_agent_config }}/agent.conf"
+        - "{{ customer_agent_env }}"
+        - "{{ customer_agent_compose }}"
+      register: customer_demo_agent_preservation_stats
+      when: required_customer_public_browser_hostname | default('') | length > 0
+
+    - name: Preserve existing Agent configuration before public reconfiguration
+      ansible.builtin.copy:
+        src: "{{ item.stat.path }}"
+        dest: "{{ customer_demo_preservation_root }}/{{ item.stat.path | basename }}"
+        remote_src: true
+        force: false
+        owner: tatarino
+        group: tatarino
+        mode: "0600"
+      loop: "{{ customer_demo_agent_preservation_stats.results | default([]) }}"
+      when: required_customer_public_browser_hostname | default('') | length > 0 and item.stat.exists
+      no_log: true
+
     - name: Require local ingress to be active
       ansible.builtin.assert:
         that: ["'phase426b-customer-ingress-customer-ingress-1' in customer_ingress_running.stdout"]
+
+    - name: Inspect the running customer ingress network memberships
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, "{{ '{{json .NetworkSettings.Networks}}' }}", "{{ customer_ingress_container }}"]
+      register: customer_ingress_networks
+      changed_when: false
+
+    - name: Require ingress on the Agent shared network
+      ansible.builtin.assert:
+        that:
+          - customer_agent_local_network in (customer_ingress_networks.stdout | from_json)
+        fail_msg: "The running customer ingress is not attached to the configured Agent network; no Agent configuration was changed."
+
+    - name: Resolve the ingress address from its live Agent-network attachment
+      ansible.builtin.set_fact:
+        customer_agent_upstream_socket: >-
+          {{ (customer_ingress_networks.stdout | from_json)[customer_agent_local_network].IPAddress
+             ~ ':' ~ (required_gateway_customer_upstream.split(':')[-1])
+             if required_gateway_customer_upstream.split(':')[0] == 'customer-ingress'
+             else required_gateway_customer_upstream }}
+
+    - name: Require the resolved Agent upstream socket
+      ansible.builtin.assert:
+        that:
+          - customer_agent_upstream_socket is match('^[0-9]{1,3}(\.[0-9]{1,3}){3}:[0-9]{1,5}$')
+        fail_msg: "Could not resolve the configured customer-ingress alias on the shared Agent network."
+
+    - name: Verify the public Host route through the existing Agent shared network
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ customer_ingress_container }}"
+          - wget
+          - -S
+          - -O
+          - /dev/null
+          - --header
+          - "Host: {{ required_customer_public_browser_hostname | default(required_customer_browser_hostname) }}"
+          - http://customer-ingress:8080/
+      register: customer_agent_upstream_probe
+      changed_when: false
+      failed_when: customer_agent_upstream_probe.rc != 0 or '200 OK' not in (customer_agent_upstream_probe.stdout + customer_agent_upstream_probe.stderr)
 
     - name: Inspect accepted Agent certificate, private key and Gateway CA files
       ansible.builtin.stat:
@@ -67,8 +226,8 @@
         that:
           - "'CA:FALSE' in customer_agent_cert_identity.stdout"
           - "'TLS Web Client Authentication' in customer_agent_cert_identity.stdout"
-          - required_gateway_installation_uuid in customer_agent_cert_identity.stdout
-          - "('urn:coltrack:installation:' + required_gateway_installation_uuid) in customer_agent_cert_identity.stdout"
+          - customer_agent_installation_uuid in customer_agent_cert_identity.stdout
+          - "('urn:coltrack:installation:' + customer_agent_installation_uuid) in customer_agent_cert_identity.stdout"
 
     - name: Verify the accepted Agent certificate and private key correspond
       ansible.builtin.shell: >-
@@ -85,7 +244,7 @@
         group: "10001"
         mode: "0750"
 
-    - name: Generate a fixed Agent config once with the accepted gateway-admin image
+    - name: Render the public Agent config candidate with the accepted gateway-admin image
       ansible.builtin.command:
         argv:
           - docker
@@ -97,18 +256,32 @@
           - "{{ customer_agent_config }}:/config"
           - "{{ customer_agent_admin_image }}"
           - agent-config
-          - "{{ required_gateway_installation_uuid }}"
+          - "{{ customer_agent_installation_uuid }}"
           - "wss://{{ required_gateway_agent_tls_hostname }}:443/tunnel"
           - "{{ required_gateway_agent_tls_hostname }}"
-          - "{{ required_gateway_edge_private_address }}:443"
-          - "{{ required_gateway_customer_upstream }}"
+          - "{{ customer_gateway_socket }}:443"
+          - "{{ customer_agent_upstream_socket }}"
           - /run/certs/gateway-tls-ca.crt
           - /run/certs/agent.crt
           - /run/certs/agent.key
-          - /config/agent.conf
-      args:
-        creates: "{{ customer_agent_config }}/agent.conf"
+          - /config/agent-public-next.conf
+      changed_when: false
       no_log: true
+
+    - name: Install the candidate public Agent config without rotating credentials
+      ansible.builtin.copy:
+        src: "{{ customer_agent_config }}/agent-public-next.conf"
+        dest: "{{ customer_agent_config }}/agent.conf"
+        remote_src: true
+        owner: "10001"
+        group: "10001"
+        mode: "0400"
+      no_log: true
+
+    - name: Remove the temporary public Agent config candidate
+      ansible.builtin.file:
+        path: "{{ customer_agent_config }}/agent-public-next.conf"
+        state: absent
 
     - name: Keep Agent config readable only to its runtime identity
       ansible.builtin.file:
@@ -127,49 +300,208 @@
       loop:
         - { src: agent-customer.compose.env.j2, dest: "{{ customer_agent_env }}" }
 
-    - name: Install the maintained read-only Agent Compose definition
+    - name: Inspect target Agent images before replacing the running Agent
+      ansible.builtin.command:
+        argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ item.reference }}"]
+      loop: "{{ customer_agent_release.images | selectattr('name', 'in', ['gateway-agent', 'gateway-admin']) | list }}"
+      register: customer_agent_target_image_checks
+      changed_when: false
+
+    - name: Require exact manifest image identities before Agent replacement
+      ansible.builtin.assert:
+        that: [item.stdout == item.item.imageId]
+        fail_msg: "The local Agent/Admin image does not match the selected manifest."
+      loop: "{{ customer_agent_target_image_checks.results }}"
+
+    - name: Create protected Agent release state directory
+      ansible.builtin.file:
+        path: "{{ customer_agent_state_root }}"
+        state: directory
+        owner: tatarino
+        group: tatarino
+        mode: "0700"
+
+    - name: Install the shared atomic release lifecycle utility on iMac
       ansible.builtin.copy:
-        src: "{{ playbook_dir }}/../customer-gateway/agent.compose.yml"
+        src: "{{ playbook_dir }}/../../scripts/phase38f2/release-lifecycle.py"
+        dest: "{{ customer_release_lifecycle_tool }}"
+        owner: tatarino
+        group: tatarino
+        mode: "0700"
+
+    - name: Preserve the selected release manifest in Agent state
+      ansible.builtin.copy:
+        src: "{{ customer_agent_release_manifest }}"
+        dest: "{{ customer_agent_state_root }}/target-manifest.json"
+        owner: tatarino
+        group: tatarino
+        mode: "0600"
+
+    - name: Inspect Agent lifecycle status and pending journal
+      ansible.builtin.stat:
+        path: "{{ customer_agent_state_root }}/{{ item }}"
+      loop: [status.json, pending.json]
+      register: customer_agent_lifecycle_stats
+
+    - name: Fail closed on an untracked Agent transition journal
+      ansible.builtin.assert:
+        that:
+          - not customer_agent_lifecycle_stats.results[1].stat.exists
+        fail_msg: "Agent lifecycle has a pending journal but no current status; inspect it before recovery."
+      when: not customer_agent_lifecycle_stats.results[0].stat.exists
+
+    - name: Require an operator-reviewed recovery document before restoring the previous Agent release
+      ansible.builtin.assert:
+        that:
+          - customer_agent_rollback_review_file | length > 0
+          - required_release_lifecycle_restore_previous | default(false) | bool
+        fail_msg: "Restoring a previous Agent release requires an explicit state-compatibility review and recovery request."
+      when: customer_agent_lifecycle_stats.results[1].stat.exists and (required_release_lifecycle_restore_previous | default(false) | bool)
+
+    - name: Preserve exact-pair Agent rollback review
+      ansible.builtin.copy:
+        src: "{{ customer_agent_rollback_review_file }}"
+        dest: "{{ customer_agent_state_root }}/rollback-review.json"
+        owner: tatarino
+        group: tatarino
+        mode: "0600"
+      when: customer_agent_lifecycle_stats.results[1].stat.exists and (required_release_lifecycle_restore_previous | default(false) | bool)
+
+    - name: Authorize Agent restore only against the recorded known-good release
+      ansible.builtin.command:
+        argv: [python3, "{{ customer_release_lifecycle_tool }}", authorize-recovery, --state-root, "{{ customer_agent_state_root | dirname }}", --scope, gateway-agent, --json-file, "{{ customer_agent_state_root }}/rollback-review.json"]
+      register: customer_agent_recovery_authorization
+      changed_when: "(customer_agent_recovery_authorization.stdout | from_json).result == 'RESTORE_AUTHORIZED'"
+      when: customer_agent_lifecycle_stats.results[1].stat.exists and (required_release_lifecycle_restore_previous | default(false) | bool)
+
+    - name: Begin or recover the exact Agent release transition
+      ansible.builtin.command:
+        argv: "{{ ['python3', customer_release_lifecycle_tool, 'begin', '--state-root', (customer_agent_state_root | dirname), '--scope', 'gateway-agent', '--manifest', customer_agent_state_root + '/target-manifest.json'] + (['--recover'] if customer_agent_lifecycle_stats.results[1].stat.exists and ((required_release_lifecycle_recover | default(false) | bool) or (required_release_lifecycle_restore_previous | default(false) | bool)) else []) }}"
+      register: customer_agent_lifecycle_begin
+      changed_when: false
+      when: customer_agent_lifecycle_stats.results[0].stat.exists
+
+    - name: Require explicit exact-target recovery for a pending Agent transition
+      ansible.builtin.assert:
+        that:
+          - required_release_lifecycle_recover | default(false) | bool
+          - (customer_agent_lifecycle_begin.stdout | from_json).result in ['RECOVERY', 'RECOVERY_RESTORE']
+        fail_msg: "Agent transition is interrupted; pass required_release_lifecycle_recover=true only for its exact target."
+      when: customer_agent_lifecycle_stats.results[1].stat.exists
+
+    - name: Mark an untracked accepted Agent for post-gate adoption
+      ansible.builtin.set_fact:
+        customer_agent_lifecycle_begin:
+          stdout: '{"result":"ADOPT","phase":"accepted"}'
+      when: not customer_agent_lifecycle_stats.results[0].stat.exists
+
+    - name: Mark the first lifecycle-managed Agent run as adoption
+      ansible.builtin.set_fact:
+        customer_agent_lifecycle_begin:
+          stdout: '{"result":"ADOPT","phase":"none"}'
+      when: not customer_agent_lifecycle_stats.results[0].stat.exists
+
+    - name: Read pending Agent target for authorized rollback snapshot restoration
+      ansible.builtin.slurp:
+        src: "{{ customer_agent_state_root }}/pending.json"
+      register: customer_agent_pending_raw
+      when: customer_agent_lifecycle_begin is defined and (customer_agent_lifecycle_begin.stdout | from_json).result == 'RECOVERY_RESTORE'
+
+    - name: Create Agent rollback snapshot directory for a new transition
+      ansible.builtin.file:
+        path: "{{ customer_agent_state_root }}/snapshots/{{ customer_agent_release.releaseVersion }}"
+        state: directory
+        owner: tatarino
+        group: tatarino
+        mode: "0700"
+      when: customer_agent_lifecycle_begin is defined and (customer_agent_lifecycle_begin.stdout | from_json).result == 'STARTED'
+
+    - name: Capture previous Agent configuration before changing it
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ customer_agent_state_root }}/snapshots/{{ customer_agent_release.releaseVersion }}/{{ item.name }}"
+        remote_src: true
+        owner: tatarino
+        group: tatarino
+        mode: "0600"
+      loop:
+        - { src: "{{ customer_agent_config }}/agent.conf", name: agent.conf }
+        - { src: "{{ customer_agent_env }}", name: agent-compose.env }
+        - { src: "{{ customer_agent_compose }}", name: agent.compose.yml }
+      when: customer_agent_lifecycle_begin is defined and (customer_agent_lifecycle_begin.stdout | from_json).result == 'STARTED'
+
+    - name: Install the maintained read-only Agent Compose definition
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../customer-gateway/agent.compose.yml.j2"
         dest: "{{ customer_agent_compose }}"
         owner: "10001"
         group: "10001"
         mode: "0640"
 
+    - name: Restore previous Agent runtime configuration from the transaction snapshot
+      ansible.builtin.copy:
+        src: "{{ customer_agent_state_root }}/snapshots/{{ (customer_agent_pending_raw.content | b64decode | from_json).target.releaseVersion }}/{{ item.name }}"
+        dest: "{{ item.dest }}"
+        remote_src: true
+        owner: "10001"
+        group: "10001"
+        mode: "{{ item.mode }}"
+      loop:
+        - { name: agent.conf, dest: "{{ customer_agent_config }}/agent.conf", mode: "0400" }
+        - { name: agent-compose.env, dest: "{{ customer_agent_env }}", mode: "0600" }
+        - { name: agent.compose.yml, dest: "{{ customer_agent_compose }}", mode: "0640" }
+      when: customer_agent_lifecycle_begin is defined and (customer_agent_lifecycle_begin.stdout | from_json).result == 'RECOVERY_RESTORE'
+
     - name: Validate the dedicated Agent Compose project before stopping smoke processes
       ansible.builtin.command:
-        argv: [docker, compose, --project-name, phase426b-customer-agent, --env-file, "{{ customer_agent_env }}", --file, "{{ customer_agent_compose }}", config, --quiet]
+        argv: [docker, compose, --project-name, "{{ customer_agent_project_name }}", --env-file, "{{ customer_agent_env }}", --file, "{{ customer_agent_compose }}", config, --quiet]
       changed_when: false
+
+    - name: Mark Agent configuration prepared in its independent journal
+      ansible.builtin.command:
+        argv: [python3, "{{ customer_release_lifecycle_tool }}", advance, --state-root, "{{ customer_agent_state_root | dirname }}", --scope, gateway-agent, --phase, configured]
+      register: customer_agent_phase_configured
+      changed_when: "(customer_agent_phase_configured.stdout | from_json).result == 'UPDATED'"
+      when: customer_agent_lifecycle_begin is defined and (customer_agent_lifecycle_begin.stdout | from_json).result in ['STARTED', 'RECOVERY', 'RECOVERY_RESTORE'] and (customer_agent_lifecycle_begin.stdout | from_json).phase in ['prepared', 'configured', 'recovering']
 
     - name: Check whether the dedicated smoke Agent is running
       ansible.builtin.command:
-        argv: [docker, ps, --quiet, --filter, name=^/phase426b-agent-smoke-v2$]
+        argv: [docker, ps, --quiet, --filter, "name=^/{{ required_gateway_smoke_agent_container_name | default('phase426b-agent-smoke-v2') }}$"]
       register: customer_smoke_agent_running
       changed_when: false
 
     - name: Gracefully stop only the existing dedicated smoke Agent
       ansible.builtin.command:
-        argv: [docker, stop, --time, "20", phase426b-agent-smoke-v2]
+        argv: [docker, stop, --time, "20", "{{ required_gateway_smoke_agent_container_name | default('phase426b-agent-smoke-v2') }}"]
       when: customer_smoke_agent_running.stdout | length > 0
 
     - name: Check whether the isolated smoke upstream is running
       ansible.builtin.command:
-        argv: [docker, ps, --quiet, --filter, name=^/phase426b-agent-smoke-upstream$]
+        argv: [docker, ps, --quiet, --filter, "name=^/{{ required_gateway_smoke_upstream_container_name | default('phase426b-agent-smoke-upstream') }}$"]
       register: customer_smoke_upstream_running
       changed_when: false
 
     - name: Gracefully stop only the isolated smoke upstream
       ansible.builtin.command:
-        argv: [docker, stop, --time, "20", phase426b-agent-smoke-upstream]
+        argv: [docker, stop, --time, "20", "{{ required_gateway_smoke_upstream_container_name | default('phase426b-agent-smoke-upstream') }}"]
       when: customer_smoke_upstream_running.stdout | length > 0
 
     - name: Start the customer Agent from the accepted imported release image
       ansible.builtin.command:
-        argv: [docker, compose, --project-name, phase426b-customer-agent, --env-file, "{{ customer_agent_env }}", --file, "{{ customer_agent_compose }}", up, -d, --no-build, --pull, never, gateway-agent]
-      changed_when: true
+        argv: [docker, compose, --project-name, "{{ customer_agent_project_name }}", --env-file, "{{ customer_agent_env }}", --file, "{{ customer_agent_compose }}", up, -d, --no-build, --pull, never, gateway-agent]
+      register: customer_agent_compose_up
+      changed_when: "'Created' in customer_agent_compose_up.stdout or 'Recreated' in customer_agent_compose_up.stdout or 'Started' in customer_agent_compose_up.stdout"
+
+    - name: Mark Agent replacement complete in its independent journal
+      ansible.builtin.command:
+        argv: [python3, "{{ customer_release_lifecycle_tool }}", advance, --state-root, "{{ customer_agent_state_root | dirname }}", --scope, gateway-agent, --phase, replaced]
+      register: customer_agent_phase_replaced
+      changed_when: "(customer_agent_phase_replaced.stdout | from_json).result == 'UPDATED'"
+      when: customer_agent_lifecycle_begin is defined and (customer_agent_lifecycle_begin.stdout | from_json).result in ['STARTED', 'RECOVERY', 'RECOVERY_RESTORE'] and (customer_agent_lifecycle_begin.stdout | from_json).phase in ['prepared', 'configured', 'replaced', 'recovering']
 
     - name: Verify actual Agent container identity
       ansible.builtin.command:
-        argv: [docker, inspect, --format, "{{ '{{.Config.User}}' }}", phase426b-customer-agent-gateway-agent-1]
+        argv: [docker, inspect, --format, "{{ '{{.Config.User}}' }}", "{{ customer_agent_project_name }}-gateway-agent-1"]
       register: customer_agent_runtime_user
       changed_when: false
 
@@ -177,17 +509,121 @@
       ansible.builtin.assert:
         that: ["customer_agent_runtime_user.stdout == '10001:10001'"]
 
-    - name: Wait for tunnel publication on VMware External Gateway
+    - name: Inspect the running Agent network memberships
       ansible.builtin.command:
-        argv: [docker, logs, --since, 10m, phase426b-vmware-gateway-gateway-1]
-      delegate_to: vmware-staging
+        argv: [docker, inspect, --format, "{{ '{{json .NetworkSettings.Networks}}' }}", "{{ customer_agent_project_name }}-gateway-agent-1"]
+      register: customer_agent_networks
+      changed_when: false
+
+    - name: Require Agent and ingress to share the upstream network
+      ansible.builtin.assert:
+        that:
+          - customer_agent_local_network in (customer_agent_networks.stdout | from_json)
+          - customer_agent_local_network in (customer_ingress_networks.stdout | from_json)
+        fail_msg: "The running customer Agent is not attached to the ingress network needed to resolve customer-ingress."
+
+    - name: Install the maintained live Agent tunnel acceptance gate
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/phase38f2/agent-tunnel-gate.py"
+        dest: "{{ customer_project_root }}/config/agent-tunnel-gate.py"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Read the installation selected by the active Edge hostname route
+      ansible.builtin.command:
+        argv: [docker, exec, "{{ customer_gateway_project_name }}-edge-1", grep, -E, "^[[:space:]]*{{ required_customer_public_browser_hostname | default(required_customer_browser_hostname) }}[[:space:]]+{{ customer_agent_installation_uuid }};", /etc/nginx/nginx.conf]
+      delegate_to: "{{ customer_gateway_inventory_host }}"
+      become: false
+      register: customer_edge_installation_route
+      changed_when: false
+
+    - name: Wait for tunnel publication on External Gateway
+      ansible.builtin.command:
+        argv: [docker, logs, --since, 10m, "{{ customer_gateway_project_name }}-gateway-1"]
+      delegate_to: "{{ customer_gateway_inventory_host }}"
       register: customer_gateway_tunnel_log
       changed_when: false
       retries: 20
       delay: 6
       until: "'tunnel_published' in customer_gateway_tunnel_log.stdout"
       no_log: true
+      when: customer_agent_compose_up.changed
+
+    - name: Verify a strict-TLS HTTP request through the actual tunnel to the customer ingress
+      ansible.builtin.command:
+        argv: "{{ ['curl', '--fail', '--silent', '--show-error', '--resolve', (required_customer_public_browser_hostname | default(required_customer_browser_hostname)) + ':443:' + customer_gateway_socket] + (['--cacert', required_customer_browser_ca_file] if required_customer_public_browser_hostname is not defined else []) + ['--output', '/tmp/phase426b-agent-tunnel-response.html', '--write-out', '%{http_code}', 'https://' + (required_customer_public_browser_hostname | default(required_customer_browser_hostname)) + '/'] }}"
+      register: customer_agent_tunneled_http
+      changed_when: false
+      retries: 12
+      delay: 5
+      until: customer_agent_tunneled_http.stdout == '200'
+
+    - name: Enforce live upstream, installation route and replacement publication acceptance
+      ansible.builtin.command:
+        argv: "{{ ['python3', customer_project_root + '/config/agent-tunnel-gate.py', '--http-status', customer_agent_tunneled_http.stdout, '--expected-installation', customer_agent_installation_uuid, '--routed-installation', (customer_agent_installation_uuid if customer_edge_installation_route.rc == 0 else 'unmatched'), '--response-file', '/tmp/phase426b-agent-tunnel-response.html'] + (['--replaced'] if customer_agent_compose_up.changed else []) + (['--fresh-publication'] if customer_agent_compose_up.changed and 'tunnel_published' in customer_gateway_tunnel_log.stdout else []) }}"
+      register: customer_agent_tunnel_gate
+      changed_when: false
+
+    - name: Mark Agent acceptance complete and commit its release history
+      ansible.builtin.command:
+        argv: [python3, "{{ customer_release_lifecycle_tool }}", advance, --state-root, "{{ customer_agent_state_root | dirname }}", --scope, gateway-agent, --phase, accepted]
+      register: customer_agent_phase_accepted
+      changed_when: "(customer_agent_phase_accepted.stdout | from_json).result == 'UPDATED'"
+      when: customer_agent_lifecycle_begin is defined and (customer_agent_lifecycle_begin.stdout | from_json).result in ['STARTED', 'RECOVERY', 'RECOVERY_RESTORE']
+
+    - name: Commit the accepted Agent release after tunnel and HTTP gates pass
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ customer_release_lifecycle_tool }}"
+          - commit
+          - --state-root
+          - "{{ customer_agent_state_root | dirname }}"
+          - --scope
+          - gateway-agent
+          - --accept
+          - tunnel_published
+          - --accept
+          - strict_tls_http_200_through_tunnel
+      register: customer_agent_lifecycle_commit
+      changed_when: "(customer_agent_lifecycle_commit.stdout | from_json).result == 'COMMITTED'"
+      when: customer_agent_lifecycle_begin is defined and (customer_agent_lifecycle_begin.stdout | from_json).result in ['STARTED', 'RECOVERY']
+
+    - name: Commit an accepted previous Agent release and retain recovery diagnostics
+      ansible.builtin.command:
+        argv: [python3, "{{ customer_release_lifecycle_tool }}", recovery-commit, --state-root, "{{ customer_agent_state_root | dirname }}", --scope, gateway-agent, --accept, tunnel_published, --accept, strict_tls_http_200_through_tunnel]
+      register: customer_agent_recovery_commit
+      changed_when: "(customer_agent_recovery_commit.stdout | from_json).result == 'RECOVERED'"
+      when: customer_agent_lifecycle_begin is defined and (customer_agent_lifecycle_begin.stdout | from_json).result == 'RECOVERY_RESTORE'
+
+    - name: Acknowledge a completed Agent recovery only after acceptance passed
+      ansible.builtin.command:
+        argv: [python3, "{{ customer_release_lifecycle_tool }}", ack-recovery, --state-root, "{{ customer_agent_state_root | dirname }}", --scope, gateway-agent]
+      register: customer_agent_recovery_ack
+      changed_when: "(customer_agent_recovery_ack.stdout | from_json).result == 'ACKNOWLEDGED'"
+      when: customer_agent_lifecycle_begin is defined and (customer_agent_lifecycle_begin.stdout | from_json).result == 'RECOVERY_RESTORE'
+
+    - name: Adopt the already accepted Agent release on first lifecycle-managed run
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ customer_release_lifecycle_tool }}"
+          - adopt
+          - --state-root
+          - "{{ customer_agent_state_root | dirname }}"
+          - --scope
+          - gateway-agent
+          - --manifest
+          - "{{ customer_agent_state_root }}/target-manifest.json"
+          - --accept
+          - tunnel_published
+          - --accept
+          - strict_tls_http_200_through_tunnel
+      register: customer_agent_lifecycle_adopt
+      changed_when: "(customer_agent_lifecycle_adopt.stdout | from_json).result == 'ADOPTED'"
+      when: customer_agent_lifecycle_stats.results[0].stat.exists == false
 
     - name: Report the authenticated Agent handoff
       ansible.builtin.debug:
-        msg: "The existing mTLS Agent identity now targets customer-ingress:8080; smoke Agent/upstream are stopped and preserved; runtime UID/GID is 10001:10001."
+        msg: "The existing mTLS Agent identity targets the live customer-ingress address discovered on the shared Docker network; smoke Agent/upstream are stopped and preserved; runtime UID/GID is 10001:10001."

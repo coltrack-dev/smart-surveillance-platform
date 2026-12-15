@@ -1,12 +1,13 @@
 ---
 - name: Create an installation-side Agent key and CSR without exporting the key
-  hosts: imac-staging
+  hosts: "{{ required_customer_agent_inventory_host | default('imac-staging') }}"
   gather_facts: false
   vars:
     gateway_release_manifest: "{{ playbook_dir }}/../../release-artifacts/v4.2.6-demo.1/release-manifest.json"
-    gateway_vmware_install_root: /home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1
-    gateway_installation_uuid: "{{ lookup('ansible.builtin.file', gateway_vmware_install_root + '/operator/installation.uuid') | trim }}"
-    gateway_smoke_root: /home/tatarino/.local/share/smart-surveillance/gateway-agent-smoke/v4.2.6-demo.1
+    gateway_vmware_install_root: "{{ required_gateway_install_root | default('/home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1') }}"
+    gateway_installation_uuid: "{{ required_gateway_agent_installation_uuid | default(required_gateway_installation_uuid | default(lookup('ansible.builtin.file', gateway_vmware_install_root + '/operator/installation.uuid') | trim)) }}"
+    gateway_smoke_root: "{{ required_gateway_smoke_root | default((required_customer_agent_cert_dir | regex_replace('/credentials/credential-v2$', '')) if required_customer_agent_cert_dir is defined else '/home/tatarino/.local/share/smart-surveillance/gateway-agent-smoke/v4.2.6-demo.1') }}"
+    gateway_smoke_transfer_dir: "{{ required_gateway_smoke_transfer_dir | default('/tmp/phase426b-gateway-agent-smoke') }}"
   tasks:
     - name: Load accepted Agent and admin image identities
       ansible.builtin.set_fact:
@@ -117,42 +118,154 @@
 
     - name: Prepare protected controller transfer directory for public CSR artifacts
       ansible.builtin.file:
-        path: /tmp/phase426b-gateway-agent-smoke
+        path: "{{ gateway_smoke_transfer_dir }}"
         state: directory
         mode: "0700"
       delegate_to: localhost
       run_once: true
+      become: false
 
     - name: Collect only the public CSR for administrator approval
       ansible.builtin.fetch:
         src: "{{ gateway_smoke_root }}/credentials/credential-v2/agent.csr"
-        dest: /tmp/phase426b-gateway-agent-smoke/agent.csr
+        dest: "{{ gateway_smoke_transfer_dir }}/agent.csr"
         flat: true
+      become: false
 
 - name: Issue the Agent certificate and authorize its fingerprint in Gateway registry
-  hosts: vmware-staging
+  hosts: "{{ required_gateway_inventory_host | default('vmware-staging') }}"
   gather_facts: false
   vars:
     gateway_release_manifest: "{{ playbook_dir }}/../../release-artifacts/v4.2.6-demo.1/release-manifest.json"
-    gateway_install_root: /home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1
-    gateway_smoke_certificate: "{{ gateway_install_root }}/operator/agent-smoke.crt"
-    gateway_smoke_csr: /tmp/phase426b-gateway-agent-smoke/agent.csr
-    gateway_installation_uuid: "{{ lookup('ansible.builtin.file', gateway_install_root + '/operator/installation.uuid') | trim }}"
+    gateway_install_root: "{{ required_gateway_install_root | default('/home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1') }}"
+    gateway_compose_file: "{{ required_gateway_compose_file | default(gateway_install_root + '/runtime/compose.yml') }}"
+    gateway_smoke_gateway_container_name: "{{ required_gateway_project_name | default('phase426b-vmware-gateway') }}-gateway-1"
+    gateway_smoke_gateway_config_load_probe: >-
+      import calendar,os,subprocess,time;
+      started=subprocess.check_output(['docker','inspect','--format','{{ '{{' }}.State.StartedAt{{ '}}' }}','{{ gateway_smoke_gateway_container_name }}'],text=True).strip().removesuffix('Z');
+      base,sep,fraction=started.partition('.');
+      started_ns=calendar.timegm(time.strptime(base,'%Y-%m-%dT%H:%M:%S'))*10**9+(int((fraction+'000000000')[:9]) if sep else 0);
+      config_ns=os.stat('{{ gateway_install_root }}/runtime/config/gateway.conf').st_mtime_ns;
+      print('RELOAD_REQUIRED' if config_ns > started_ns else 'CURRENT')
+    gateway_smoke_certificate: "{{ gateway_install_root }}/operator/{{ required_gateway_smoke_identity_name | default('agent-smoke') }}.crt"
+    gateway_agent_installation_uuid: "{{ required_gateway_agent_installation_uuid | default(required_gateway_installation_uuid | default(gateway_installation_uuid)) }}"
+    gateway_smoke_tenant_uuid: "{{ required_gateway_tenant_uuid | default(gateway_tenant_uuid | default('')) }}"
+    gateway_smoke_csr_controller: "{{ required_gateway_smoke_transfer_dir | default('/tmp/phase426b-gateway-agent-smoke') }}/agent.csr"
+    gateway_smoke_csr: "{{ gateway_install_root }}/operator/{{ required_gateway_smoke_identity_name | default('agent-smoke') }}.csr"
+    gateway_installation_uuid: "{{ required_gateway_agent_installation_uuid | default(required_gateway_installation_uuid | default(lookup('ansible.builtin.file', gateway_install_root + '/operator/installation.uuid') | trim)) }}"
   tasks:
     - name: Load accepted gateway-admin image identity
       ansible.builtin.set_fact:
         gateway_smoke_admin_image: "{{ (lookup('ansible.builtin.file', gateway_release_manifest) | from_json).images | selectattr('name', 'equalto', 'gateway-admin') | first }}"
 
-    - name: Require public CSR from the installation host
+    - name: Inspect the public CSR on the Ansible controller
+      ansible.builtin.stat:
+        path: "{{ gateway_smoke_csr_controller }}"
+      delegate_to: localhost
+      become: false
+      register: gateway_smoke_csr_controller_stat
+
+    - name: Assert the controller has the existing public CSR
+      ansible.builtin.assert:
+        that:
+          - gateway_smoke_csr_controller_stat.stat.exists
+          - gateway_smoke_csr_controller_stat.stat.size > 0
+
+    - name: Transfer the public CSR from the controller to the Gateway
+      ansible.builtin.copy:
+        src: "{{ gateway_smoke_csr_controller }}"
+        dest: "{{ gateway_smoke_csr }}"
+        owner: "{{ ansible_user }}"
+        mode: "0644"
+
+    - name: Verify the public CSR arrived on the Gateway
       ansible.builtin.stat:
         path: "{{ gateway_smoke_csr }}"
       register: gateway_smoke_csr_stat
 
-    - name: Assert CSR is present and certificate is not partially provisioned
+    - name: Assert the Gateway has the transferred CSR
       ansible.builtin.assert:
         that:
           - gateway_smoke_csr_stat.stat.exists
           - gateway_smoke_csr_stat.stat.size > 0
+
+    - name: Require the expected smoke installation and tenant identity
+      ansible.builtin.assert:
+        that:
+          - required_gateway_agent_installation_uuid is not defined or gateway_agent_installation_uuid == required_gateway_agent_installation_uuid
+          - gateway_agent_installation_uuid is match('^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+          - gateway_smoke_tenant_uuid is match('^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+          - not (gateway_public_profile | default(false) | bool) or gateway_browser_hostname == 'video.tatarinovlabs.com'
+
+    - name: Inspect the smoke installation registration without exposing fingerprints
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator:ro"
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_smoke_admin_image.reference }}"
+          - -ec
+          - >-
+            state=/operator/admin-state/installations.state;
+            if grep -Fq 'installation={{ gateway_agent_installation_uuid }}|{{ gateway_smoke_tenant_uuid }}|' "$state"; then
+              printf MATCH;
+            elif grep -Fq 'installation={{ gateway_agent_installation_uuid }}|' "$state"; then
+              printf TENANT_MISMATCH;
+            else
+              printf ABSENT;
+            fi
+      register: gateway_smoke_registry_before
+      changed_when: false
+      no_log: true
+
+    - name: Refuse a conflicting tenant mapping for the smoke installation
+      ansible.builtin.assert:
+        that:
+          - gateway_smoke_registry_before.stdout in ['MATCH', 'ABSENT']
+        fail_msg: "The smoke installation is already registered to a different tenant; no registry change was made."
+
+    - name: Register the smoke installation once using gateway-admin
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator"
+          - "{{ gateway_smoke_admin_image.reference }}"
+          - installation-add
+          - /operator/admin-state
+          - "{{ gateway_agent_installation_uuid }}"
+          - "{{ gateway_smoke_tenant_uuid }}"
+      when: gateway_smoke_registry_before.stdout == 'ABSENT'
+      no_log: true
+
+    - name: Verify the smoke installation is registered to the expected tenant
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator:ro"
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_smoke_admin_image.reference }}"
+          - -ec
+          - >-
+            grep -Fq 'installation={{ gateway_agent_installation_uuid }}|{{ gateway_smoke_tenant_uuid }}|' /operator/admin-state/installations.state
+      changed_when: false
+      no_log: true
 
     - name: Check whether this smoke certificate has already been issued
       ansible.builtin.stat:
@@ -177,9 +290,9 @@
           - issue-agent
           - /operator/admin-state
           - /operator/agent-ca
-          - "{{ gateway_installation_uuid }}"
+          - "{{ gateway_agent_installation_uuid }}"
           - /csr/agent.csr
-          - /operator/agent-smoke.crt
+          - "/operator/{{ required_gateway_smoke_identity_name | default('agent-smoke') }}.crt"
           - "360"
       when: not gateway_smoke_certificate_stat.stat.exists
 
@@ -195,9 +308,63 @@
           - "{{ gateway_install_root }}/operator:/operator:ro"
           - "{{ gateway_smoke_admin_image.reference }}"
           - fingerprint
-          - /operator/agent-smoke.crt
+          - "/operator/{{ required_gateway_smoke_identity_name | default('agent-smoke') }}.crt"
       register: gateway_smoke_fingerprint
       changed_when: false
+      no_log: true
+
+    - name: Inspect the existing public certificate installation SAN
+      ansible.builtin.command:
+        argv: [openssl, x509, -in, "{{ gateway_smoke_certificate }}", -noout, -ext, subjectAltName, -checkend, "0"]
+      register: gateway_customer_certificate_san
+      changed_when: false
+
+    - name: Require the issued certificate to belong to the intended customer installation
+      ansible.builtin.assert:
+        that:
+          - "('urn:coltrack:installation:' + gateway_agent_installation_uuid) in gateway_customer_certificate_san.stdout"
+        fail_msg: "Existing customer certificate SAN conflicts with the configured installation; it was not replaced."
+      when: required_gateway_agent_installation_uuid is defined
+
+    - name: Check whether the customer certificate fingerprint is authorized to this installation
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator:ro"
+          - --entrypoint
+          - /bin/sh
+          - "{{ gateway_smoke_admin_image.reference }}"
+          - -ec
+          - >-
+            grep -Fq 'installation={{ gateway_agent_installation_uuid }}|{{ gateway_smoke_tenant_uuid }}|{{ gateway_smoke_fingerprint.stdout }}' /operator/admin-state/installations.state
+      register: gateway_customer_fingerprint_authorized
+      changed_when: false
+      failed_when: false
+      no_log: true
+      when: required_gateway_agent_installation_uuid is defined
+
+    - name: Authorize the existing verified customer certificate through gateway-admin
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --user=10001:10001
+          - --volume
+          - "{{ gateway_install_root }}/operator:/operator"
+          - "{{ gateway_smoke_admin_image.reference }}"
+          - authorize
+          - /operator/admin-state
+          - /operator/agent-ca
+          - "{{ gateway_agent_installation_uuid }}"
+          - "/operator/{{ required_gateway_smoke_identity_name }}.crt"
+      when: required_gateway_agent_installation_uuid is defined and gateway_customer_fingerprint_authorized.rc != 0
       no_log: true
 
     - name: Check whether the accepted fingerprint is already in the active Gateway config
@@ -273,21 +440,47 @@
       changed_when: false
       no_log: true
 
+    - name: Determine whether the running Gateway loaded the active authorization config
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - "{{ gateway_smoke_gateway_config_load_probe }}"
+      register: gateway_smoke_gateway_config_load_state
+      changed_when: false
+
+    - name: Require a running Gateway before deciding whether reload is needed
+      ansible.builtin.assert:
+        that:
+          - gateway_smoke_gateway_config_load_state.stdout in ['CURRENT', 'RELOAD_REQUIRED']
+
     - name: Restart Gateway to load the newly authorized Agent fingerprint
       ansible.builtin.command:
         argv:
           - docker
           - compose
           - --project-name
-          - phase426b-vmware-gateway
+          - "{{ required_gateway_project_name | default('phase426b-vmware-gateway') }}"
           - --env-file
           - "{{ gateway_install_root }}/runtime/compose.env"
           - --file
-          - "{{ playbook_dir }}/../external-gateway/compose.yml"
+          - "{{ gateway_compose_file }}"
           - restart
           - gateway
-      when: gateway_smoke_gateway_config_authorized.rc != 0
+      when: gateway_smoke_gateway_config_load_state.stdout == 'RELOAD_REQUIRED'
       changed_when: true
+
+    - name: Verify Gateway loaded the authorized configuration after any required restart
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - "{{ gateway_smoke_gateway_config_load_probe }}"
+      register: gateway_smoke_gateway_config_loaded
+      changed_when: false
+      retries: 5
+      delay: 2
+      until: gateway_smoke_gateway_config_loaded.stdout == 'CURRENT'
 
     - name: Make only the public issued certificate readable for transfer
       ansible.builtin.command:
@@ -303,7 +496,7 @@
           - /bin/sh
           - "{{ gateway_smoke_admin_image.reference }}"
           - -ec
-          - "chown 1000:1000 /operator/agent-smoke.crt; chmod 0644 /operator/agent-smoke.crt"
+          - "chown 1000:1000 /operator/{{ required_gateway_smoke_identity_name | default('agent-smoke') }}.crt; chmod 0644 /operator/{{ required_gateway_smoke_identity_name | default('agent-smoke') }}.crt"
       changed_when: false
 
     - name: Collect public Agent and Gateway certificates for installation host
@@ -313,22 +506,26 @@
         flat: true
       loop:
         - src: "{{ gateway_smoke_certificate }}"
-          dest: /tmp/phase426b-gateway-agent-smoke/agent.crt
+          dest: "{{ required_gateway_smoke_transfer_dir | default('/tmp/phase426b-gateway-agent-smoke') }}/agent.crt"
         - src: "{{ gateway_install_root }}/runtime/gateway-certs/gateway.crt"
-          dest: /tmp/phase426b-gateway-agent-smoke/gateway.crt
+          dest: "{{ required_gateway_smoke_transfer_dir | default('/tmp/phase426b-gateway-agent-smoke') }}/gateway.crt"
         - src: "{{ gateway_install_root }}/runtime/gateway-certs/gateway-tls-ca.crt"
-          dest: /tmp/phase426b-gateway-agent-smoke/gateway-tls-ca.crt
+          dest: "{{ required_gateway_smoke_transfer_dir | default('/tmp/phase426b-gateway-agent-smoke') }}/gateway-tls-ca.crt"
 
 - name: Configure and start the dedicated inter-host Agent smoke
-  hosts: imac-staging
+  hosts: "{{ required_customer_agent_inventory_host | default('imac-staging') }}"
   gather_facts: false
   vars:
     gateway_release_manifest: "{{ playbook_dir }}/../../release-artifacts/v4.2.6-demo.1/release-manifest.json"
-    gateway_vmware_install_root: /home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1
-    gateway_installation_uuid: "{{ lookup('ansible.builtin.file', gateway_vmware_install_root + '/operator/installation.uuid') | trim }}"
-    gateway_smoke_root: /home/tatarino/.local/share/smart-surveillance/gateway-agent-smoke/v4.2.6-demo.1
-    gateway_agent_hostname: agent.phase426b.test
-    gateway_edge_address: 192.168.50.39
+    gateway_vmware_install_root: "{{ required_gateway_install_root | default('/home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1') }}"
+    gateway_installation_uuid: "{{ required_gateway_installation_uuid if required_gateway_installation_uuid is defined else (lookup('ansible.builtin.file', gateway_vmware_install_root + '/operator/installation.uuid') | trim) }}"
+    gateway_smoke_root: "{{ required_gateway_smoke_root | default((required_customer_agent_cert_dir | regex_replace('/credentials/credential-v2$', '')) if required_customer_agent_cert_dir is defined else '/home/tatarino/.local/share/smart-surveillance/gateway-agent-smoke/v4.2.6-demo.1') }}"
+    gateway_agent_hostname: "{{ required_gateway_agent_tls_hostname | default('agent.phase426b.test') }}"
+    gateway_edge_address: "{{ required_gateway_edge_public_address | default('192.168.50.39') }}"
+    gateway_smoke_agent_container_name: "{{ required_gateway_smoke_agent_container_name | default('phase426b-agent-smoke-v2') }}"
+    gateway_smoke_upstream_container_name: "{{ required_gateway_smoke_upstream_container_name | default('phase426b-agent-smoke-upstream') }}"
+    gateway_smoke_transfer_dir: "{{ required_gateway_smoke_transfer_dir | default('/tmp/phase426b-gateway-agent-smoke') }}"
+    gateway_provision_only: "{{ required_gateway_provision_only | default(false) | bool }}"
   tasks:
     - name: Load accepted Gateway Admin and Edge image identities
       ansible.builtin.set_fact:
@@ -342,11 +539,11 @@
         owner: "{{ ansible_user }}"
         mode: "0644"
       loop:
-        - src: /tmp/phase426b-gateway-agent-smoke/agent.crt
+        - src: "{{ gateway_smoke_transfer_dir }}/agent.crt"
           dest: "{{ gateway_smoke_root }}/credentials/credential-v2/agent.crt"
-        - src: /tmp/phase426b-gateway-agent-smoke/gateway.crt
+        - src: "{{ gateway_smoke_transfer_dir }}/gateway.crt"
           dest: "{{ gateway_smoke_root }}/credentials/credential-v2/gateway.crt"
-        - src: /tmp/phase426b-gateway-agent-smoke/gateway-tls-ca.crt
+        - src: "{{ gateway_smoke_transfer_dir }}/gateway-tls-ca.crt"
           dest: "{{ gateway_smoke_root }}/credentials/credential-v2/gateway-tls-ca.crt"
 
     - name: Set Agent key and runtime directory ownership for UID/GID 10001
@@ -365,6 +562,10 @@
           - -ec
           - "chown 10001:10001 /smoke/credentials/credential-v2/agent.key; chmod 0400 /smoke/credentials/credential-v2/agent.key; chown 1000:10001 /smoke/credentials/credential-v2/agent.crt /smoke/credentials/credential-v2/gateway.crt /smoke/credentials/credential-v2/gateway-tls-ca.crt; chmod 0644 /smoke/credentials/credential-v2/agent.crt /smoke/credentials/credential-v2/gateway.crt /smoke/credentials/credential-v2/gateway-tls-ca.crt; chown -R 1000:10001 /smoke/config; chmod 0750 /smoke/config"
       changed_when: false
+
+    - name: End after preparing the new identity for the maintained customer Agent
+      ansible.builtin.meta: end_host
+      when: gateway_provision_only | bool
 
     - name: Inspect the existing smoke Agent config
       ansible.builtin.stat:
@@ -461,7 +662,7 @@
           - inspect
           - --format
           - "{{ '{{' }}.State.Running{{ '}}' }}"
-          - phase426b-agent-smoke-upstream
+          - "{{ gateway_smoke_upstream_container_name }}"
       register: gateway_smoke_upstream_container
       changed_when: false
       failed_when: false
@@ -473,7 +674,7 @@
           - run
           - --detach
           - --name
-          - phase426b-agent-smoke-upstream
+          - "{{ gateway_smoke_upstream_container_name }}"
           - --pull=never
           - --network=host
           - --user=10001:10001
@@ -499,7 +700,7 @@
         argv:
           - docker
           - start
-          - phase426b-agent-smoke-upstream
+          - "{{ gateway_smoke_upstream_container_name }}"
       when: gateway_smoke_upstream_container.rc == 0 and gateway_smoke_upstream_container.stdout == 'false'
       changed_when: true
 
@@ -517,7 +718,7 @@
           - inspect
           - --format
           - "{{ '{{' }}.State.Running{{ '}}' }}"
-          - phase426b-agent-smoke-v2
+          - "{{ gateway_smoke_agent_container_name }}"
       register: gateway_smoke_agent_container
       changed_when: false
       failed_when: false
@@ -529,7 +730,7 @@
           - run
           - --detach
           - --name
-          - phase426b-agent-smoke-v2
+          - "{{ gateway_smoke_agent_container_name }}"
           - --pull=never
           - --network=host
           - --user=10001:10001
@@ -552,7 +753,7 @@
         argv:
           - docker
           - start
-          - phase426b-agent-smoke-v2
+          - "{{ gateway_smoke_agent_container_name }}"
       when: gateway_smoke_agent_container.rc == 0 and gateway_smoke_agent_container.stdout == 'false'
       changed_when: true
 
@@ -563,7 +764,7 @@
           - inspect
           - --format
           - "{{ '{{' }}.Config.User{{ '}}' }} {{ '{{' }}.State.Running{{ '}}' }} {{ '{{' }}.Image{{ '}}' }}"
-          - phase426b-agent-smoke-v2
+          - "{{ gateway_smoke_agent_container_name }}"
       register: gateway_smoke_agent_runtime
       changed_when: false
 
@@ -573,20 +774,30 @@
           - gateway_smoke_agent_runtime.stdout is match('^10001:10001 true sha256:')
           - gateway_smoke_agent_runtime.stdout.split()[-1] == gateway_smoke_agent_image.imageId
 
-- name: Confirm the authenticated Agent tunnel is published by VMware Gateway
-  hosts: vmware-staging
+- name: Confirm the authenticated Agent tunnel and request forwarding through External Gateway
+  hosts: "{{ required_gateway_smoke_verify_inventory_host | default('vmware-staging') }}"
   gather_facts: false
   vars:
-    gateway_install_root: /home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1
-    gateway_installation_uuid: "{{ lookup('ansible.builtin.file', gateway_install_root + '/operator/installation.uuid') | trim }}"
+    gateway_install_root: "{{ required_gateway_install_root | default('/home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1') }}"
+    gateway_project_name: "{{ required_gateway_project_name | default('phase426b-vmware-gateway') }}"
+    gateway_installation_uuid: "{{ required_gateway_installation_uuid if required_gateway_installation_uuid is defined else (lookup('ansible.builtin.file', gateway_install_root + '/operator/installation.uuid') | trim) }}"
+    gateway_smoke_gateway_container_name: "{{ gateway_project_name }}-gateway-1"
+    gateway_smoke_edge_container_name: "{{ gateway_project_name }}-edge-1"
+    gateway_smoke_agent_container_name: "{{ required_gateway_smoke_agent_container_name | default('phase426b-agent-smoke-v2') }}"
+    gateway_smoke_upstream_container_name: "{{ required_gateway_smoke_upstream_container_name | default('phase426b-agent-smoke-upstream') }}"
+    gateway_smoke_browser_hostname: "{{ hostvars[inventory_hostname].gateway_browser_hostname | default('browser.phase426b.test') }}"
     gateway_release_manifest: "{{ playbook_dir }}/../../release-artifacts/v4.2.6-demo.1/release-manifest.json"
   tasks:
+    - name: End the verification play when only a new identity is being provisioned
+      ansible.builtin.meta: end_play
+      when: required_gateway_provision_only | default(false) | bool
+
     - name: Wait boundedly for an authenticated tunnel publication
       ansible.builtin.command:
         argv:
           - docker
           - logs
-          - phase426b-vmware-gateway-gateway-1
+          - "{{ gateway_smoke_gateway_container_name }}"
       register: gateway_tunnel_log
       changed_when: false
       retries: 12
@@ -604,7 +815,7 @@
           - run
           - --rm
           - --pull=never
-          - --network=container:phase426b-vmware-gateway-edge-1
+          - "--network=container:{{ gateway_smoke_edge_container_name }}"
           - --user=10001:10001
           - --entrypoint
           - /usr/bin/bash
@@ -612,7 +823,7 @@
           - -ec
           - |
             exec 3<>/dev/tcp/127.0.0.1/8080
-            printf 'GET /health HTTP/1.1\r\nHost: browser.phase426b.test\r\nx-experimental-installation-id: {{ gateway_installation_uuid }}\r\nConnection: close\r\n\r\n' >&3
+            printf 'GET /health HTTP/1.1\r\nHost: {{ gateway_smoke_browser_hostname }}\r\nx-experimental-installation-id: {{ gateway_installation_uuid }}\r\nConnection: close\r\n\r\n' >&3
             cat <&3
       register: gateway_smoke_tunnel_http
       changed_when: false
@@ -620,8 +831,95 @@
       delay: 2
       until: "'phase426b-agent-tunnel-ok' in gateway_smoke_tunnel_http.stdout"
 
+    - name: Count authenticated tunnel publications before the smoke Agent restart
+      ansible.builtin.shell: >-
+        docker logs {{ gateway_smoke_gateway_container_name }} 2>&1
+        | grep -c 'event=tunnel_published' || true
+      args:
+        executable: /bin/bash
+      register: gateway_smoke_publication_count_before_restart
+      changed_when: false
+
+    - name: Restart only the dedicated smoke Agent on iMac
+      ansible.builtin.command:
+        argv: [docker, restart, "{{ gateway_smoke_agent_container_name }}"]
+      delegate_to: "{{ required_customer_agent_inventory_host | default('imac-staging') }}"
+      changed_when: true
+
+    - name: Wait for a new authenticated tunnel publication after Agent restart
+      ansible.builtin.command:
+        argv:
+          - docker
+          - logs
+          - "{{ gateway_smoke_gateway_container_name }}"
+      register: gateway_smoke_reconnect_log
+      changed_when: false
+      retries: 12
+      delay: 2
+      until: >-
+        ((gateway_smoke_reconnect_log.stdout + gateway_smoke_reconnect_log.stderr)
+        | regex_findall('event=tunnel_published') | length)
+        > (gateway_smoke_publication_count_before_restart.stdout | int)
+
+    - name: Verify the isolated upstream still serves after the tunnel reconnects
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - "--network=container:{{ gateway_smoke_edge_container_name }}"
+          - --user=10001:10001
+          - --entrypoint
+          - /usr/bin/bash
+          - "{{ gateway_smoke_admin_image.reference }}"
+          - -ec
+          - |
+            exec 3<>/dev/tcp/127.0.0.1/8080
+            printf 'GET /health HTTP/1.1\r\nHost: {{ gateway_smoke_browser_hostname }}\r\nx-experimental-installation-id: {{ gateway_installation_uuid }}\r\nConnection: close\r\n\r\n' >&3
+            cat <&3
+      register: gateway_smoke_reconnected_http
+      changed_when: false
+      retries: 3
+      delay: 2
+      until: "'phase426b-agent-tunnel-ok' in gateway_smoke_reconnected_http.stdout"
+
     - name: Assert the exact isolated upstream response crossed the authenticated tunnel
       ansible.builtin.assert:
         that:
           - gateway_smoke_tunnel_http.stdout is search('HTTP/1\\.1 200 OK')
           - gateway_smoke_tunnel_http.stdout is search('phase426b-agent-tunnel-ok')
+          - gateway_smoke_reconnected_http.stdout is search('HTTP/1\\.1 200 OK')
+          - gateway_smoke_reconnected_http.stdout is search('phase426b-agent-tunnel-ok')
+
+    - name: Measure public Gateway and Edge container resource use
+      ansible.builtin.command:
+        argv:
+          - docker
+          - stats
+          - --no-stream
+          - "{{ gateway_smoke_gateway_container_name }}"
+          - "{{ gateway_smoke_edge_container_name }}"
+      register: gateway_smoke_gateway_resource_use
+      changed_when: false
+
+    - name: Measure isolated smoke Agent and upstream container resource use
+      ansible.builtin.command:
+        argv:
+          - docker
+          - stats
+          - --no-stream
+          - "{{ gateway_smoke_agent_container_name }}"
+          - "{{ gateway_smoke_upstream_container_name }}"
+      delegate_to: "{{ required_customer_agent_inventory_host | default('imac-staging') }}"
+      register: gateway_smoke_agent_resource_use
+      changed_when: false
+
+    - name: Report authenticated tunnel, reconnection and resource evidence
+      ansible.builtin.debug:
+        msg:
+          tunnel: "authenticated publication observed in Gateway logs"
+          initialForwardedHttp: "{{ gateway_smoke_tunnel_http.stdout_lines }}"
+          reconnectedForwardedHttp: "{{ gateway_smoke_reconnected_http.stdout_lines }}"
+          gatewayAndEdgeStats: "{{ gateway_smoke_gateway_resource_use.stdout_lines }}"
+          smokeAgentAndUpstreamStats: "{{ gateway_smoke_agent_resource_use.stdout_lines }}"

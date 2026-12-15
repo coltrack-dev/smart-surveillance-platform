@@ -1,0 +1,132 @@
+---
+- name: Route the public browser hostname to the authorized public demo installation
+  hosts: external_gateway_server
+  become: true
+  gather_facts: false
+  vars:
+    gateway_install_root: "{{ required_gateway_install_root }}"
+    gateway_runtime_config: "{{ gateway_install_root }}/runtime/config/nginx.conf"
+    gateway_candidate_config: "{{ gateway_install_root }}/runtime/config/nginx.conf.phase43-candidate"
+    gateway_compose_file: "{{ gateway_install_root }}/runtime/compose.yml"
+    gateway_compose_env: "{{ gateway_install_root }}/runtime/compose.env"
+    gateway_preservation_root: "{{ gateway_install_root }}/operator/config-preservation/phase43-public-route"
+    gateway_edge_container: "{{ required_gateway_project_name }}-edge-1"
+  tasks:
+    - name: Require the explicit public demonstration route scope
+      ansible.builtin.assert:
+        that:
+          - required_configuration_only_demo | default(false) | bool
+          - required_configuration_only_release_version == 'v4.2.6-demo.1'
+          - gateway_browser_hostname == 'video.tatarinovlabs.com'
+          - gateway_browser_route_installation_uuid == required_gateway_customer_installation_uuid
+
+    - name: Verify the installed pinned External Edge container is running
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, "{{ '{{.State.Running}}' }} {{ '{{.Image}}' }}", "{{ gateway_edge_container }}"]
+      register: gateway_route_edge_identity
+      changed_when: false
+
+    - name: Require the expected Edge runtime and existing configuration files
+      ansible.builtin.assert:
+        that:
+          - gateway_route_edge_identity.stdout is match('^true sha256:[0-9a-f]{64}$')
+
+    - name: Inspect current Edge configuration
+      ansible.builtin.stat:
+        path: "{{ gateway_runtime_config }}"
+      register: gateway_route_config_stat
+
+    - name: Require an existing installed Edge configuration
+      ansible.builtin.assert:
+        that: [gateway_route_config_stat.stat.exists]
+
+    - name: Create protected route configuration preservation directory
+      ansible.builtin.file:
+        path: "{{ gateway_preservation_root }}"
+        state: directory
+        owner: tatarino
+        group: tatarino
+        mode: "0700"
+
+    - name: Preserve the original active Edge configuration once
+      ansible.builtin.copy:
+        src: "{{ gateway_runtime_config }}"
+        dest: "{{ gateway_preservation_root }}/nginx.conf"
+        remote_src: true
+        force: false
+        owner: tatarino
+        group: tatarino
+        mode: "0600"
+
+    - name: Render the exact public browser route into a candidate file
+      ansible.builtin.template:
+        src: templates/external-gateway-edge.conf.j2
+        dest: "{{ gateway_candidate_config }}"
+        owner: tatarino
+        group: tatarino
+        mode: "0640"
+
+    - name: Validate candidate Edge configuration with the running pinned image
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --pull=never
+          - --network=none
+          - --user=10001:10001
+          - --read-only
+          - --tmpfs
+          - /tmp:rw,noexec,nosuid,size=8m
+          - --tmpfs
+          - /var/cache/nginx:rw,noexec,nosuid,size=16m,uid=10001,gid=10001,mode=0700
+          - --volume
+          - "{{ gateway_candidate_config }}:/etc/nginx/nginx.conf:ro"
+          - --volume
+          - "{{ gateway_install_root }}/runtime/browser-certs:/etc/external-gateway/tls:ro"
+          - --entrypoint
+          - nginx
+          - "{{ gateway_route_edge_identity.stdout.split()[1] }}"
+          - -t
+      changed_when: false
+
+    - name: Require the candidate route maps only the configured browser hostname
+      ansible.builtin.command:
+        argv: [grep, -E, "^[[:space:]]*{{ gateway_browser_hostname }}[[:space:]]+{{ gateway_browser_route_installation_uuid }};$", "{{ gateway_candidate_config }}"]
+      changed_when: false
+
+    - name: Compare the validated candidate with active Edge configuration
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        checksum_algorithm: sha256
+      loop:
+        - "{{ gateway_candidate_config }}"
+        - "{{ gateway_runtime_config }}"
+      register: gateway_route_config_checksums
+
+    - name: Determine whether the public route configuration changed
+      ansible.builtin.set_fact:
+        gateway_route_config_changed: "{{ gateway_route_config_checksums.results[0].stat.checksum != gateway_route_config_checksums.results[1].stat.checksum }}"
+
+    - name: Install the validated route in-place for the existing read-only bind mount
+      ansible.builtin.shell: "cat {{ gateway_candidate_config }} > {{ gateway_runtime_config }}"
+      register: gateway_route_config_install
+      changed_when: gateway_route_config_changed | bool
+      when: gateway_route_config_changed | bool
+
+    - name: Validate the active Edge process configuration before reload
+      ansible.builtin.command:
+        argv: [docker, exec, "{{ gateway_edge_container }}", nginx, -t]
+      changed_when: false
+      when: gateway_route_config_changed | bool
+
+    - name: Reload only the Edge Nginx worker processes
+      ansible.builtin.command:
+        argv: [docker, exec, "{{ gateway_edge_container }}", nginx, -s, reload]
+      changed_when: true
+      when: gateway_route_config_changed | bool
+
+    - name: Verify the active in-container route maps video to the public installation
+      ansible.builtin.command:
+        argv: [docker, exec, "{{ gateway_edge_container }}", grep, -E, "^[[:space:]]*{{ gateway_browser_hostname }}[[:space:]]+{{ gateway_browser_route_installation_uuid }};$", /etc/nginx/nginx.conf]
+      changed_when: false

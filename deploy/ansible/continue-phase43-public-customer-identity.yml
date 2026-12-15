@@ -1,0 +1,14 @@
+---
+- import_playbook: provision-external-gateway-smoke-agent.yml
+  vars:
+    required_gateway_inventory_host: public-gateway
+    required_gateway_smoke_verify_inventory_host: public-gateway
+    required_gateway_provision_only: true
+    required_gateway_smoke_identity_name: agent-customer-public-85303205-d54d-471b-8f47-e59b5b718f5a
+    required_gateway_agent_installation_uuid: "{{ required_gateway_customer_installation_uuid }}"
+    required_gateway_smoke_root: /home/tatarino/.local/share/smart-surveillance/gateway-agent-public/customer-85303205-d54d-471b-8f47-e59b5b718f5a/v4.2.6-demo.1
+    required_gateway_smoke_transfer_dir: /tmp/phase43-public-agent-customer-85303205-controller
+
+- import_playbook: update-phase43-public-browser-route.yml
+
+- import_playbook: install-phase426b-customer-agent.yml

@@ -8,24 +8,117 @@
     customer_project_root: /opt/smart-surveillance/streaming-v4.2.6-demo.1
     customer_ingress_root: "{{ customer_project_root }}/customer-ingress"
     customer_operator_root: "{{ customer_project_root }}/operator/browser-ca"
-    customer_browser_hostname: browser.phase426b.test
+    customer_browser_hostname: "{{ required_customer_browser_hostname | default('browser.phase426b.test') }}"
+    customer_browser_hostnames: "{{ required_customer_browser_hostnames | default([customer_browser_hostname]) }}"
+    customer_public_browser_hostname: "{{ required_customer_public_browser_hostname | default('') }}"
     customer_ca_root: "{{ customer_operator_root }}"
     customer_runtime_config_source: "{{ required_customer_runtime_config_source | default('') }}"
     customer_ingress_compose: "{{ customer_ingress_root }}/customer-ingress.compose.yml"
+    customer_demo_preservation_root: "{{ required_configuration_only_preservation_root | default('/home/tatarino/.local/share/smart-surveillance/phase43-public-demo-preserved/customer-ingress') }}"
   tasks:
-    - name: Require the new streaming release and private runtime configuration
+    - name: Require explicit configuration-only public demo authorization
+      ansible.builtin.assert:
+        that:
+          - required_configuration_only_demo | default(false) | bool
+          - required_configuration_only_release_version == 'v4.2.6-demo.1'
+          - customer_public_browser_hostname == 'video.tatarinovlabs.com'
+          - customer_project_root == '/opt/smart-surveillance/streaming-v4.2.6-demo.1'
+        fail_msg: "This configuration writer requires the explicit v4.2.6-demo.1 public demonstration profile. It does not classify the installation as a same-release no-op."
+      when: customer_public_browser_hostname | length > 0
+
+    - name: Inspect existing ingress configuration and browser trust material for preservation
       ansible.builtin.stat:
         path: "{{ item }}"
       loop:
-        - "{{ customer_project_root }}/streaming-release-status.json"
-        - "{{ customer_runtime_config_source }}"
-        - "{{ customer_project_root }}/release/v4.2.6-demo.1/streaming-compose.env"
+        - "{{ customer_ingress_root }}/nginx.conf"
+        - "{{ customer_ingress_root }}/customer-routes.conf"
+        - "{{ customer_ingress_root }}/customer-ingress.compose.yml"
+        - "{{ customer_ingress_root }}/runtime-config.js"
+        - "{{ customer_ingress_root }}/tls/browser.key"
+        - "{{ customer_ingress_root }}/tls/browser.crt"
+        - "{{ customer_operator_root }}/ca.key"
+        - "{{ customer_operator_root }}/ca.crt"
+      register: customer_demo_preservation_stats
+      when: customer_public_browser_hostname | length > 0
+
+    - name: Create protected first-copy preservation directory
+      ansible.builtin.file:
+        path: "{{ customer_demo_preservation_root }}"
+        state: directory
+        owner: tatarino
+        group: tatarino
+        mode: "0700"
+      when: customer_public_browser_hostname | length > 0
+
+    - name: Preserve existing ingress configuration and trust files before changes
+      ansible.builtin.copy:
+        src: "{{ item.stat.path }}"
+        dest: "{{ customer_demo_preservation_root }}/{{ item.stat.path | basename }}"
+        remote_src: true
+        force: false
+        owner: tatarino
+        group: tatarino
+        mode: "0600"
+      loop: "{{ customer_demo_preservation_stats.results | default([]) }}"
+      when: customer_public_browser_hostname | length > 0 and item.stat.exists
+      no_log: true
+
+    - name: Preserve files from the currently running ingress container before replacing its mount configuration
+      ansible.builtin.command:
+        argv: [docker, cp, "phase426b-customer-ingress-customer-ingress-1:{{ item.source }}", "{{ customer_demo_preservation_root }}/{{ item.name }}"]
+      args:
+        creates: "{{ customer_demo_preservation_root }}/{{ item.name }}"
+      loop:
+        - { source: /etc/nginx/nginx.conf, name: live-nginx.conf }
+        - { source: /etc/nginx/customer-routes.conf, name: live-customer-routes.conf }
+        - { source: /etc/nginx/runtime-config.js, name: live-runtime-config.js }
+        - { source: /etc/nginx/tls/browser.crt, name: live-browser.crt }
+        - { source: /etc/nginx/tls/browser.key, name: live-browser.key }
+      when: customer_public_browser_hostname | length > 0
+      no_log: true
+
+    - name: Restrict permissions on preserved files copied from the active ingress container
+      ansible.builtin.file:
+        path: "{{ customer_demo_preservation_root }}/{{ item }}"
+        owner: tatarino
+        group: tatarino
+        mode: "0600"
+      loop:
+        - live-nginx.conf
+        - live-customer-routes.conf
+        - live-runtime-config.js
+        - live-browser.crt
+        - live-browser.key
+      when: customer_public_browser_hostname | length > 0
+      no_log: true
+
+    - name: Require the installed platform release identity for config-only work
+      ansible.builtin.slurp:
+        src: "{{ customer_project_root }}/streaming-release-status.json"
+      register: customer_demo_release_status_raw
+      no_log: true
+      when: customer_public_browser_hostname | length > 0
+
+    - name: Require the exact installed demo release without changing release admission
+      ansible.builtin.assert:
+        that:
+          - (customer_demo_release_status_raw.content | b64decode | from_json).releaseVersion == required_configuration_only_release_version
+          - (customer_demo_release_status_raw.content | b64decode | from_json).sourceRevision == required_configuration_only_source_revision
+        fail_msg: "The installed application release differs from the explicitly authorized configuration-only demo release."
+      when: customer_public_browser_hostname | length > 0
+    - name: Require the new streaming release and private runtime configuration
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ [customer_project_root + '/streaming-release-status.json', customer_project_root + '/release/v4.2.6-demo.1/streaming-compose.env'] + ([] if customer_public_browser_hostname | length > 0 else [customer_runtime_config_source]) }}"
       register: customer_ingress_prerequisites
 
     - name: Require an accepted digest-pinned ingress image reference
       ansible.builtin.assert:
         that:
           - required_customer_ingress_image is match('^nginx@sha256:[0-9a-f]{64}$')
+          - customer_browser_hostnames | length > 0
+          - customer_browser_hostnames | unique | length == customer_browser_hostnames | length
+          - customer_browser_hostnames | select('match', '^[A-Za-z0-9.-]+$') | list | length == customer_browser_hostnames | length
 
     - name: Require the release installer to have completed before ingress
       ansible.builtin.assert:
@@ -211,13 +304,23 @@
         - { src: customer-ingress.compose.yml.j2, dest: customer-ingress.compose.yml }
       register: customer_ingress_templates
 
-    - name: Install same-origin frontend runtime configuration
+    - name: Install public same-origin OIDC runtime configuration
+      ansible.builtin.template:
+        src: ../customer-gateway/public-runtime-config.js.j2
+        dest: "{{ customer_ingress_root }}/runtime-config.js"
+        owner: "10001"
+        group: "10001"
+        mode: "0444"
+      when: customer_public_browser_hostname | length > 0
+
+    - name: Install existing same-origin frontend runtime configuration
       ansible.builtin.copy:
         src: "{{ customer_runtime_config_source }}"
         dest: "{{ customer_ingress_root }}/runtime-config.js"
         owner: "10001"
         group: "10001"
         mode: "0444"
+      when: customer_public_browser_hostname | length == 0
 
     - name: Validate the isolated customer ingress Compose definition
       ansible.builtin.command:
@@ -315,6 +418,21 @@
       ansible.builtin.assert:
         that: ["customer_frontend_status.stdout == '200'"]
 
+    - name: Verify public Host routing from the ingress container's internal network context
+      ansible.builtin.command:
+        argv: [docker, exec, phase426b-customer-ingress-customer-ingress-1, wget, -S, -O, /dev/null, --header, "Host: {{ customer_public_browser_hostname }}", http://customer-ingress:8080/]
+      register: customer_public_ingress_http
+      changed_when: false
+      failed_when: customer_public_ingress_http.rc != 0 or '200 OK' not in (customer_public_ingress_http.stdout + customer_public_ingress_http.stderr)
+      when: customer_public_browser_hostname | length > 0
+
+    - name: Require the public ingress listener to return the frontend
+      ansible.builtin.assert:
+        that:
+          - customer_public_ingress_http.rc == 0
+          - "'200 OK' in (customer_public_ingress_http.stdout + customer_public_ingress_http.stderr)"
+      when: customer_public_browser_hostname | length > 0
+
     - name: Verify the canonical local OIDC discovery issuer
       ansible.builtin.shell: >-
         curl --silent --show-error --fail --resolve {{ customer_browser_hostname }}:443:127.0.0.1
@@ -322,6 +440,7 @@
         https://{{ customer_browser_hostname }}/realms/streaming/.well-known/openid-configuration
         | python3 -c 'import json,sys; d=json.load(sys.stdin); expected="https://{{ customer_browser_hostname }}/realms/streaming"; assert d.get("issuer")==expected; print("OIDC issuer verified")'
       changed_when: false
+      when: customer_public_browser_hostname | length == 0
 
     - name: Report customer ingress installation scope
       ansible.builtin.debug:
