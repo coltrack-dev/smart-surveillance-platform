@@ -16,8 +16,11 @@ def evaluate(*, replaced: bool, fresh_publication: bool, http_status: int,
         raise ValueError("live tunneled request did not return HTTP 200")
     if not expected_installation or routed_installation != expected_installation:
         raise ValueError("Edge route does not select the expected installation")
-    if b"<!doctype html" not in response_body.lower():
+    body = response_body.lower()
+    if b"<!doctype html" not in body:
         raise ValueError("tunneled response does not match the customer frontend upstream")
+    if b"smart surveillance platform" not in body or b'id="app"' not in body:
+        raise ValueError("tunneled response lacks the Smart Surveillance Platform frontend markers")
     return {"accepted": True, "tunnelEvidence": "fresh-publication" if replaced else "live-request"}
 
 

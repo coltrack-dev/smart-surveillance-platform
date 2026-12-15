@@ -277,6 +277,7 @@
         group: "10001"
         mode: "0400"
       no_log: true
+      register: customer_agent_config_install
 
     - name: Remove the temporary public Agent config candidate
       ansible.builtin.file:
@@ -457,6 +458,42 @@
         argv: [docker, compose, --project-name, "{{ customer_agent_project_name }}", --env-file, "{{ customer_agent_env }}", --file, "{{ customer_agent_compose }}", config, --quiet]
       changed_when: false
 
+    - name: Capture the currently running Agent container identity and Compose hash
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, "{{ '{{.Id}}|{{.State.StartedAt}}|{{index .Config.Labels \"com.docker.compose.config-hash\"}}' }}", "{{ customer_agent_project_name }}-gateway-agent-1"]
+      register: customer_agent_before
+      changed_when: false
+      failed_when: false
+
+    - name: Capture the currently mounted Agent configuration checksum
+      ansible.builtin.command:
+        argv: [docker, exec, "{{ customer_agent_project_name }}-gateway-agent-1", sha256sum, /run/config/agent.conf]
+      register: customer_agent_mounted_config_before
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Resolve the desired Agent Compose configuration hash
+      ansible.builtin.command:
+        argv: [docker, compose, --project-name, "{{ customer_agent_project_name }}", --env-file, "{{ customer_agent_env }}", --file, "{{ customer_agent_compose }}", config, --hash, gateway-agent]
+      register: customer_agent_desired_compose_hash
+      changed_when: false
+
+    - name: Hash the desired private Agent configuration without printing it
+      ansible.builtin.command:
+        argv: [sha256sum, "{{ customer_agent_config }}/agent.conf"]
+      register: customer_agent_desired_config_hash
+      changed_when: false
+      no_log: true
+
+    - name: Recreate Agent only when the mounted file or effective Compose identity differs
+      ansible.builtin.set_fact:
+        customer_agent_recreate_required: >-
+          {{ customer_agent_before.rc != 0
+             or customer_agent_mounted_config_before.rc != 0
+             or customer_agent_mounted_config_before.stdout.split()[0] != customer_agent_desired_config_hash.stdout.split()[0]
+             or customer_agent_before.stdout.split('|')[-1] != customer_agent_desired_compose_hash.stdout }}
+
     - name: Mark Agent configuration prepared in its independent journal
       ansible.builtin.command:
         argv: [python3, "{{ customer_release_lifecycle_tool }}", advance, --state-root, "{{ customer_agent_state_root | dirname }}", --scope, gateway-agent, --phase, configured]
@@ -469,28 +506,40 @@
         argv: [docker, ps, --quiet, --filter, "name=^/{{ required_gateway_smoke_agent_container_name | default('phase426b-agent-smoke-v2') }}$"]
       register: customer_smoke_agent_running
       changed_when: false
+      when: required_customer_public_browser_hostname | default('') | length == 0
 
     - name: Gracefully stop only the existing dedicated smoke Agent
       ansible.builtin.command:
         argv: [docker, stop, --time, "20", "{{ required_gateway_smoke_agent_container_name | default('phase426b-agent-smoke-v2') }}"]
-      when: customer_smoke_agent_running.stdout | length > 0
+      when: required_customer_public_browser_hostname | default('') | length == 0 and customer_smoke_agent_running.stdout | length > 0
 
     - name: Check whether the isolated smoke upstream is running
       ansible.builtin.command:
         argv: [docker, ps, --quiet, --filter, "name=^/{{ required_gateway_smoke_upstream_container_name | default('phase426b-agent-smoke-upstream') }}$"]
       register: customer_smoke_upstream_running
       changed_when: false
+      when: required_customer_public_browser_hostname | default('') | length == 0
 
     - name: Gracefully stop only the isolated smoke upstream
       ansible.builtin.command:
         argv: [docker, stop, --time, "20", "{{ required_gateway_smoke_upstream_container_name | default('phase426b-agent-smoke-upstream') }}"]
-      when: customer_smoke_upstream_running.stdout | length > 0
+      when: required_customer_public_browser_hostname | default('') | length == 0 and customer_smoke_upstream_running.stdout | length > 0
 
     - name: Start the customer Agent from the accepted imported release image
       ansible.builtin.command:
-        argv: [docker, compose, --project-name, "{{ customer_agent_project_name }}", --env-file, "{{ customer_agent_env }}", --file, "{{ customer_agent_compose }}", up, -d, --no-build, --pull, never, gateway-agent]
+        argv: "{{ ['docker', 'compose', '--project-name', customer_agent_project_name, '--env-file', customer_agent_env, '--file', customer_agent_compose, 'up', '-d', '--no-deps', '--no-build', '--pull', 'never'] + (['--force-recreate'] if customer_agent_recreate_required else []) + ['gateway-agent'] }}"
       register: customer_agent_compose_up
-      changed_when: "'Created' in customer_agent_compose_up.stdout or 'Recreated' in customer_agent_compose_up.stdout or 'Started' in customer_agent_compose_up.stdout"
+      changed_when: false
+
+    - name: Capture the resulting Agent container identity and start time
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, "{{ '{{.Id}}|{{.State.StartedAt}}|{{index .Config.Labels \"com.docker.compose.config-hash\"}}|{{.Image}}' }}", "{{ customer_agent_project_name }}-gateway-agent-1"]
+      register: customer_agent_after
+      changed_when: false
+
+    - name: Determine actual Agent replacement from container ID and StartedAt
+      ansible.builtin.set_fact:
+        customer_agent_replaced: "{{ customer_agent_before.rc != 0 or customer_agent_before.stdout.split('|')[0] != customer_agent_after.stdout.split('|')[0] or customer_agent_before.stdout.split('|')[1] != customer_agent_after.stdout.split('|')[1] }}"
 
     - name: Mark Agent replacement complete in its independent journal
       ansible.builtin.command:
@@ -508,6 +557,25 @@
     - name: Require UID/GID 10001 on the running Agent
       ansible.builtin.assert:
         that: ["customer_agent_runtime_user.stdout == '10001:10001'"]
+
+    - name: Require the live Agent image, configured bind mounts and Compose hash
+      ansible.builtin.assert:
+        that:
+          - customer_agent_after.stdout.split('|')[2] == customer_agent_desired_compose_hash.stdout
+          - customer_agent_after.stdout.split('|')[3] == customer_agent_image.imageId
+        fail_msg: "Running Customer Agent does not match its pinned image or effective Compose configuration."
+
+    - name: Require the running Agent to mount the configured customer credentials
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, "{{ '{{json .Mounts}}' }}", "{{ customer_agent_project_name }}-gateway-agent-1"]
+      register: customer_agent_runtime_mounts
+      changed_when: false
+
+    - name: Assert the Agent mounted the intended config and certificate directory
+      ansible.builtin.assert:
+        that:
+          - (customer_agent_runtime_mounts.stdout | from_json | selectattr('Destination', 'equalto', '/run/config/agent.conf') | map(attribute='Source') | first) == customer_agent_config + '/agent.conf'
+          - (customer_agent_runtime_mounts.stdout | from_json | selectattr('Destination', 'equalto', '/run/certs') | map(attribute='Source') | first) == customer_agent_cert_dir
 
     - name: Inspect the running Agent network memberships
       ansible.builtin.command:
@@ -538,21 +606,35 @@
       register: customer_edge_installation_route
       changed_when: false
 
-    - name: Wait for tunnel publication on External Gateway
+    - name: Verify current Agent startup identifies the intended customer installation and upstream
       ansible.builtin.command:
-        argv: [docker, logs, --since, 10m, "{{ customer_gateway_project_name }}-gateway-1"]
+        argv: [docker, logs, "{{ customer_agent_project_name }}-gateway-agent-1"]
+      register: customer_agent_startup_log
+      changed_when: false
+      no_log: true
+
+    - name: Require Agent startup evidence for the intended customer identity and live upstream
+      ansible.builtin.assert:
+        that:
+          - "('installation=' + customer_agent_installation_uuid) in (customer_agent_startup_log.stdout + customer_agent_startup_log.stderr)"
+          - "('upstream=' + customer_agent_upstream_socket) in (customer_agent_startup_log.stdout + customer_agent_startup_log.stderr)"
+          - "('gateway=' + customer_gateway_socket + ':443') in (customer_agent_startup_log.stdout + customer_agent_startup_log.stderr)"
+
+    - name: Wait for a publication after the actual Agent start when it was replaced
+      ansible.builtin.command:
+        argv: [docker, logs, --since, "{{ customer_agent_after.stdout.split('|')[1] }}", "{{ customer_gateway_project_name }}-gateway-1"]
       delegate_to: "{{ customer_gateway_inventory_host }}"
       register: customer_gateway_tunnel_log
       changed_when: false
       retries: 20
       delay: 6
-      until: "'tunnel_published' in customer_gateway_tunnel_log.stdout"
+      until: "'tunnel_published' in (customer_gateway_tunnel_log.stdout + customer_gateway_tunnel_log.stderr)"
       no_log: true
-      when: customer_agent_compose_up.changed
+      when: customer_agent_replaced | bool
 
     - name: Verify a strict-TLS HTTP request through the actual tunnel to the customer ingress
       ansible.builtin.command:
-        argv: "{{ ['curl', '--fail', '--silent', '--show-error', '--resolve', (required_customer_public_browser_hostname | default(required_customer_browser_hostname)) + ':443:' + customer_gateway_socket] + (['--cacert', required_customer_browser_ca_file] if required_customer_public_browser_hostname is not defined else []) + ['--output', '/tmp/phase426b-agent-tunnel-response.html', '--write-out', '%{http_code}', 'https://' + (required_customer_public_browser_hostname | default(required_customer_browser_hostname)) + '/'] }}"
+        argv: "{{ ['curl', '--noproxy', '*', '--proxy', '', '--connect-timeout', '5', '--max-time', '20', '--fail', '--silent', '--show-error', '--resolve', (required_customer_public_browser_hostname | default(required_customer_browser_hostname)) + ':443:' + customer_gateway_socket] + (['--cacert', required_customer_browser_ca_file] if required_customer_public_browser_hostname is not defined else []) + ['--output', '/tmp/phase426b-agent-tunnel-response.html', '--write-out', '%{http_code}', 'https://' + (required_customer_public_browser_hostname | default(required_customer_browser_hostname)) + '/'] }}"
       register: customer_agent_tunneled_http
       changed_when: false
       retries: 12
@@ -561,7 +643,7 @@
 
     - name: Enforce live upstream, installation route and replacement publication acceptance
       ansible.builtin.command:
-        argv: "{{ ['python3', customer_project_root + '/config/agent-tunnel-gate.py', '--http-status', customer_agent_tunneled_http.stdout, '--expected-installation', customer_agent_installation_uuid, '--routed-installation', (customer_agent_installation_uuid if customer_edge_installation_route.rc == 0 else 'unmatched'), '--response-file', '/tmp/phase426b-agent-tunnel-response.html'] + (['--replaced'] if customer_agent_compose_up.changed else []) + (['--fresh-publication'] if customer_agent_compose_up.changed and 'tunnel_published' in customer_gateway_tunnel_log.stdout else []) }}"
+        argv: "{{ ['python3', customer_project_root + '/config/agent-tunnel-gate.py', '--http-status', customer_agent_tunneled_http.stdout, '--expected-installation', customer_agent_installation_uuid, '--routed-installation', (customer_agent_installation_uuid if customer_edge_installation_route.rc == 0 else 'unmatched'), '--response-file', '/tmp/phase426b-agent-tunnel-response.html'] + (['--replaced'] if customer_agent_replaced else []) + (['--fresh-publication'] if customer_agent_replaced and 'tunnel_published' in (customer_gateway_tunnel_log.stdout + customer_gateway_tunnel_log.stderr) else []) }}"
       register: customer_agent_tunnel_gate
       changed_when: false
 

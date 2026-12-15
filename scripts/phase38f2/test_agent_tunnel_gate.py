@@ -10,7 +10,7 @@ class AgentTunnelGateTest(unittest.TestCase):
     def evaluate(self, **overrides):
         values = dict(replaced=False, fresh_publication=False, http_status=200,
                       expected_installation='install-a', routed_installation='install-a',
-                      response_body=b'<!doctype html><html>customer</html>')
+                      response_body=b'<!doctype html><html><head><title>Smart Surveillance Platform</title></head><body><div id="app"></div></body></html>')
         values.update(overrides)
         return gate.evaluate(**values)
 
@@ -34,6 +34,10 @@ class AgentTunnelGateTest(unittest.TestCase):
     def test_replacement_without_publication_fails(self):
         with self.assertRaisesRegex(ValueError, 'fresh authenticated'):
             self.evaluate(replaced=True)
+
+    def test_generic_html_without_real_frontend_marker_fails(self):
+        with self.assertRaisesRegex(ValueError, 'frontend markers'):
+            self.evaluate(response_body=b'<!doctype html><html><body>generic</body></html>')
 
 if __name__ == '__main__':
     unittest.main()

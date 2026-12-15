@@ -40,6 +40,26 @@
       ansible.builtin.assert:
         that: [gateway_route_config_stat.stat.exists]
 
+    - name: Inspect Edge validation certificate and directory permissions
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ gateway_install_root }}/runtime/browser-certs"
+        - "{{ gateway_install_root }}/runtime/browser-certs/browser.crt"
+        - "{{ gateway_install_root }}/runtime/browser-certs/browser.key"
+      register: gateway_route_tls_stats
+
+    - name: Require the pinned non-root Edge validator to read its TLS files
+      ansible.builtin.assert:
+        that:
+          - gateway_route_tls_stats.results | map(attribute='stat.exists') | min
+          - gateway_route_tls_stats.results[0].stat.isdir
+          - gateway_route_tls_stats.results[0].stat.mode[-1] in ['1', '3', '5', '7']
+          - gateway_route_tls_stats.results[1].stat.mode[-3] in ['4', '5', '6', '7'] or gateway_route_tls_stats.results[1].stat.mode[-2] in ['4', '5', '6', '7'] or gateway_route_tls_stats.results[1].stat.mode[-1] in ['4', '5', '6', '7']
+          - gateway_route_tls_stats.results[2].stat.uid == 10001
+          - gateway_route_tls_stats.results[2].stat.mode[-3] in ['4', '5', '6', '7']
+        fail_msg: "The pinned UID 10001 Edge validator cannot traverse or read the existing TLS material."
+
     - name: Create protected route configuration preservation directory
       ansible.builtin.file:
         path: "{{ gateway_preservation_root }}"
@@ -62,8 +82,8 @@
       ansible.builtin.template:
         src: templates/external-gateway-edge.conf.j2
         dest: "{{ gateway_candidate_config }}"
-        owner: tatarino
-        group: tatarino
+        owner: "10001"
+        group: "10001"
         mode: "0640"
 
     - name: Validate candidate Edge configuration with the running pinned image
@@ -78,6 +98,8 @@
           - --read-only
           - --tmpfs
           - /tmp:rw,noexec,nosuid,size=8m
+          - --tmpfs
+          - /var/run:rw,noexec,nosuid,size=8m,uid=10001,gid=10001,mode=0755
           - --tmpfs
           - /var/cache/nginx:rw,noexec,nosuid,size=16m,uid=10001,gid=10001,mode=0700
           - --volume
@@ -118,13 +140,11 @@
       ansible.builtin.command:
         argv: [docker, exec, "{{ gateway_edge_container }}", nginx, -t]
       changed_when: false
-      when: gateway_route_config_changed | bool
 
     - name: Reload only the Edge Nginx worker processes
       ansible.builtin.command:
         argv: [docker, exec, "{{ gateway_edge_container }}", nginx, -s, reload]
       changed_when: true
-      when: gateway_route_config_changed | bool
 
     - name: Verify the active in-container route maps video to the public installation
       ansible.builtin.command:
