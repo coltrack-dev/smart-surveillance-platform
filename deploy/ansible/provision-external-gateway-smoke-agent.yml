@@ -102,8 +102,9 @@
           - /bin/sh
           - "{{ gateway_smoke_admin_image.reference }}"
           - -ec
-          - "chown -R 1000:10001 /smoke/credentials/credential-v2; chmod 0750 /smoke/credentials/credential-v2; chmod 0640 /smoke/credentials/credential-v2/agent.key; chmod 0644 /smoke/credentials/credential-v2/agent.csr"
+          - "chown 10001:10001 /smoke/credentials/credential-v2/agent.key; chmod 0400 /smoke/credentials/credential-v2/agent.key; chown 1000:10001 /smoke/credentials/credential-v2/agent.csr; chmod 0644 /smoke/credentials/credential-v2/agent.csr"
       changed_when: false
+      when: not gateway_smoke_agent_request_files.results[0].stat.exists
 
     - name: Prepare protected controller transfer directory for public CSR artifacts
       ansible.builtin.file:

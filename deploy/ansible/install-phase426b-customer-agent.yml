@@ -479,6 +479,17 @@
       register: customer_agent_desired_compose_hash
       changed_when: false
 
+    - name: Extract and validate the hash token emitted by Compose v2
+      ansible.builtin.set_fact:
+        customer_agent_desired_compose_hash_value: "{{ customer_agent_desired_compose_hash.stdout.split()[-1] }}"
+
+    - name: Require the Compose hash output to identify gateway-agent and a SHA-256 value
+      ansible.builtin.assert:
+        that:
+          - customer_agent_desired_compose_hash.stdout.split() | length == 2
+          - customer_agent_desired_compose_hash.stdout.split()[0] == 'gateway-agent'
+          - customer_agent_desired_compose_hash_value is match('^[0-9a-f]{64}$')
+
     - name: Hash the desired private Agent configuration without printing it
       ansible.builtin.command:
         argv: [sha256sum, "{{ customer_agent_config }}/agent.conf"]
@@ -492,7 +503,7 @@
           {{ customer_agent_before.rc != 0
              or customer_agent_mounted_config_before.rc != 0
              or customer_agent_mounted_config_before.stdout.split()[0] != customer_agent_desired_config_hash.stdout.split()[0]
-             or customer_agent_before.stdout.split('|')[-1] != customer_agent_desired_compose_hash.stdout }}
+             or customer_agent_before.stdout.split('|')[-1] != customer_agent_desired_compose_hash_value }}
 
     - name: Mark Agent configuration prepared in its independent journal
       ansible.builtin.command:
@@ -561,7 +572,7 @@
     - name: Require the live Agent image, configured bind mounts and Compose hash
       ansible.builtin.assert:
         that:
-          - customer_agent_after.stdout.split('|')[2] == customer_agent_desired_compose_hash.stdout
+          - customer_agent_after.stdout.split('|')[2] == customer_agent_desired_compose_hash_value
           - customer_agent_after.stdout.split('|')[3] == customer_agent_image.imageId
         fail_msg: "Running Customer Agent does not match its pinned image or effective Compose configuration."
 
