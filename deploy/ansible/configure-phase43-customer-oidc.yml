@@ -88,6 +88,7 @@
         - { key: STREAMING_OIDC_ISSUER_URI, value: "{{ customer_public_origin }}/realms/streaming" }
         - { key: STREAMING_OIDC_REDIRECT_URI, value: "{{ customer_public_origin }}/" }
         - { key: BROADCAST_PLAYER_ORIGIN, value: "{{ customer_public_origin }}" }
+        - { key: STREAMING_PUBLIC_PLAYER_ORIGIN, value: "{{ customer_public_origin }}" }
 
     - name: Validate the existing Compose configuration after OIDC-only edits
       ansible.builtin.command:
