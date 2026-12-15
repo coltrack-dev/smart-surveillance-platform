@@ -573,7 +573,7 @@
       ansible.builtin.assert:
         that:
           - customer_agent_after.stdout.split('|')[2] == customer_agent_desired_compose_hash_value
-          - customer_agent_after.stdout.split('|')[3] == customer_agent_image.imageId
+          - customer_agent_after.stdout.split('|')[3] == (customer_agent_release.images | selectattr('name', 'equalto', 'gateway-agent') | first).imageId
         fail_msg: "Running Customer Agent does not match its pinned image or effective Compose configuration."
 
     - name: Require the running Agent to mount the configured customer credentials
