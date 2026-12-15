@@ -1,0 +1,153 @@
+---
+- name: Verify controller release checksums before remote image use
+  ansible.builtin.command:
+    argv: [sha256sum, --check, SHA256SUMS]
+    chdir: "{{ gateway_release_manifest | dirname }}"
+  delegate_to: localhost
+  become: false
+  changed_when: false
+
+- name: Verify transferred release metadata checksums on the VPS
+  ansible.builtin.command:
+    argv: [sha256sum, --check, SHA256SUMS]
+    chdir: "{{ required_gateway_remote_release_manifest | dirname }}"
+  changed_when: false
+
+- name: Pin the transferred manifest to its controller-verified checksum
+  ansible.builtin.command:
+    argv: [sha256sum, "{{ required_gateway_remote_release_manifest }}"]
+  register: gateway_public_remote_manifest_checksum
+  changed_when: false
+
+- name: Require the exact transferred release manifest
+  ansible.builtin.assert:
+    that:
+      - required_gateway_remote_release_manifest_sha256 is defined
+      - gateway_public_remote_manifest_checksum.stdout.split()[0] == required_gateway_remote_release_manifest_sha256
+    fail_msg: "The transferred manifest differs from the verified v4.2.6-demo.1 candidate."
+
+- name: Verify the transferred image archive exists before any possible load
+  ansible.builtin.stat:
+    path: "{{ required_gateway_image_archive }}"
+  register: gateway_public_image_archive_stat
+
+- name: Require the expected bounded image archive
+  ansible.builtin.assert:
+    that:
+      - gateway_public_image_archive_stat.stat.exists
+      - gateway_public_image_archive_stat.stat.isreg
+      - gateway_public_image_archive_stat.stat.size <= 2147483648
+      - required_gateway_image_archive_sha256 is match('^[0-9a-f]{64}$')
+    fail_msg: "The transferred image archive is missing, too large, or lacks its pinned SHA-256."
+
+- name: Verify the complete transferred image archive SHA-256 before use
+  ansible.builtin.command:
+    argv: [sha256sum, "{{ required_gateway_image_archive }}"]
+  register: gateway_public_image_archive_checksum
+  changed_when: false
+
+- name: Require the image archive checksum recorded in the public inventory
+  ansible.builtin.assert:
+    that: gateway_public_image_archive_checksum.stdout.split()[0] == required_gateway_image_archive_sha256
+    fail_msg: "The transferred image archive checksum differs from the verified release bundle."
+
+- name: Resolve the exact tags used only to locate archive-loaded images
+  ansible.builtin.set_fact:
+    gateway_public_image_reference_checks:
+      - name: external-gateway
+        reference: "{{ (gateway_release.images | selectattr('name', 'equalto', 'external-gateway') | first).reference }}"
+      - name: gateway-admin
+        reference: "{{ (gateway_release.images | selectattr('name', 'equalto', 'gateway-admin') | first).reference }}"
+      - name: external-edge
+        reference: "{{ (gateway_release.thirdPartyImages | selectattr('name', 'equalto', 'external-edge') | first).tag }}"
+
+- name: Check whether each exact release image is already present by archive reference
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ item.reference }}"]
+  loop: "{{ gateway_public_image_reference_checks }}"
+  register: gateway_public_loaded_image_checks
+  changed_when: false
+  failed_when: false
+
+- name: Record only missing archive tags for the conditional load decision
+  ansible.builtin.set_fact:
+    gateway_public_missing_image_references: "{{ gateway_public_loaded_image_checks.results | selectattr('rc', 'ne', 0) | map(attribute='item.reference') | list }}"
+
+- name: Check Docker filesystem capacity only if an image must be loaded
+  ansible.builtin.command:
+    argv: [df, -B1, --output=avail, /var/lib/docker]
+  register: gateway_public_docker_disk_available
+  changed_when: false
+  when: gateway_public_missing_image_references | length > 0
+
+- name: Require at least 512 MiB free before loading the three-image bundle
+  ansible.builtin.assert:
+    that: (gateway_public_docker_disk_available.stdout_lines[-1] | trim | int) >= 536870912
+    fail_msg: "Less than 512 MiB is free on the Docker filesystem; refusing image load."
+  when: gateway_public_missing_image_references | length > 0
+
+- name: Load only the checksum-verified release archive when any required tag is absent
+  ansible.builtin.command:
+    argv: [docker, load, --input, "{{ required_gateway_image_archive }}"]
+  register: gateway_public_image_load
+  changed_when: true
+  when: gateway_public_missing_image_references | length > 0
+
+- name: Recheck all release image references after any conditional archive load
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ item.reference }}"]
+  loop: "{{ gateway_public_image_reference_checks }}"
+  register: gateway_public_loaded_image_checks_after_load
+  changed_when: false
+
+- name: Require all three release images to be present before runtime changes
+  ansible.builtin.assert:
+    that:
+      - gateway_public_loaded_image_checks_after_load.results | length == 3
+      - gateway_public_loaded_image_checks_after_load.results | selectattr('rc', 'ne', 0) | list | length == 0
+    fail_msg: "One or more verified External Gateway release images are absent from Docker."
+
+- name: Install the portable image verifier for local Docker image-store semantics
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../scripts/verify-portable-image-identity.py"
+    dest: /tmp/verify-portable-image-identity.py
+    mode: "0700"
+
+- name: Verify pinned release descriptors against archive and loaded Docker config identities
+  ansible.builtin.command:
+    argv:
+      - python3
+      - /tmp/verify-portable-image-identity.py
+      - --manifest
+      - "{{ required_gateway_remote_release_manifest }}"
+      - --archive
+      - "{{ required_gateway_image_archive }}"
+      - --archive-sha256
+      - "{{ required_gateway_image_archive_sha256 }}"
+      - --scope
+      - external-gateway
+  register: gateway_portable_image_verification
+  changed_when: false
+
+- name: Parse the portable verifier's cryptographically verified image identities
+  ansible.builtin.set_fact:
+    gateway_verified_image_set: "{{ gateway_portable_image_verification.stdout | from_json }}"
+
+- name: Require the pinned registry/index digests and linux/amd64 mappings
+  ansible.builtin.assert:
+    that:
+      - gateway_verified_image_set.result == 'PASS'
+      - gateway_verified_image_set.scope == 'external-gateway'
+      - gateway_verified_image_set.images | length == 3
+      - "(gateway_verified_image_set.images | selectattr('name', 'equalto', 'external-edge') | first).archiveImageDigest == ((gateway_release.thirdPartyImages | selectattr('name', 'equalto', 'external-edge') | first).imageId)"
+      - "(gateway_verified_image_set.images | selectattr('name', 'equalto', 'external-edge') | first).platform == 'linux/amd64'"
+      - "(gateway_verified_image_set.images | selectattr('name', 'equalto', 'external-gateway') | first).archiveImageDigest == ((gateway_release.images | selectattr('name', 'equalto', 'external-gateway') | first).imageId)"
+      - "(gateway_verified_image_set.images | selectattr('name', 'equalto', 'gateway-admin') | first).archiveImageDigest == ((gateway_release.images | selectattr('name', 'equalto', 'gateway-admin') | first).imageId)"
+    fail_msg: "Portable image verification did not bind all three runtime images to the accepted release manifest."
+
+- name: Pin public runtime image references to the verified local config digests
+  ansible.builtin.set_fact:
+    gateway_runtime_image: "{{ (gateway_verified_image_set.images | selectattr('name', 'equalto', 'external-gateway') | first).dockerImageId }}"
+    gateway_admin_runtime_image: "{{ (gateway_verified_image_set.images | selectattr('name', 'equalto', 'gateway-admin') | first).dockerImageId }}"
+    gateway_edge_runtime_image: "{{ (gateway_verified_image_set.images | selectattr('name', 'equalto', 'external-edge') | first).dockerImageId }}"
+    gateway_images_preverified: true

@@ -1,0 +1,61 @@
+all:
+  vars:
+    required_gateway_inventory_host: public-gateway
+    required_customer_agent_inventory_host: imac-staging
+    required_gateway_smoke_verify_inventory_host: phase43-no-smoke-fixture
+  children:
+    external_gateway_server:
+      hosts:
+        public-gateway:
+          ansible_host: letcode.ru
+          ansible_user: tatarino
+          ansible_ssh_private_key_file: ~/.ssh/gateway-deploy
+          ansible_become: true
+          ansible_python_interpreter: /usr/bin/python3
+          gateway_public_profile: true
+          required_gateway_project_name: phase43-public-gateway
+          required_gateway_install_root: /home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1
+          gateway_edge_bind_address: 127.0.0.1
+          gateway_edge_host_port: 8443
+          gateway_browser_hostname: video.tatarinovlabs.com
+          gateway_edge_private_hostname: gateway.tatarinovlabs.com
+          gateway_browser_routes_enabled: true
+          gateway_installation_uuid: 57bae43a-4974-4914-9b9a-87d99bcb8c6b
+          required_gateway_installation_uuid: 57bae43a-4974-4914-9b9a-87d99bcb8c6b
+          gateway_tenant_uuid: 776a1197-d333-4a5a-bcbd-2fb7463b1406
+          required_gateway_active_agent_release_version: v4.2.6-demo.1
+          required_gateway_remote_release_manifest: /tmp/phase43-v426-demo1/release-manifest.json
+          required_gateway_remote_release_manifest_sha256: 4843cb4598290d4ec1cfdff891c55771ffbe1c952565446b15f303beaf8f312b
+          required_gateway_image_archive: /tmp/phase43-v426-demo1/phase43-gateway-v4.2.6-demo.1-images.tar
+          required_gateway_image_archive_sha256: 66375118005c0491299b6d2ee6df015b359efb5ff4f74e20387acc110b000412
+    streaming_demo:
+      hosts:
+        imac-staging:
+          ansible_host: imac-staging
+          ansible_user: tatarino
+          ansible_python_interpreter: /usr/bin/python3
+          streaming_demo_dedicated_host: true
+          required_streaming_project_name: phase426b-imac18-2
+          required_streaming_install_root: /opt/smart-surveillance/streaming-v4.2.6-demo.1
+          required_streaming_local_repo_path: /home/tatarino/.local/share/smart-surveillance/phase426b-release-source
+          required_streaming_bundle_directory_remote: /var/tmp/phase426b-v4.2.6-demo.1-bundle
+          required_streaming_local_state_owner: tatarino
+          required_streaming_local_state_group: tatarino
+          required_customer_project_root: /opt/smart-surveillance/streaming-v4.2.6-demo.1
+          required_customer_browser_hostname: browser.phase426b.test
+          required_customer_browser_hostnames:
+            - browser.phase426b.test
+            - video.tatarinovlabs.com
+          required_customer_public_browser_hostname: video.tatarinovlabs.com
+          required_customer_browser_ca_file: /opt/smart-surveillance/streaming-v4.2.6-demo.1/operator/browser-ca/ca.crt
+          required_customer_ingress_image: nginx@sha256:30f1c0d78e0ad60901648be663a710bdadf19e4c10ac6782c235200619158284
+          required_gateway_agent_tls_hostname: gateway.tatarinovlabs.com
+          required_gateway_installation_uuid: 57bae43a-4974-4914-9b9a-87d99bcb8c6b
+          required_gateway_tenant_uuid: 776a1197-d333-4a5a-bcbd-2fb7463b1406
+          required_gateway_edge_private_address: ""
+          required_gateway_edge_public_address: 159.223.220.151
+          required_gateway_active_release_version: v4.2.6-demo.1
+          required_gateway_customer_upstream: 172.28.221.10:8080
+          required_gateway_inventory_host: public-gateway
+          required_gateway_project_name: phase43-public-gateway
+          required_customer_agent_cert_dir: /home/tatarino/.local/share/smart-surveillance/gateway-agent-public/v4.2.6-demo.1/credentials/credential-v2

@@ -4,8 +4,8 @@
   gather_facts: true
   vars:
     gateway_release_manifest: "{{ required_gateway_release_manifest | default(playbook_dir + '/../../release-artifacts/v4.2.6-demo.1/release-manifest.json') }}"
-    gateway_project_name: phase426b-vmware-gateway
-    gateway_install_root: /home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1
+    gateway_project_name: "{{ required_gateway_project_name | default('phase426b-vmware-gateway') }}"
+    gateway_install_root: "{{ required_gateway_install_root | default('/home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1') }}"
     gateway_runtime_uid: 10001
     gateway_runtime_gid: 10001
     gateway_installation_uuid_file: "{{ gateway_install_root }}/operator/installation.uuid"
@@ -13,16 +13,18 @@
     gateway_agent_compatibility_contract_file: "{{ required_gateway_agent_compatibility_contract | default(playbook_dir + '/../release-compatibility/phase426b-staging.json') }}"
     gateway_state_root: "{{ gateway_install_root }}/operator/release-state/external-gateway"
     gateway_release_lifecycle_tool: "{{ gateway_install_root }}/operator/release-lifecycle.py"
+    gateway_compose_file: "{{ gateway_install_root }}/runtime/compose.yml"
     gateway_rollback_review_file: "{{ required_release_lifecycle_rollback_review_file | default('') }}"
+    gateway_defer_end_to_end_acceptance: "{{ required_gateway_defer_end_to_end_acceptance | default(false) | bool }}"
   tasks:
-    - name: Require explicit deployment inputs and private-only bind address
+    - name: Require explicit deployment inputs and a loopback or private Edge bind
       ansible.builtin.assert:
         that:
           - gateway_tenant_uuid is defined
-          - gateway_edge_bind_address == '192.168.50.39'
+          - gateway_edge_bind_address is match('^(127\\.0\\.0\\.1|192\\.168\\.[0-9]+\\.[0-9]+)$')
           - gateway_edge_private_hostname is defined
           - gateway_browser_hostname is defined
-          - gateway_project_name == 'phase426b-vmware-gateway'
+          - gateway_project_name is match('^[a-z0-9][a-z0-9_-]{0,62}$')
           - ansible_facts.architecture in ['x86_64', 'amd64']
         fail_msg: "Provide the protected tenant UUID and exact private staging inputs."
 
@@ -47,6 +49,28 @@
       delegate_to: localhost
       become: false
       changed_when: false
+
+    - name: Recheck the immutable release manifest and environment files on the VPS
+      ansible.builtin.command:
+        argv: [sha256sum, --check, SHA256SUMS]
+        chdir: "{{ required_gateway_remote_release_manifest | dirname }}"
+      changed_when: false
+      when: required_gateway_remote_release_manifest is defined
+
+    - name: Pin the remotely transferred release manifest to the controller-verified checksum
+      ansible.builtin.command:
+        argv: [sha256sum, "{{ required_gateway_remote_release_manifest }}"]
+      register: gateway_remote_manifest_checksum
+      changed_when: false
+      when: required_gateway_remote_release_manifest is defined
+
+    - name: Reject a remote release manifest that differs from the verified candidate
+      ansible.builtin.assert:
+        that:
+          - required_gateway_remote_release_manifest_sha256 is defined
+          - gateway_remote_manifest_checksum.stdout.split()[0] == required_gateway_remote_release_manifest_sha256
+        fail_msg: "The VPS release manifest differs from the checksum verified on the controller."
+      when: required_gateway_remote_release_manifest is defined
 
     - name: Require explicit active Agent identity for this Gateway transition
       ansible.builtin.assert:
@@ -76,6 +100,19 @@
         gateway_admin_runtime_image: "{{ (gateway_release.images | selectattr('name', 'equalto', 'gateway-admin') | first).reference }}"
         gateway_edge_runtime_image: "{{ (gateway_release.thirdPartyImages | selectattr('name', 'equalto', 'external-edge') | first).registryDigests | first }}"
 
+    - name: Verify or load pinned public Gateway images before changing runtime configuration
+      ansible.builtin.include_tasks: tasks/verify-public-external-gateway-images.yml
+      when:
+        - required_gateway_image_archive is defined
+        - not (gateway_images_preverified | default(false) | bool)
+
+    - name: Use only the already verified local image config digests for the public runtime
+      ansible.builtin.set_fact:
+        gateway_runtime_image: "{{ (gateway_verified_image_set.images | selectattr('name', 'equalto', 'external-gateway') | first).dockerImageId }}"
+        gateway_admin_runtime_image: "{{ (gateway_verified_image_set.images | selectattr('name', 'equalto', 'gateway-admin') | first).dockerImageId }}"
+        gateway_edge_runtime_image: "{{ (gateway_verified_image_set.images | selectattr('name', 'equalto', 'external-edge') | first).dockerImageId }}"
+      when: required_gateway_image_archive is defined
+
     - name: Inspect target Gateway and Admin image identities before changing runtime configuration
       ansible.builtin.command:
         argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ item.reference }}"]
@@ -83,11 +120,12 @@
       register: gateway_target_image_checks
       changed_when: false
 
-    - name: Require exact target Gateway and Admin image IDs
+    - name: Require manifest image IDs for the established VMware profile
       ansible.builtin.assert:
         that: [item.stdout == item.item.imageId]
         fail_msg: "A selected target Gateway/Admin image is absent or mismatches the release manifest."
       loop: "{{ gateway_target_image_checks.results }}"
+      when: required_gateway_image_archive is not defined
 
     - name: Inspect target Edge image identity before changing runtime configuration
       ansible.builtin.command:
@@ -95,11 +133,20 @@
       register: gateway_target_edge_image_check
       changed_when: false
 
-    - name: Require exact target Edge image ID
+    - name: Require manifest image ID for the established VMware profile
       ansible.builtin.assert:
         that:
           - gateway_target_edge_image_check.stdout == (gateway_release.thirdPartyImages | selectattr('name', 'equalto', 'external-edge') | first).imageId
         fail_msg: "The selected Edge image is absent or mismatches the release manifest."
+      when: required_gateway_image_archive is not defined
+
+    - name: Require public Edge runtime image ID from the verified archive config digest
+      ansible.builtin.assert:
+        that:
+          - gateway_target_edge_image_check.stdout == gateway_edge_runtime_image
+          - gateway_target_edge_image_check.stdout == (gateway_verified_image_set.images | selectattr('name', 'equalto', 'external-edge') | first).dockerImageId
+        fail_msg: "The public Edge local image ID differs from the config digest verified against the pinned registry index."
+      when: required_gateway_image_archive is defined
 
     - name: Create protected External Gateway lifecycle state directory
       ansible.builtin.file:
@@ -225,6 +272,17 @@
         - { path: "{{ gateway_install_root }}/runtime", mode: "0711" }
         - { path: "{{ gateway_install_root }}/runtime/gateway-certs", mode: "0711" }
         - { path: "{{ gateway_install_root }}/runtime/browser-certs", mode: "0711" }
+
+    - name: Allow the pinned runtime UID to initialize private TLS material
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ gateway_runtime_uid }}"
+        group: "{{ gateway_runtime_gid }}"
+        mode: "0711"
+      loop:
+        - "{{ gateway_install_root }}/runtime/gateway-certs"
+        - "{{ gateway_install_root }}/runtime/browser-certs"
 
     - name: Check whether runtime config directory exists
       ansible.builtin.stat:
@@ -449,6 +507,50 @@
       changed_when: false
       no_log: true
 
+    - name: Require Certbot browser certificate material for the public profile
+      ansible.builtin.stat:
+        path: "{{ gateway_public_certificate_source | default('/etc/letsencrypt/live/video.tatarinovlabs.com/fullchain.pem') }}"
+      register: gateway_public_browser_certificate_source
+      become: true
+      when: gateway_public_profile | default(false) | bool
+
+    - name: Require Certbot browser private key for the public profile
+      ansible.builtin.stat:
+        path: "{{ gateway_public_key_source | default('/etc/letsencrypt/live/video.tatarinovlabs.com/privkey.pem') }}"
+      register: gateway_public_browser_key_source
+      become: true
+      when: gateway_public_profile | default(false) | bool
+
+    - name: Refuse public Gateway setup without a complete trusted browser certificate pair
+      ansible.builtin.assert:
+        that:
+          - gateway_public_browser_certificate_source.stat.exists
+          - gateway_public_browser_key_source.stat.exists
+      when: gateway_public_profile | default(false) | bool
+
+    - name: Copy Certbot browser certificate into the protected Edge runtime directory
+      ansible.builtin.copy:
+        src: "{{ gateway_public_certificate_source | default('/etc/letsencrypt/live/video.tatarinovlabs.com/fullchain.pem') }}"
+        dest: "{{ gateway_install_root }}/runtime/browser-certs/browser.crt"
+        remote_src: true
+        owner: "10001"
+        group: "10001"
+        mode: "0444"
+      become: true
+      when: gateway_public_profile | default(false) | bool
+
+    - name: Copy Certbot browser private key into the protected Edge runtime directory
+      ansible.builtin.copy:
+        src: "{{ gateway_public_key_source | default('/etc/letsencrypt/live/video.tatarinovlabs.com/privkey.pem') }}"
+        dest: "{{ gateway_install_root }}/runtime/browser-certs/browser.key"
+        remote_src: true
+        owner: "10001"
+        group: "10001"
+        mode: "0400"
+      become: true
+      no_log: true
+      when: gateway_public_profile | default(false) | bool
+
     - name: Check existing TLS materials
       ansible.builtin.stat:
         path: "{{ item.path }}"
@@ -464,8 +566,14 @@
         that:
           - gateway_tls_key_stats.results[0].stat.exists == gateway_tls_key_stats.results[1].stat.exists
           - gateway_tls_key_stats.results[2].stat.exists == gateway_tls_key_stats.results[3].stat.exists
-          - gateway_tls_key_stats.results[0].stat.exists == gateway_tls_key_stats.results[2].stat.exists
         fail_msg: "Partial Gateway/browser TLS pair state requires explicit operator recovery; installer will not rotate credentials."
+
+    - name: Preserve the VMware paired TLS initialization invariant
+      ansible.builtin.assert:
+        that:
+          - gateway_tls_key_stats.results[0].stat.exists == gateway_tls_key_stats.results[2].stat.exists
+        fail_msg: "Partial Gateway/browser TLS state requires explicit operator recovery; installer will not rotate credentials."
+      when: not (gateway_public_profile | default(false) | bool)
 
     - name: Generate separate Gateway server and browser TLS credentials once
       ansible.builtin.command:
@@ -497,13 +605,7 @@
           - "/certs/{{ item.name }}.key"
           - -out
           - "/certs/{{ item.name }}.crt"
-      loop:
-        - common_name: "{{ gateway_edge_private_hostname }}"
-          directory: gateway-certs
-          name: gateway
-        - common_name: "{{ gateway_browser_hostname }}"
-          directory: browser-certs
-          name: browser
+      loop: "{{ ([{'common_name': gateway_edge_private_hostname, 'directory': 'gateway-certs', 'name': 'gateway'}] + ([] if gateway_public_profile | default(false) | bool else [{'common_name': gateway_browser_hostname, 'directory': 'browser-certs', 'name': 'browser'}])) }}"
       when: not gateway_tls_key_stats.results[0].stat.exists
       no_log: true
 
@@ -835,11 +937,20 @@
         content: |
           EXTERNAL_EDGE_IMAGE={{ gateway_edge_runtime_image }}
           EDGE_BIND_ADDRESS={{ gateway_edge_bind_address }}
+          EDGE_HOST_PORT={{ gateway_edge_host_port }}
           EXTERNAL_EDGE_CONFIG={{ gateway_install_root }}/runtime/config/nginx.conf
-          BROWSER_CERT_DIR={{ gateway_install_root }}/runtime/browser-certs
+          BROWSER_CERT_DIR={{ gateway_browser_cert_directory | default(gateway_install_root + '/runtime/browser-certs') }}
           EXTERNAL_GATEWAY_IMAGE={{ gateway_runtime_image }}
           GATEWAY_CONFIG={{ gateway_install_root }}/runtime/config/gateway.conf
           GATEWAY_CERT_DIR={{ gateway_install_root }}/runtime/gateway-certs
+
+    - name: Transfer the reviewed Compose definition to the remote runtime directory
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../external-gateway/compose.yml"
+        dest: "{{ gateway_compose_file }}"
+        owner: "{{ ansible_user_id }}"
+        group: "{{ ansible_user_gid }}"
+        mode: "0600"
 
     - name: Prepare runtime ownership while preserving installer write access to config directory
       ansible.builtin.command:
@@ -989,7 +1100,7 @@
           - --env-file
           - "{{ gateway_install_root }}/runtime/compose.env"
           - --file
-          - "{{ playbook_dir }}/../external-gateway/compose.yml"
+          - "{{ gateway_compose_file }}"
           - config
           - -q
       changed_when: false
@@ -1035,7 +1146,7 @@
           - --env-file
           - "{{ gateway_install_root }}/runtime/compose.env"
           - --file
-          - "{{ playbook_dir }}/../external-gateway/compose.yml"
+          - "{{ gateway_compose_file }}"
           - up
           - -d
           - --pull
@@ -1060,7 +1171,7 @@
           - --env-file
           - "{{ gateway_install_root }}/runtime/compose.env"
           - --file
-          - "{{ playbook_dir }}/../external-gateway/compose.yml"
+          - "{{ gateway_compose_file }}"
           - restart
           - gateway
       when: gateway_tls_leaf_changed | bool
@@ -1091,6 +1202,44 @@
           - gateway_runtime_identity.stdout_lines[0] is match('^10001:10001 true sha256:')
           - gateway_runtime_identity.stdout_lines[1] is match('^10001:10001 true sha256:')
 
+    - name: Capture Gateway CPU and memory use without a load test
+      ansible.builtin.command:
+        argv: [docker, stats, --no-stream, --format, "{{ '{{.Name}} cpu={{.CPUPerc}} memory={{.MemUsage}}' }}", "{{ gateway_project_name }}-gateway-1", "{{ gateway_project_name }}-edge-1"]
+      register: gateway_resource_stats
+      changed_when: false
+
+    - name: Capture post-start host memory and swap counters
+      ansible.builtin.command:
+        argv: [vmstat, -s]
+      register: gateway_host_memory_stats
+      changed_when: false
+
+    - name: Capture post-start free disk space
+      ansible.builtin.command:
+        argv: [df, -h, /, /var/lib/docker, "{{ gateway_install_root }}"]
+      register: gateway_host_disk_stats
+      changed_when: false
+
+    - name: Inspect current-boot kernel OOM events
+      ansible.builtin.command:
+        argv: [journalctl, -k, -b, --no-pager, -g, 'oom|out of memory|Killed process']
+      register: gateway_kernel_oom_events
+      changed_when: false
+      failed_when: false
+
+    - name: Report observed resource state without retaining application environment
+      ansible.builtin.debug:
+        msg:
+          containers: "{{ gateway_resource_stats.stdout_lines }}"
+          memoryAndSwapCounters: "{{ gateway_host_memory_stats.stdout }}"
+          disk: "{{ gateway_host_disk_stats.stdout }}"
+          currentBootOomEvents: "{{ gateway_kernel_oom_events.stdout | default('none') }}"
+
+    - name: Report that Gateway startup is incomplete pending Agent tunnel acceptance
+      ansible.builtin.debug:
+        msg: "Gateway and Edge are running, but this release remains unaccepted. Re-run after Agent tunnel validation to complete the existing lifecycle gates."
+      when: gateway_defer_end_to_end_acceptance | bool
+
     - name: Verify strict-TLS external frontend and tunnel request from iMac
       ansible.builtin.command:
         argv:
@@ -1113,13 +1262,35 @@
       retries: 12
       delay: 5
       until: gateway_external_tls_acceptance.stdout == '200'
+      when: not (gateway_public_profile | default(false) | bool) and not (gateway_defer_end_to_end_acceptance | bool)
+
+    - name: Verify public strict-TLS browser endpoint through host Nginx SNI routing
+      ansible.builtin.command:
+        argv:
+          - curl
+          - --fail
+          - --silent
+          - --show-error
+          - --output
+          - /dev/null
+          - --write-out
+          - "%{http_code}"
+          - "https://{{ gateway_browser_hostname }}/"
+      delegate_to: localhost
+      become: false
+      register: gateway_public_tls_acceptance
+      changed_when: false
+      retries: 12
+      delay: 5
+      until: gateway_public_tls_acceptance.stdout == '200'
+      when: gateway_public_profile | default(false) | bool and not (gateway_defer_end_to_end_acceptance | bool)
 
     - name: Mark External Gateway acceptance complete
       ansible.builtin.command:
         argv: [python3, "{{ gateway_release_lifecycle_tool }}", advance, --state-root, "{{ gateway_state_root | dirname }}", --scope, external-gateway, --phase, accepted]
       register: gateway_phase_accepted
       changed_when: "(gateway_phase_accepted.stdout | from_json).result == 'UPDATED'"
-      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result in ['STARTED', 'RECOVERY', 'RECOVERY_RESTORE']
+      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result in ['STARTED', 'RECOVERY', 'RECOVERY_RESTORE'] and not (gateway_defer_end_to_end_acceptance | bool)
 
     - name: Commit Gateway release after Nginx, listener, TLS and tunnel route gates pass
       ansible.builtin.command:
@@ -1139,21 +1310,21 @@
           - strict_tls_external_http_200_through_agent_tunnel
       register: gateway_lifecycle_commit
       changed_when: "(gateway_lifecycle_commit.stdout | from_json).result == 'COMMITTED'"
-      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result in ['STARTED', 'RECOVERY']
+      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result in ['STARTED', 'RECOVERY'] and not (gateway_defer_end_to_end_acceptance | bool)
 
     - name: Commit an accepted previous Gateway release and retain recovery diagnostics
       ansible.builtin.command:
         argv: [python3, "{{ gateway_release_lifecycle_tool }}", recovery-commit, --state-root, "{{ gateway_state_root | dirname }}", --scope, external-gateway, --accept, nginx_configuration_valid, --accept, private_listener_ready, --accept, strict_tls_external_http_200_through_agent_tunnel]
       register: gateway_recovery_commit
       changed_when: "(gateway_recovery_commit.stdout | from_json).result == 'RECOVERED'"
-      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result == 'RECOVERY_RESTORE'
+      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result == 'RECOVERY_RESTORE' and not (gateway_defer_end_to_end_acceptance | bool)
 
     - name: Acknowledge completed Gateway recovery only after acceptance passed
       ansible.builtin.command:
         argv: [python3, "{{ gateway_release_lifecycle_tool }}", ack-recovery, --state-root, "{{ gateway_state_root | dirname }}", --scope, external-gateway]
       register: gateway_recovery_ack
       changed_when: "(gateway_recovery_ack.stdout | from_json).result == 'ACKNOWLEDGED'"
-      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result == 'RECOVERY_RESTORE'
+      when: gateway_lifecycle_begin is defined and (gateway_lifecycle_begin.stdout | from_json).result == 'RECOVERY_RESTORE' and not (gateway_defer_end_to_end_acceptance | bool)
 
     - name: Adopt the already accepted Gateway release on first lifecycle-managed run
       ansible.builtin.command:
@@ -1175,4 +1346,4 @@
           - strict_tls_external_http_200_through_agent_tunnel
       register: gateway_lifecycle_adopt
       changed_when: "(gateway_lifecycle_adopt.stdout | from_json).result == 'ADOPTED'"
-      when: not gateway_lifecycle_stats.results[0].stat.exists
+      when: not gateway_lifecycle_stats.results[0].stat.exists and not (gateway_defer_end_to_end_acceptance | bool)

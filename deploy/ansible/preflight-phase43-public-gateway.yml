@@ -1,0 +1,160 @@
+---
+- name: Collect privileged, read-only public Gateway host checks
+  hosts: external_gateway_server
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Validate the current host Nginx configuration without changing it
+      ansible.builtin.command:
+        argv: [nginx, -t]
+      register: phase43_nginx_config_test
+      changed_when: false
+      failed_when: false
+
+    - name: Record Nginx build modules for SNI stream compatibility
+      ansible.builtin.command:
+        argv: [nginx, -V]
+      register: phase43_nginx_build
+      changed_when: false
+      failed_when: false
+
+    - name: Inspect active Nginx configuration privately for module and virtual-host directives
+      ansible.builtin.command:
+        argv: [nginx, -T]
+      register: phase43_nginx_dump
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Extract only safe Nginx routing and certificate metadata
+      ansible.builtin.set_fact:
+        phase43_nginx_safe_directives: "{{ (phase43_nginx_dump.stdout + '\n' + phase43_nginx_dump.stderr) | regex_findall('(?m)^\\s*(?:load_module\\s+[^;]+;|include\\s+[^;]+;|stream\\s*\\{|listen\\s+[^;]+;|server_name\\s+[^;]+;|ssl_certificate(?:_key)?\\s+[^;]+;|ssl_preread\\s+[^;]+;)') }}"
+
+    - name: Check Certbot availability
+      ansible.builtin.command:
+        argv: [certbot, --version]
+      register: phase43_certbot_version
+      changed_when: false
+      failed_when: false
+
+    - name: Inspect existing public certificate metadata
+      ansible.builtin.command:
+        argv: [certbot, certificates]
+      register: phase43_existing_certificates
+      changed_when: false
+      failed_when: false
+
+    - name: Inspect effective UFW status
+      ansible.builtin.command:
+        argv: [ufw, status, verbose]
+      register: phase43_ufw
+      changed_when: false
+      failed_when: false
+
+    - name: Inspect IPv4 firewall rules including Docker chains
+      ansible.builtin.command:
+        argv: [iptables-save]
+      register: phase43_iptables
+      changed_when: false
+      failed_when: false
+
+    - name: Inspect IPv6 firewall rules including Docker chains
+      ansible.builtin.command:
+        argv: [ip6tables-save]
+      register: phase43_ip6tables
+      changed_when: false
+      failed_when: false
+
+    - name: Inspect active TCP listeners
+      ansible.builtin.command:
+        argv: [ss, -lntup]
+      register: phase43_listeners
+      changed_when: false
+      failed_when: false
+
+    - name: Record Docker Engine and Compose versions
+      ansible.builtin.command:
+        argv: [docker, version, --format, "{{ '{{.Server.Version}}' }}"]
+      register: phase43_docker_version
+      changed_when: false
+      failed_when: false
+
+    - name: Record Docker storage backend and cgroup configuration
+      ansible.builtin.command:
+        argv: [docker, info, --format, "{{ '{{.Driver}} {{.CgroupVersion}} {{.MemTotal}}' }}"]
+      register: phase43_docker_info
+      changed_when: false
+      failed_when: false
+
+    - name: Verify Docker Compose is available
+      ansible.builtin.command:
+        argv: [docker, compose, version, --short]
+      register: phase43_compose_version
+      changed_when: false
+      failed_when: false
+
+    - name: Capture available memory without exposing process environments
+      ansible.builtin.command:
+        argv: [free, -b]
+      register: phase43_memory
+      changed_when: false
+      failed_when: false
+
+    - name: Capture cumulative memory and swap counters before deployment
+      ansible.builtin.command:
+        argv: [vmstat, -s]
+      register: phase43_vmstat
+      changed_when: false
+      failed_when: false
+
+    - name: Capture filesystem free space for Docker and deployment paths
+      ansible.builtin.command:
+        argv: [df, -B1, /, /var/lib/docker, /home/tatarino]
+      register: phase43_disk
+      changed_when: false
+      failed_when: false
+
+    - name: List current container names and states only
+      ansible.builtin.command:
+        argv: [docker, ps, --all, --format, "{{ '{{.Names}} {{.State}}' }}"]
+      register: phase43_containers
+      changed_when: false
+      failed_when: false
+
+    - name: Report sanitized preflight summary
+      ansible.builtin.debug:
+        msg:
+          returnCodes:
+            nginxTest: "{{ phase43_nginx_config_test.rc }}"
+            nginxBuild: "{{ phase43_nginx_build.rc }}"
+            nginxDump: "{{ phase43_nginx_dump.rc }}"
+            certbot: "{{ phase43_certbot_version.rc }}"
+            certificates: "{{ phase43_existing_certificates.rc }}"
+            ufw: "{{ phase43_ufw.rc }}"
+            docker: "{{ phase43_docker_version.rc }}"
+            compose: "{{ phase43_compose_version.rc }}"
+          nginxTest: "{{ phase43_nginx_config_test.stderr | default(phase43_nginx_config_test.stdout) }}"
+          nginxBuild: "{{ phase43_nginx_build.stderr | default(phase43_nginx_build.stdout) }}"
+          nginxRoutingAndCertificateDirectives: "{{ phase43_nginx_safe_directives }}"
+          certbot: "{{ phase43_certbot_version.stdout }}"
+          certificates: "{{ phase43_existing_certificates.stdout }}"
+          ufw: "{{ phase43_ufw.stdout }}"
+          listeners: "{{ phase43_listeners.stdout }}"
+          docker: "{{ phase43_docker_version.stdout }}"
+          dockerInfo: "{{ phase43_docker_info.stdout }}"
+          compose: "{{ phase43_compose_version.stdout }}"
+          memory: "{{ phase43_memory.stdout }}"
+          memoryAndSwapCounters: "{{ phase43_vmstat.stdout }}"
+          disk: "{{ phase43_disk.stdout }}"
+          containers: "{{ phase43_containers.stdout }}"
+          ipv4Firewall: "{{ phase43_iptables.stdout }}"
+          ipv6Firewall: "{{ phase43_ip6tables.stdout | default('unavailable') }}"
+
+    - name: Require Nginx and Docker prerequisites after reporting all privileged observations
+      ansible.builtin.assert:
+        that:
+          - phase43_nginx_config_test.rc == 0
+          - phase43_nginx_build.rc == 0
+          - phase43_docker_version.rc == 0
+          - phase43_compose_version.rc == 0
+        fail_msg: "One or more required host prerequisites failed; review the preflight summary before applying changes."

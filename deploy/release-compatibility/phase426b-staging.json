@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "acceptedPairs": [
+    {
+      "gateway": "v4.2.6-demo.1",
+      "agent": "v4.2.6-demo.1"
+    }
+  ],
+  "evidence": [
+    "docs/PHASE_4_2B_6C2A_REPORT.md",
+    "docs/PHASE_4_2B_6C2B_REPORT.md"
+  ]
+}

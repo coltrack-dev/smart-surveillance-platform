@@ -1,0 +1,31 @@
+services:
+  gateway-agent:
+    image: ${GATEWAY_AGENT_IMAGE:-surveillance/gateway-agent:0.1.0}
+    pull_policy: never
+    user: "10001:10001"
+    command: [/run/config/agent.conf]
+    volumes:
+      - ${GATEWAY_AGENT_CONFIG:?Set rendered Agent config}:/run/config/agent.conf:ro
+      - ${GATEWAY_AGENT_CERT_DIR:?Set Agent certificate directory}:/run/certs:ro
+    networks: [gateway-egress, local-ingress]
+{% if required_gateway_edge_private_address | default('') | length > 0 %}
+    extra_hosts:
+      - "${GATEWAY_AGENT_HOSTNAME:?Set Gateway Agent hostname}:${GATEWAY_EDGE_PRIVATE_ADDRESS:?Set the private VMware Edge address}"
+{% endif %}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=8m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging:
+      driver: local
+      options: {max-size: 10m, max-file: "5"}
+
+networks:
+  gateway-egress:
+    external: true
+    name: ${GATEWAY_EGRESS_NETWORK:-gateway-egress}
+  local-ingress:
+    external: true
+    name: ${LOCAL_INGRESS_NETWORK:-local-ingress}

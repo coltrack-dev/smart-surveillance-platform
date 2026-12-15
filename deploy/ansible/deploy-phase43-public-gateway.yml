@@ -1,0 +1,691 @@
+---
+- name: Verify and load pinned Gateway images before changing public host configuration
+  hosts: external_gateway_server
+  become: true
+  gather_facts: true
+  vars:
+    gateway_release_manifest: "{{ required_gateway_release_manifest | default(playbook_dir + '/../../release-artifacts/v4.2.6-demo.1/release-manifest.json') }}"
+  tasks:
+    - name: Load the selected release manifest on the controller
+      ansible.builtin.set_fact:
+        gateway_release: "{{ lookup('ansible.builtin.file', gateway_release_manifest) | from_json }}"
+
+    - name: Require the selected public release platform and required image records
+      ansible.builtin.assert:
+        that:
+          - gateway_release.releaseVersion == 'v4.2.6-demo.1'
+          - gateway_release.platform == 'linux/amd64'
+          - gateway_release.images | selectattr('name', 'equalto', 'external-gateway') | list | length == 1
+          - gateway_release.images | selectattr('name', 'equalto', 'gateway-admin') | list | length == 1
+          - gateway_release.thirdPartyImages | selectattr('name', 'equalto', 'external-edge') | list | length == 1
+        fail_msg: "The public Gateway preflight does not contain the selected complete linux/amd64 release."
+
+    - name: Verify or load all pinned public Gateway images before host integration
+      ansible.builtin.include_tasks: tasks/verify-public-external-gateway-images.yml
+
+- name: Prepare existing host Nginx and issue the browser certificate
+  hosts: external_gateway_server
+  become: true
+  gather_facts: true
+  vars:
+    phase43_expected_ipv4: 159.223.220.151
+    phase43_browser_hostname: video.tatarinovlabs.com
+    phase43_tunnel_hostname: gateway.tatarinovlabs.com
+    phase43_acme_root: /var/www/letsencrypt
+    phase43_backup_dir: "/etc/nginx/phase43-backups/{{ ansible_date_time.iso8601_basic_short }}"
+    phase43_module_path: /usr/lib/nginx/modules/ngx_stream_module.so
+    phase43_module_conf: /etc/nginx/modules-enabled/phase43-stream.conf
+    phase43_stream_package: libnginx-mod-stream
+    phase43_main_conf: /etc/nginx/nginx.conf
+    phase43_acme_conf: /etc/nginx/conf.d/phase43-gateway-acme.conf
+    phase43_stream_dir: /etc/nginx/stream-enabled
+    phase43_stream_conf: /etc/nginx/stream-enabled/phase43-public-gateway.conf
+  tasks:
+    - name: Confirm both public names resolve to the assigned VPS IPv4 address
+      ansible.builtin.command:
+        argv: [getent, ahostsv4, "{{ item }}"]
+      loop:
+        - "{{ phase43_browser_hostname }}"
+        - "{{ phase43_tunnel_hostname }}"
+      register: phase43_dns_results
+      changed_when: false
+
+    - name: Require the expected public DNS address before issuing a certificate
+      ansible.builtin.assert:
+        that: "phase43_expected_ipv4 in item.stdout"
+        fail_msg: "{{ item.item }} does not resolve to {{ phase43_expected_ipv4 }}."
+      loop: "{{ phase43_dns_results.results }}"
+
+    - name: Revalidate the current Nginx configuration
+      ansible.builtin.command:
+        argv: [nginx, -t]
+      changed_when: false
+
+    - name: Check whether the exact stream module package is already installed
+      ansible.builtin.command:
+        argv: [dpkg-query, -W, '-f=${Status}', "{{ phase43_stream_package }}"]
+      register: phase43_stream_package_status
+      changed_when: false
+      failed_when: false
+
+    - name: Record the package installation state for idempotent retries
+      ansible.builtin.set_fact:
+        phase43_stream_package_installed: "{{ 'install ok installed' in phase43_stream_package_status.stdout }}"
+
+    - name: Read the exact installed Nginx package version
+      ansible.builtin.command:
+        argv: [dpkg-query, -W, '-f=${Version}', nginx]
+      register: phase43_nginx_package_version
+      changed_when: false
+
+    - name: Check the matching stream module candidate without updating package indexes
+      ansible.builtin.command:
+        argv: [apt-cache, policy, "{{ phase43_stream_package }}"]
+      register: phase43_stream_package_policy
+      changed_when: false
+      when: not (phase43_stream_package_installed | bool)
+
+    - name: Require an ABI-matched module package and prohibit an Nginx package upgrade
+      ansible.builtin.assert:
+        that:
+          - "(phase43_stream_package_policy.stdout | regex_findall('(?m)^\\s+Candidate:\\s+(\\S+)') | first | default('')) == phase43_nginx_package_version.stdout"
+        fail_msg: "No stream-module candidate exactly matches installed Nginx {{ phase43_nginx_package_version.stdout }}. No package was changed."
+      when: not (phase43_stream_package_installed | bool)
+
+    - name: Simulate installing only the ABI-matched stream module
+      ansible.builtin.command:
+        argv:
+          - apt-get
+          - -s
+          - --no-install-recommends
+          - install
+          - "{{ phase43_stream_package }}={{ phase43_nginx_package_version.stdout }}"
+      register: phase43_stream_package_simulation
+      changed_when: false
+      when: not (phase43_stream_package_installed | bool)
+
+    - name: Require the package transaction to add only the stream module
+      ansible.builtin.assert:
+        that:
+          - phase43_stream_package_simulation.rc == 0
+          - "(phase43_stream_package_simulation.stdout | regex_findall('(?m)^(?:Inst|Remv|Conf)\\s+(\\S+)') | unique | list) == [phase43_stream_package]"
+        fail_msg: "The simulated apt transaction changes packages besides the stream module; no package will be installed."
+      when: not (phase43_stream_package_installed | bool)
+
+    - name: Locate the existing LetCode TLS virtual host
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        grep -RIlF --include='*' -- 'server_name letcode.ru www.letcode.ru;' /etc/nginx/sites-enabled
+      args:
+        executable: /bin/bash
+      register: phase43_letcode_site_link
+      changed_when: false
+
+    - name: Resolve the existing LetCode virtual-host file
+      ansible.builtin.command:
+        argv: [readlink, -f, "{{ phase43_letcode_site_link.stdout_lines | first }}"]
+      register: phase43_letcode_site
+      changed_when: false
+
+    - name: Read only the existing LetCode virtual-host configuration
+      ansible.builtin.slurp:
+        src: "{{ phase43_letcode_site.stdout }}"
+      register: phase43_letcode_site_raw
+
+    - name: Verify the exact LetCode certificate and HTTPS listener remain present
+      ansible.builtin.assert:
+        that:
+          - phase43_letcode_site.stdout is match('^/etc/nginx/')
+          - "(phase43_letcode_site_raw.content | b64decode) is search('ssl_certificate /etc/letsencrypt/live/letcode\\.ru/fullchain\\.pem;')"
+          - "(phase43_letcode_site_raw.content | b64decode) is search('ssl_certificate_key /etc/letsencrypt/live/letcode\\.ru/privkey\\.pem;')"
+          - "((phase43_letcode_site_raw.content | b64decode) | regex_findall('(?m)^\\s*listen (?:443 ssl|127\\.0\\.0\\.1:9445 ssl);\\s*$') | length) == 1"
+        fail_msg: "The LetCode site does not match the reviewed preflight configuration; stop without changing it."
+
+    - name: Inspect only the deployment-owned Nginx paths
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ phase43_module_conf }}"
+        - "{{ phase43_acme_conf }}"
+      register: phase43_owned_nginx_paths
+
+    - name: Create protected backup directory before editing Nginx
+      ansible.builtin.file:
+        path: "{{ phase43_backup_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Back up the main Nginx file and exact LetCode virtual host
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ phase43_backup_dir }}/{{ item.name }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0600"
+      loop:
+        - { src: "{{ phase43_main_conf }}", name: nginx.conf }
+        - { src: "{{ phase43_letcode_site.stdout }}", name: letcode-vhost.conf }
+
+    - name: Back up deployment-owned Nginx files if this is a resumed attempt
+      ansible.builtin.copy:
+        src: "{{ item.item }}"
+        dest: "{{ phase43_backup_dir }}/{{ item.item | basename }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0600"
+      loop: "{{ phase43_owned_nginx_paths.results }}"
+      when: item.stat.exists
+
+    - name: Install only the ABI-matched stream module without recommendations or cache refresh
+      ansible.builtin.apt:
+        name: "{{ phase43_stream_package }}={{ phase43_nginx_package_version.stdout }}"
+        state: present
+        update_cache: false
+        install_recommends: false
+      register: phase43_stream_package_install
+
+    - name: Confirm the installed Nginx package version did not change
+      ansible.builtin.command:
+        argv: [dpkg-query, -W, '-f=${Version}', nginx]
+      register: phase43_nginx_package_version_after
+      changed_when: false
+
+    - name: Confirm the installed stream module matches the Nginx package version
+      ansible.builtin.command:
+        argv: [dpkg-query, -W, '-f=${Version}', "{{ phase43_stream_package }}"]
+      register: phase43_stream_module_package_version
+      changed_when: false
+
+    - name: Require the ABI-matched stream module package version
+      ansible.builtin.assert:
+        that: phase43_stream_module_package_version.stdout == phase43_nginx_package_version.stdout
+        fail_msg: "The installed stream module version does not match Nginx."
+
+    - name: Preserve the exact installed Nginx package version
+      ansible.builtin.assert:
+        that: phase43_nginx_package_version_after.stdout == phase43_nginx_package_version.stdout
+        fail_msg: "Installing the stream module changed the Nginx package version; stop before reloading Nginx."
+
+    - name: Confirm the dynamic stream module binary is present
+      ansible.builtin.stat:
+        path: "{{ phase43_module_path }}"
+      register: phase43_stream_module_binary
+
+    - name: Require the ABI-matched stream module binary
+      ansible.builtin.assert:
+        that: phase43_stream_module_binary.stat.exists and phase43_stream_module_binary.stat.isreg
+        fail_msg: "The ABI-matched stream package did not provide its expected module binary."
+
+    - name: Inspect active Nginx stream-module load directives privately
+      ansible.builtin.command:
+        argv: [nginx, -T]
+      register: phase43_nginx_after_module_install
+      changed_when: false
+      no_log: true
+
+    - name: Count active stream-module load directives without exposing full Nginx config
+      ansible.builtin.set_fact:
+        phase43_stream_module_loads: "{{ (phase43_nginx_after_module_install.stdout + '\n' + phase43_nginx_after_module_install.stderr) | regex_findall('(?m)^\\s*load_module\\s+[^;]*ngx_stream_module\\.so;') }}"
+
+    - name: Reject duplicate stream-module loading
+      ansible.builtin.assert:
+        that: phase43_stream_module_loads | length <= 1
+        fail_msg: "More than one active stream-module load directive is present; no custom loader will be added."
+
+    - name: Add a custom module loader only when the package did not enable one
+      ansible.builtin.copy:
+        dest: "{{ phase43_module_conf }}"
+        owner: root
+        group: root
+        mode: "0644"
+        content: "load_module {{ phase43_module_path }};\n"
+      when: phase43_stream_module_loads | length == 0
+
+    - name: Create the HTTP-01 webroot without touching the existing site
+      ansible.builtin.file:
+        path: "{{ phase43_acme_root }}/.well-known/acme-challenge"
+        state: directory
+        owner: root
+        group: www-data
+        mode: "0755"
+
+    - name: Add an isolated HTTP-01 virtual host for the browser hostname
+      ansible.builtin.copy:
+        dest: "{{ phase43_acme_conf }}"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          server {
+              listen 80;
+              listen [::]:80;
+              server_name {{ phase43_browser_hostname }};
+              location ^~ /.well-known/acme-challenge/ {
+                  root {{ phase43_acme_root }};
+                  default_type text/plain;
+                  try_files $uri =404;
+              }
+              location / { return 404; }
+          }
+
+    - name: Validate the additive ACME and module configuration before reload
+      ansible.builtin.command:
+        argv: [nginx, -t]
+      changed_when: false
+
+    - name: Reload Nginx to serve only the ACME challenge for the new hostname
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded
+
+    - name: Reuse the existing Let's Encrypt account identifier
+      ansible.builtin.shell: >-
+        awk -F= '/^account[[:space:]]*=/{gsub(/[[:space:]]/, "", $2); print $2; exit}'
+        /etc/letsencrypt/renewal/letcode.ru.conf
+      args:
+        executable: /bin/bash
+      register: phase43_certbot_account
+      changed_when: false
+
+    - name: Require an existing Certbot account before certificate issuance
+      ansible.builtin.assert:
+        that: phase43_certbot_account.stdout is match('^[A-Za-z0-9_-]+$')
+        fail_msg: "No reusable Certbot account identifier was found in the existing LetCode lineage."
+
+    - name: Issue the publicly trusted browser certificate using HTTP-01
+      ansible.builtin.command:
+        argv:
+          - certbot
+          - certonly
+          - --non-interactive
+          - --agree-tos
+          - --account
+          - "{{ phase43_certbot_account.stdout }}"
+          - --webroot
+          - --webroot-path
+          - "{{ phase43_acme_root }}"
+          - --cert-name
+          - "{{ phase43_browser_hostname }}"
+          - --domain
+          - "{{ phase43_browser_hostname }}"
+      register: phase43_certbot_issue
+      changed_when: "'Certificate not yet due for renewal' not in phase43_certbot_issue.stdout"
+
+    - name: Verify the issued browser certificate hostname and validity
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - x509
+          - -in
+          - "/etc/letsencrypt/live/{{ phase43_browser_hostname }}/fullchain.pem"
+          - -noout
+          - -checkhost
+          - "{{ phase43_browser_hostname }}"
+          - -checkend
+          - "0"
+      changed_when: false
+
+    - name: Verify the existing LetCode certificate remains installed
+      ansible.builtin.command:
+        argv: [test, -s, /etc/letsencrypt/live/letcode.ru/fullchain.pem]
+      changed_when: false
+
+- name: Install External Gateway in the explicit incomplete stage
+  ansible.builtin.import_playbook: install-external-gateway.yml
+  vars:
+    required_gateway_defer_end_to_end_acceptance: true
+
+- name: Route public TLS by SNI while preserving LetCode HTTPS
+  hosts: external_gateway_server
+  become: true
+  gather_facts: false
+  vars:
+    phase43_browser_hostname: video.tatarinovlabs.com
+    phase43_tunnel_hostname: gateway.tatarinovlabs.com
+    phase43_backup_dir: "/etc/nginx/phase43-backups/{{ hostvars[inventory_hostname].ansible_date_time.iso8601_basic_short }}"
+    phase43_main_conf: /etc/nginx/nginx.conf
+    phase43_stream_dir: /etc/nginx/stream-enabled
+    phase43_stream_conf: /etc/nginx/stream-enabled/phase43-public-gateway.conf
+  tasks:
+    - name: Resolve the LetCode virtual-host path again without modifying it
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        grep -RIlF --include='*' -- 'server_name letcode.ru www.letcode.ru;' /etc/nginx/sites-enabled
+      args:
+        executable: /bin/bash
+      register: phase43_site_link
+      changed_when: false
+
+    - name: Resolve the exact LetCode file for SNI cutover
+      ansible.builtin.command:
+        argv: [readlink, -f, "{{ phase43_site_link.stdout_lines | first }}"]
+      register: phase43_site_file
+      changed_when: false
+
+    - name: Confirm only the original LetCode HTTPS listener needs relocation
+      ansible.builtin.slurp:
+        src: "{{ phase43_site_file.stdout }}"
+      register: phase43_site_content_raw
+
+    - name: Fail closed if LetCode configuration changed unexpectedly
+      ansible.builtin.assert:
+        that:
+          - "((phase43_site_content_raw.content | b64decode) | regex_findall('(?m)^\\s*listen (?:443 ssl|127\\.0\\.0\\.1:9445 ssl);\\s*$') | length) == 1"
+          - "(phase43_site_content_raw.content | b64decode) is search('ssl_certificate /etc/letsencrypt/live/letcode\\.ru/fullchain\\.pem;')"
+          - "(phase43_site_content_raw.content | b64decode) is search('ssl_certificate_key /etc/letsencrypt/live/letcode\\.ru/privkey\\.pem;')"
+          - "phase43_site_file.stdout is match('^/etc/nginx/')"
+        fail_msg: "The reviewed LetCode HTTPS listener is no longer in the expected state; refusing the SNI cutover."
+
+    - name: Record the original LetCode file permissions for exact restoration
+      ansible.builtin.stat:
+        path: "{{ phase43_site_file.stdout }}"
+      register: phase43_site_file_stat
+
+    - name: Record the original main Nginx file permissions
+      ansible.builtin.stat:
+        path: "{{ phase43_main_conf }}"
+      register: phase43_main_file_stat
+
+    - name: Inspect the phase-specific stream configuration path before writing
+      ansible.builtin.stat:
+        path: "{{ phase43_stream_conf }}"
+      register: phase43_stream_conf_stat
+
+    - name: Read an existing phase-specific stream configuration if present
+      ansible.builtin.slurp:
+        src: "{{ phase43_stream_conf }}"
+      register: phase43_stream_conf_existing
+      when: phase43_stream_conf_stat.stat.exists
+
+    - name: Refuse to overwrite an unrelated stream configuration
+      ansible.builtin.assert:
+        that: "'# Managed by Phase 4.3 public Gateway deployment.' in (phase43_stream_conf_existing.content | b64decode)"
+        fail_msg: "The phase-specific stream path already contains unmanaged content; preserving it."
+      when: phase43_stream_conf_stat.stat.exists
+
+    - name: Create the protected per-run Nginx backup directory before cutover
+      ansible.builtin.file:
+        path: "{{ phase43_backup_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Preserve a second exact pre-cutover backup
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ phase43_backup_dir }}/pre-cutover-{{ item.name }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0600"
+      loop:
+        - { src: "{{ phase43_main_conf }}", name: nginx.conf }
+        - { src: "{{ phase43_site_file.stdout }}", name: letcode-vhost.conf }
+
+    - name: Back up the phase-specific stream file before changing it
+      ansible.builtin.copy:
+        src: "{{ phase43_stream_conf }}"
+        dest: "{{ phase43_backup_dir }}/pre-cutover-phase43-stream.conf"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0600"
+      when: phase43_stream_conf_stat.stat.exists
+
+    - name: Apply and validate SNI routing, restoring the exact pre-cutover files on failure
+      block:
+        - name: Move LetCode TLS termination to its private loopback listener
+          ansible.builtin.replace:
+            path: "{{ phase43_site_file.stdout }}"
+            regexp: '(?m)^(\s*)listen 443 ssl;$'
+            replace: '\g<1>listen 127.0.0.1:9445 ssl;'
+            backup: false
+
+        - name: Add the isolated top-level stream include before the existing HTTP context
+          ansible.builtin.lineinfile:
+            path: "{{ phase43_main_conf }}"
+            regexp: '^include /etc/nginx/stream-enabled/\*\.conf;$'
+            line: 'include /etc/nginx/stream-enabled/*.conf;'
+            insertbefore: '^http\s*\{'
+            state: present
+
+        - name: Create the isolated stream configuration directory
+          ansible.builtin.file:
+            path: "{{ phase43_stream_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Configure fail-closed SNI passthrough for Gateway and existing LetCode
+          ansible.builtin.copy:
+            dest: "{{ phase43_stream_conf }}"
+            owner: root
+            group: root
+            mode: "0644"
+            content: |
+              # Managed by Phase 4.3 public Gateway deployment.
+              stream {
+                  map $ssl_preread_server_name $phase43_tls_backend {
+                      {{ phase43_browser_hostname }} 127.0.0.1:8443;
+                      {{ phase43_tunnel_hostname }} 127.0.0.1:8443;
+                      letcode.ru 127.0.0.1:9445;
+                      www.letcode.ru 127.0.0.1:9445;
+                      default 127.0.0.1:1;
+                  }
+
+                  server {
+                      listen 0.0.0.0:443;
+                      ssl_preread on;
+                      proxy_connect_timeout 2s;
+                      proxy_timeout 10m;
+                      proxy_pass $phase43_tls_backend;
+                  }
+              }
+
+        - name: Validate complete Nginx configuration before public listener cutover
+          ansible.builtin.command:
+            argv: [nginx, -t]
+          changed_when: false
+
+        - name: Reload Nginx with stream SNI routing enabled
+          ansible.builtin.service:
+            name: nginx
+            state: reloaded
+
+      rescue:
+        - name: Restore the exact pre-cutover LetCode virtual host
+          ansible.builtin.copy:
+            src: "{{ phase43_backup_dir }}/pre-cutover-letcode-vhost.conf"
+            dest: "{{ phase43_site_file.stdout }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: "{{ phase43_site_file_stat.stat.mode }}"
+
+        - name: Restore the exact pre-cutover main Nginx configuration
+          ansible.builtin.copy:
+            src: "{{ phase43_backup_dir }}/pre-cutover-nginx.conf"
+            dest: "{{ phase43_main_conf }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: "{{ phase43_main_file_stat.stat.mode }}"
+
+        - name: Restore the existing phase-specific stream file
+          ansible.builtin.copy:
+            src: "{{ phase43_backup_dir }}/pre-cutover-phase43-stream.conf"
+            dest: "{{ phase43_stream_conf }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: "{{ phase43_stream_conf_stat.stat.mode }}"
+          when: phase43_stream_conf_stat.stat.exists
+
+        - name: Remove the phase-specific stream file created during the failed cutover
+          ansible.builtin.file:
+            path: "{{ phase43_stream_conf }}"
+            state: absent
+          when: not phase43_stream_conf_stat.stat.exists
+
+        - name: Validate and reload the restored Nginx configuration
+          ansible.builtin.command:
+            argv: [nginx, -t]
+
+        - name: Reload the restored Nginx configuration
+          ansible.builtin.service:
+            name: nginx
+            state: reloaded
+
+        - name: Stop after restoring the original Nginx routing
+          ansible.builtin.fail:
+            msg: "SNI cutover failed validation or reload; original LetCode and module configuration were restored."
+
+    - name: Verify the existing LetCode website still serves HTTP 200 with its original TLS
+      ansible.builtin.command:
+        argv:
+          - curl
+          - --fail
+          - --silent
+          - --show-error
+          - --resolve
+          - letcode.ru:443:127.0.0.1
+          - https://letcode.ru/
+      register: phase43_letcode_https
+      changed_when: false
+
+    - name: Verify HTTP remains available for LetCode redirects
+      ansible.builtin.command:
+        argv:
+          - curl
+          - --silent
+          - --show-error
+          - --output
+          - /dev/null
+          - --write-out
+          - '%{http_code} %{redirect_url}'
+          - --resolve
+          - letcode.ru:80:127.0.0.1
+          - http://letcode.ru/
+      register: phase43_letcode_http
+      changed_when: false
+
+    - name: Require the original LetCode redirect behavior
+      ansible.builtin.assert:
+        that: phase43_letcode_http.stdout is match('^301 https://')
+
+    - name: Verify the public browser hostname presents its trusted certificate
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - s_client
+          - -connect
+          - 127.0.0.1:443
+          - -servername
+          - "{{ phase43_browser_hostname }}"
+          - -verify_return_error
+          - -verify_hostname
+          - "{{ phase43_browser_hostname }}"
+          - -brief
+      register: phase43_browser_tls
+      changed_when: false
+      failed_when: phase43_browser_tls.rc != 0
+
+    - name: Verify tunnel SNI reaches the native TLS service without proxy termination
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - 8s
+          - openssl
+          - s_client
+          - -tls1_3
+          - -connect
+          - 127.0.0.1:443
+          - -servername
+          - "{{ phase43_tunnel_hostname }}"
+          - -CAfile
+          - "{{ required_gateway_install_root }}/operator/gateway-tls-ca/ca.crt"
+          - -verify_return_error
+          - -verify_hostname
+          - "{{ phase43_tunnel_hostname }}"
+          - -quiet
+        stdin: "GET / HTTP/1.1\r\nHost: {{ phase43_tunnel_hostname }}\r\nConnection: close\r\n\r\n"
+        stdin_add_newline: false
+      register: phase43_tunnel_tls_no_client
+      changed_when: false
+      failed_when: false
+
+    - name: Require native Gateway mTLS to reject a connection with no Agent certificate
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/../../scripts/phase43/verify_mtls_probe.py"
+        stdin: "{{ {'rc': phase43_tunnel_tls_no_client.rc, 'stdout': phase43_tunnel_tls_no_client.stdout, 'stderr': phase43_tunnel_tls_no_client.stderr} | to_json }}"
+        stdin_add_newline: false
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+    - name: Verify only the expected public TCP listeners are exposed
+      ansible.builtin.command:
+        argv: [ss, -lnt]
+      register: phase43_final_listeners
+      changed_when: false
+
+    - name: Record post-deployment CPU memory swap and disk state
+      ansible.builtin.command:
+        argv: [free, -b]
+      register: phase43_final_memory
+      changed_when: false
+
+    - name: Record post-deployment swap counters
+      ansible.builtin.command:
+        argv: [vmstat, -s]
+      register: phase43_final_vmstat
+      changed_when: false
+
+    - name: Record post-deployment disk capacity
+      ansible.builtin.command:
+        argv: [df, -B1, /, /var/lib/docker]
+      register: phase43_final_disk
+      changed_when: false
+
+    - name: Record bounded container CPU and memory usage
+      ansible.builtin.command:
+        argv:
+          - docker
+          - stats
+          - --no-stream
+          - --format
+          - "{{ '{{.Name}} cpu={{.CPUPerc}} memory={{.MemUsage}}' }}"
+          - phase43-public-gateway-gateway-1
+          - phase43-public-gateway-edge-1
+      register: phase43_final_container_stats
+      changed_when: false
+
+    - name: Record current-boot OOM events without failing on an empty result
+      ansible.builtin.command:
+        argv: [journalctl, -k, -b, --no-pager, -g, 'oom|out of memory|Killed process']
+      register: phase43_final_oom
+      changed_when: false
+      failed_when: false
+
+    - name: Report public Gateway startup separately from end-to-end acceptance
+      ansible.builtin.debug:
+        msg:
+          startup: "External Gateway and Edge were started by the incomplete installer stage; release acceptance remains open."
+          letcodeHttps: "{{ phase43_letcode_https.rc == 0 }}"
+          letcodeHttp: "{{ phase43_letcode_http.stdout }}"
+          browserTls: "{{ phase43_browser_tls.stdout_lines }}"
+          tunnelNoCertificateAttempt: "rc={{ phase43_tunnel_tls_no_client.rc }} stderr={{ phase43_tunnel_tls_no_client.stderr | default('') }}"
+          listeners: "{{ phase43_final_listeners.stdout }}"
+          hostMemoryBytes: "{{ phase43_final_memory.stdout }}"
+          swapCounters: "{{ phase43_final_vmstat.stdout }}"
+          diskBytes: "{{ phase43_final_disk.stdout }}"
+          containers: "{{ phase43_final_container_stats.stdout_lines }}"
+          oomEvents: "{{ phase43_final_oom.stdout | default('none') }}"

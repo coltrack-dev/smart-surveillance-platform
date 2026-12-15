@@ -8,7 +8,9 @@
     customer_project_root: /opt/smart-surveillance/streaming-v4.2.6-demo.1
     customer_ingress_root: "{{ customer_project_root }}/customer-ingress"
     customer_operator_root: "{{ customer_project_root }}/operator/browser-ca"
-    customer_browser_hostname: browser.phase426b.test
+    customer_browser_hostname: "{{ required_customer_browser_hostname | default('browser.phase426b.test') }}"
+    customer_browser_hostnames: "{{ required_customer_browser_hostnames | default([customer_browser_hostname]) }}"
+    customer_public_browser_hostname: "{{ required_customer_public_browser_hostname | default('') }}"
     customer_ca_root: "{{ customer_operator_root }}"
     customer_runtime_config_source: "{{ required_customer_runtime_config_source | default('') }}"
     customer_ingress_compose: "{{ customer_ingress_root }}/customer-ingress.compose.yml"
@@ -16,16 +18,16 @@
     - name: Require the new streaming release and private runtime configuration
       ansible.builtin.stat:
         path: "{{ item }}"
-      loop:
-        - "{{ customer_project_root }}/streaming-release-status.json"
-        - "{{ customer_runtime_config_source }}"
-        - "{{ customer_project_root }}/release/v4.2.6-demo.1/streaming-compose.env"
+      loop: "{{ [customer_project_root + '/streaming-release-status.json', customer_project_root + '/release/v4.2.6-demo.1/streaming-compose.env'] + ([] if customer_public_browser_hostname | length > 0 else [customer_runtime_config_source]) }}"
       register: customer_ingress_prerequisites
 
     - name: Require an accepted digest-pinned ingress image reference
       ansible.builtin.assert:
         that:
           - required_customer_ingress_image is match('^nginx@sha256:[0-9a-f]{64}$')
+          - customer_browser_hostnames | length > 0
+          - customer_browser_hostnames | unique | length == customer_browser_hostnames | length
+          - customer_browser_hostnames | select('match', '^[A-Za-z0-9.-]+$') | list | length == customer_browser_hostnames | length
 
     - name: Require the release installer to have completed before ingress
       ansible.builtin.assert:
@@ -211,13 +213,23 @@
         - { src: customer-ingress.compose.yml.j2, dest: customer-ingress.compose.yml }
       register: customer_ingress_templates
 
-    - name: Install same-origin frontend runtime configuration
+    - name: Install public same-origin OIDC runtime configuration
+      ansible.builtin.template:
+        src: ../customer-gateway/public-runtime-config.js.j2
+        dest: "{{ customer_ingress_root }}/runtime-config.js"
+        owner: "10001"
+        group: "10001"
+        mode: "0444"
+      when: customer_public_browser_hostname | length > 0
+
+    - name: Install existing same-origin frontend runtime configuration
       ansible.builtin.copy:
         src: "{{ customer_runtime_config_source }}"
         dest: "{{ customer_ingress_root }}/runtime-config.js"
         owner: "10001"
         group: "10001"
         mode: "0444"
+      when: customer_public_browser_hostname | length == 0
 
     - name: Validate the isolated customer ingress Compose definition
       ansible.builtin.command:
@@ -322,6 +334,7 @@
         https://{{ customer_browser_hostname }}/realms/streaming/.well-known/openid-configuration
         | python3 -c 'import json,sys; d=json.load(sys.stdin); expected="https://{{ customer_browser_hostname }}/realms/streaming"; assert d.get("issuer")==expected; print("OIDC issuer verified")'
       changed_when: false
+      when: customer_public_browser_hostname | length == 0
 
     - name: Report customer ingress installation scope
       ansible.builtin.debug:
