@@ -19,14 +19,20 @@ http {
         default $scheme;
         https https;
     }
+    map $host $customer_host_allowed {
+        default 0;
+{% for hostname in customer_browser_hostnames %}
+        {{ hostname }} 1;
+{% endfor %}
+    }
     upstream customer_frontend { server broadcast-player:80; keepalive 16; }
     upstream customer_api { server camera-gateway:8080; keepalive 32; }
     upstream customer_keycloak { server keycloak:8080; keepalive 16; }
 
     server {
         listen 8080 default_server;
-        server_name {{ required_customer_browser_hostname }};
-        if ($host != {{ required_customer_browser_hostname }}) { return 421; }
+        server_name {{ customer_browser_hostnames | join(' ') }};
+        if ($customer_host_allowed = 0) { return 421; }
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;
@@ -37,7 +43,7 @@ http {
     }
     server {
         listen 8443 ssl default_server;
-        server_name {{ required_customer_browser_hostname }};
+        server_name {{ customer_browser_hostnames | join(' ') }};
         ssl_certificate /etc/nginx/tls/browser.crt;
         ssl_certificate_key /etc/nginx/tls/browser.key;
         ssl_protocols TLSv1.2 TLSv1.3;
@@ -45,7 +51,7 @@ http {
         add_header Strict-Transport-Security "max-age=86400" always;
         add_header X-Content-Type-Options nosniff always;
         add_header Referrer-Policy no-referrer always;
-        if ($host != {{ required_customer_browser_hostname }}) { return 421; }
+        if ($customer_host_allowed = 0) { return 421; }
         if ($ssl_server_name != {{ required_customer_browser_hostname }}) { return 421; }
         proxy_http_version 1.1;
         proxy_set_header Connection "";

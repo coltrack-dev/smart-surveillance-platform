@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 3,
+  "mode": "local",
+  "releaseVersion": "v4.2.6-demo.1",
+  "sourceRevision": "3d307707b4165a5862102e20f9b8ae35e503f990",
+  "sourceTree": "55591896654b7f7bf87bcb4b7ffa4085b2e59351",
+  "workingTree": {
+    "clean": true
+  },
+  "createdAt": "2026-12-13T17:24:10Z",
+  "registry": "surveillance",
+  "platform": "linux/amd64",
+  "playerBuildConfigSha256": "c1f60053540c785e954a4d864366d6fcf8efb00888715f95a8ea4f32bc87dae6",
+  "configurationSha256": "82fd5c3f224db9b2d28a804690d096ce707facc7c2ed47ee64553f030843a9e5",
+  "databaseMigrationInventorySha256": "80564fe712f266f30f622d56804aa59911de024212293441472cad65b2692680",
+  "images": [
+    {
+      "name": "camera-service",
+      "tag": "surveillance/streaming-camera-service:v4.2.6-demo.1",
+      "reference": "surveillance/streaming-camera-service:v4.2.6-demo.1",
+      "digest": "sha256:aa57aac3459fba444153e3dec25d3894469e28cb3629224109ac523a23b05ab5",
+      "imageId": "sha256:aa57aac3459fba444153e3dec25d3894469e28cb3629224109ac523a23b05ab5",
+      "sourceRevision": "3d307707b4165a5862102e20f9b8ae35e503f990"
+    },
+    {
+      "name": "stream-service",
+      "tag": "surveillance/streaming-stream-service:v4.2.6-demo.1",
+      "reference": "surveillance/streaming-stream-service:v4.2.6-demo.1",
+      "digest": "sha256:b2eb6cb362fc92325eec6a8e89f8657e2c432bc52ea5908370da776d6bdcdf33",
+      "imageId": "sha256:b2eb6cb362fc92325eec6a8e89f8657e2c432bc52ea5908370da776d6bdcdf33",
+      "sourceRevision": "3d307707b4165a5862102e20f9b8ae35e503f990"
+    },
+    {
+      "name": "identity-service",
+      "tag": "surveillance/streaming-identity-service:v4.2.6-demo.1",
+      "reference": "surveillance/streaming-identity-service:v4.2.6-demo.1",
+      "digest": "sha256:b67f820828f43c9645e33682b1399f82164273c0859785c42be19b4635afd32f",
+      "imageId": "sha256:b67f820828f43c9645e33682b1399f82164273c0859785c42be19b4635afd32f",
+      "sourceRevision": "3d307707b4165a5862102e20f9b8ae35e503f990"
+    },
+    {
+      "name": "websocket-service",
+      "tag": "surveillance/streaming-websocket-service:v4.2.6-demo.1",
+      "reference": "surveillance/streaming-websocket-service:v4.2.6-demo.1",
+      "digest": "sha256:6f553d712e36a570fe491cc5c88e42e58f518c302fbb4108cda506be03c61422",
+      "imageId": "sha256:6f553d712e36a570fe491cc5c88e42e58f518c302fbb4108cda506be03c61422",
+      "sourceRevision": "3d307707b4165a5862102e20f9b8ae35e503f990"
+    },
+    {
+      "name": "camera-gateway",
+      "tag": "surveillance/streaming-camera-gateway:v4.2.6-demo.1",
+      "reference": "surveillance/streaming-camera-gateway:v4.2.6-demo.1",
+      "digest": "sha256:6283b2c7b720bfa05ae51a1ad4f8be6983c7c1b14d86f86f80a159b7327a486c",
+      "imageId": "sha256:6283b2c7b720bfa05ae51a1ad4f8be6983c7c1b14d86f86f80a159b7327a486c",
+      "sourceRevision": "3d307707b4165a5862102e20f9b8ae35e503f990"
+    },
+    {
+      "name": "video-ingest-agent",
+      "tag": "surveillance/streaming-video-ingest-agent:v4.2.6-demo.1",
+      "reference": "surveillance/streaming-video-ingest-agent:v4.2.6-demo.1",
+      "digest": "sha256:5e1b8e68d2d3e6ea83d20da5b574717d512f79a77a49673acc59ef484fca9120",
+      "imageId": "sha256:5e1b8e68d2d3e6ea83d20da5b574717d512f79a77a49673acc59ef484fca9120",
+      "sourceRevision": "3d307707b4165a5862102e20f9b8ae35e503f990"
+    },
+    {
+      "name": "broadcast-player",
+      "tag": "surveillance/streaming-broadcast-player:v4.2.6-demo.1",
+      "reference": "surveillance/streaming-broadcast-player:v4.2.6-demo.1",
+      "digest": "sha256:cd0d38af2b2aa28115fa2eda96307bcc9ecd78a2c2986ad76bd9cee7213dc27b",
+      "imageId": "sha256:cd0d38af2b2aa28115fa2eda96307bcc9ecd78a2c2986ad76bd9cee7213dc27b",
+      "sourceRevision": "3d307707b4165a5862102e20f9b8ae35e503f990"
+    },
+    {
+      "name": "external-gateway",
+      "tag": "surveillance/external-gateway:v4.2.6-demo.1",
+      "reference": "surveillance/external-gateway:v4.2.6-demo.1",
+      "digest": "sha256:61ac1578b1f3c037f715c99ee479e407675eb5f015f4905684b5c201fdd13428",
+      "imageId": "sha256:61ac1578b1f3c037f715c99ee479e407675eb5f015f4905684b5c201fdd13428",
+      "sourceRevision": "3d307707b4165a5862102e20f9b8ae35e503f990"
+    },
+    {
+      "name": "gateway-agent",
+      "tag": "surveillance/gateway-agent:v4.2.6-demo.1",
+      "reference": "surveillance/gateway-agent:v4.2.6-demo.1",
+      "digest": "sha256:70c22f9e5e98e2c9947d603b2792bc9ced12b266470ced24f4f4724b72ff1a58",
+      "imageId": "sha256:70c22f9e5e98e2c9947d603b2792bc9ced12b266470ced24f4f4724b72ff1a58",
+      "sourceRevision": "3d307707b4165a5862102e20f9b8ae35e503f990"
+    },
+    {
+      "name": "gateway-admin",
+      "tag": "surveillance/gateway-admin:v4.2.6-demo.1",
+      "reference": "surveillance/gateway-admin:v4.2.6-demo.1",
+      "digest": "sha256:e3277f539211fb7570c9fb6fbd196fc827ae1cc386eb9d4892ce081427757e72",
+      "imageId": "sha256:e3277f539211fb7570c9fb6fbd196fc827ae1cc386eb9d4892ce081427757e72",
+      "sourceRevision": "3d307707b4165a5862102e20f9b8ae35e503f990"
+    }
+  ],
+  "thirdPartyImages": [
+    {
+      "name": "external-edge",
+      "tag": "nginx:1.28.0-alpine",
+      "imageId": "sha256:30f1c0d78e0ad60901648be663a710bdadf19e4c10ac6782c235200619158284",
+      "registryDigests": [
+        "nginx@sha256:30f1c0d78e0ad60901648be663a710bdadf19e4c10ac6782c235200619158284"
+      ]
+    },
+    {
+      "name": "postgres",
+      "tag": "postgres:16.13-alpine",
+      "imageId": "sha256:4e6e670bb069649261c9c18031f0aded7bb249a5b6664ddec29c013a89310d50",
+      "registryDigests": [
+        "postgres@sha256:4e6e670bb069649261c9c18031f0aded7bb249a5b6664ddec29c013a89310d50"
+      ]
+    },
+    {
+      "name": "keycloak",
+      "tag": "quay.io/keycloak/keycloak:26.8.2",
+      "imageId": "sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3",
+      "registryDigests": [
+        "quay.io/keycloak/keycloak@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3"
+      ]
+    },
+    {
+      "name": "kafka",
+      "tag": "apache/kafka:3.9.1",
+      "imageId": "sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed",
+      "registryDigests": [
+        "apache/kafka@sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed"
+      ]
+    },
+    {
+      "name": "rate-limiter",
+      "tag": "redis:8.12.0-alpine3.23",
+      "imageId": "sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483",
+      "registryDigests": [
+        "redis@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483"
+      ]
+    },
+    {
+      "name": "mediamtx",
+      "tag": "bluenviron/mediamtx:1.13.1",
+      "imageId": "sha256:0296ef41522724a35d0be1c42f84824f8aa3e664e4af949cdddc2bdf30b6c364",
+      "registryDigests": [
+        "bluenviron/mediamtx@sha256:0296ef41522724a35d0be1c42f84824f8aa3e664e4af949cdddc2bdf30b6c364"
+      ]
+    }
+  ],
+  "registryDigestSemantics": "imageId is local Docker content identity; registry digests are recorded only when Docker reports RepoDigests"
+}

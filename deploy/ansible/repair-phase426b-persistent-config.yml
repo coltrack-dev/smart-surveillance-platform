@@ -1,0 +1,230 @@
+---
+- name: Repair persistent Phase 4.2.6 customer config and only the Redis limiter
+  hosts: imac-staging
+  become: true
+  gather_facts: false
+  vars:
+    repair_project: phase426b-imac18-2
+    repair_root: /opt/smart-surveillance/streaming-v4.2.6-demo.1
+    repair_source: /opt/smart-surveillance/streaming-v4.2.6-demo.1/releases/3d307707b4165a5862102e20f9b8ae35e503f990
+    repair_config: /opt/smart-surveillance/streaming-v4.2.6-demo.1/config
+    repair_env: /opt/smart-surveillance/streaming-v4.2.6-demo.1/release/v4.2.6-demo.1/streaming-compose.env
+    repair_offline: /var/tmp/phase426b-v4.2.6-demo.1-bundle/docker-compose.streaming.offline.yml
+    repair_compose_args: [--file, "{{ repair_source }}/docker-compose.streaming.yml", --file, "{{ repair_source }}/docker-compose.streaming.production.yml", --file, "{{ repair_source }}/docker-compose.streaming.local.yml", --file, "{{ repair_offline }}"]
+    repair_redis: "{{ repair_project }}-playback-rate-limiter-1"
+    repair_redis_image_name: surveillance/offline-redis:phase38f1
+    repair_acl_path: "{{ repair_config }}/redis-users.acl"
+    repair_acl_container_path: /run/secrets/streaming-redis-acl-file
+    repair_keycloak: "{{ repair_project }}-keycloak-1"
+    repair_preserve: "{{ repair_config }}/phase43-repair-preserved"
+    repair_manifest: "{{ playbook_dir }}/../../release-artifacts/v4.2.6-demo.1/release-manifest.json"
+  tasks:
+    - name: Load the accepted release's Redis image identity
+      ansible.builtin.set_fact:
+        repair_release: "{{ lookup('ansible.builtin.file', repair_manifest) | from_json }}"
+        repair_redis_manifest_image: "{{ (lookup('ansible.builtin.file', repair_manifest) | from_json).thirdPartyImages | selectattr('name', 'equalto', 'rate-limiter') | first }}"
+
+    - name: Require the expected amd64 Redis image record
+      ansible.builtin.assert:
+        that:
+          - repair_release.releaseVersion == 'v4.2.6-demo.1'
+          - repair_release.platform == 'linux/amd64'
+          - repair_redis_manifest_image.registryDigests | select('search', '@sha256:[0-9a-f]{64}$') | list | length == 1
+
+    - name: Verify all active configuration inputs and offline overlay
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ repair_env }}"
+        - "{{ repair_source }}/docker-compose.streaming.yml"
+        - "{{ repair_source }}/docker-compose.streaming.production.yml"
+        - "{{ repair_source }}/docker-compose.streaming.local.yml"
+        - "{{ repair_offline }}"
+        - "{{ repair_config }}"
+      register: repair_paths
+
+    - name: Require persistent directories and the supplied Compose overlay
+      ansible.builtin.assert:
+        that: "repair_paths.results | map(attribute='stat.exists') | min"
+        fail_msg: "A confirmed active config path or offline Compose overlay is missing; no runtime changes made."
+
+    - name: Inspect configured local Redis image metadata
+      ansible.builtin.command:
+        argv: [docker, image, inspect, surveillance/offline-redis:phase38f1]
+      register: repair_redis_local_image_raw
+      changed_when: false
+
+    - name: Inspect the Redis container and Keycloak without changing either
+      ansible.builtin.command:
+        argv: [docker, inspect, "{{ item }}"]
+      loop: ["{{ repair_redis }}", "{{ repair_keycloak }}"]
+      register: repair_runtime_identity_raw
+      changed_when: false
+
+    - name: Parse image IDs and platform metadata without digest type confusion
+      ansible.builtin.set_fact:
+        repair_redis_local_image: "{{ (repair_redis_local_image_raw.stdout | from_json) | first }}"
+        repair_redis_container: "{{ (repair_runtime_identity_raw.results[0].stdout | from_json) | first }}"
+        repair_keycloak_container: "{{ (repair_runtime_identity_raw.results[1].stdout | from_json) | first }}"
+
+    - name: Require local image, active container and release manifest identities to agree
+      ansible.builtin.assert:
+        that:
+          - repair_redis_local_image.Id == repair_redis_manifest_image.imageId
+          - repair_redis_container.Image == repair_redis_local_image.Id
+          - repair_redis_local_image.Os == 'linux'
+          - repair_redis_local_image.Architecture == 'amd64'
+          - repair_redis_manifest_image.registryDigests | intersect(repair_redis_local_image.RepoDigests | default([])) | length > 0
+          - repair_redis_container.Config.Image == 'surveillance/offline-redis:phase38f1'
+          - repair_keycloak_container.State.Status == 'running'
+
+    - name: Identify existing realm artifact without reading its contents into output
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /tmp/phase426b-customer-config-try3/realm-streaming.json
+        - "{{ repair_config }}/realm-streaming.json"
+      register: repair_realm_candidates
+
+    - name: Require an existing realm artifact to preserve exactly
+      ansible.builtin.assert:
+        that: repair_realm_candidates.results | selectattr('stat.exists') | list | length > 0
+        fail_msg: "No existing realm artifact can be recovered; refusing to regenerate or replace the active realm."
+
+    - name: Preserve current protected environment once
+      ansible.builtin.file:
+        path: "{{ repair_preserve }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Preserve environment before changing only the two file paths
+      ansible.builtin.copy:
+        src: "{{ repair_env }}"
+        dest: "{{ repair_preserve }}/streaming-compose.env"
+        remote_src: true
+        force: false
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Install the existing realm file into persistent config when needed
+      ansible.builtin.copy:
+        src: "{{ (repair_realm_candidates.results | selectattr('stat.exists') | first).stat.path }}"
+        dest: "{{ repair_config }}/realm-streaming.json"
+        remote_src: true
+        force: false
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Generate the ACL and exporter file from current protected credentials
+      ansible.builtin.command:
+        argv: [python3, "{{ repair_source }}/scripts/generate-streaming-redis-acl.py", "{{ repair_env }}", "{{ repair_config }}/redis-users.acl", "{{ repair_config }}/redis-exporter.json"]
+      register: repair_acl_generation
+      changed_when: true
+      no_log: true
+
+    - name: Verify generated persistent ACL artifact permissions
+      ansible.builtin.stat:
+        path: "{{ repair_acl_path }}"
+      register: repair_acl_stat
+
+    - name: Require readable persistent ACL with restrictive permissions
+      ansible.builtin.assert:
+        that:
+          - repair_acl_stat.stat.exists
+          - repair_acl_stat.stat.isreg
+          - repair_acl_stat.stat.mode == '0444'
+
+    - name: Point future Compose renders at persistent configuration files
+      ansible.builtin.lineinfile:
+        path: "{{ repair_env }}"
+        regexp: "^{{ item.key }}="
+        line: "{{ item.key }}={{ item.value }}"
+        owner: root
+        group: root
+        mode: "0600"
+      loop:
+        - { key: STREAMING_REDIS_ACL_FILE, value: "{{ repair_config }}/redis-users.acl" }
+        - { key: STREAMING_REDIS_EXPORTER_PASSWORDS_FILE, value: "{{ repair_config }}/redis-exporter.json" }
+        - { key: KEYCLOAK_REALM_IMPORT_FILE, value: "{{ repair_config }}/realm-streaming.json" }
+      no_log: true
+
+    - name: Resolve active Compose configuration to a protected remote file
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'compose', '--project-name', repair_project, '--project-directory', repair_source, '--env-file', repair_env] + repair_compose_args + ['config', '--format', 'json'] }}"
+      register: repair_compose_resolved
+      changed_when: false
+      no_log: true
+
+    - name: Parse only the resolved Redis image and ACL source
+      ansible.builtin.set_fact:
+        repair_resolved_redis: "{{ (repair_compose_resolved.stdout | from_json).services['playback-rate-limiter'] }}"
+        repair_resolved_acl: "{{ ((repair_compose_resolved.stdout | from_json).secrets | default({}))['streaming-redis-acl-file'] }}"
+      no_log: true
+
+    - name: Assert effective Compose uses the persistent ACL and pinned Redis image
+      ansible.builtin.assert:
+        that:
+          - repair_resolved_redis.image == repair_redis_image_name
+          - repair_resolved_acl.file == repair_acl_path
+          - repair_acl_path is not search('^/tmp/')
+          - repair_acl_container_path in (repair_resolved_redis.command | join(' '))
+        fail_msg: "Resolved Compose still points at a temporary or unexpected Redis configuration/image; refusing recreation."
+
+    - name: Determine whether the old container mount or image differs from the resolved configuration
+      ansible.builtin.set_fact:
+        repair_redis_recreate_required: "{{ (repair_redis_container.Image != repair_redis_local_image.Id) or ((repair_redis_container.Mounts | selectattr('Destination', 'equalto', repair_acl_container_path) | map(attribute='Source') | first | default('')) != repair_acl_path) }}"
+
+    - name: Recreate only Redis when its existing mount or image does not match
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'compose', '--project-name', repair_project, '--project-directory', repair_source, '--env-file', repair_env] + repair_compose_args + ['up', '-d', '--no-deps', '--no-build', '--pull', 'never'] + (['--force-recreate'] if repair_redis_recreate_required | bool else []) + ['playback-rate-limiter'] }}"
+      register: repair_redis_reconcile
+      changed_when: "'Recreated' in repair_redis_reconcile.stdout or 'Started' in repair_redis_reconcile.stdout or 'Created' in repair_redis_reconcile.stdout"
+
+    - name: Wait for Redis container health
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, "{{ '{{.State.Health.Status}}' }}", "{{ repair_redis }}"]
+      register: repair_redis_health
+      changed_when: false
+      retries: 30
+      delay: 2
+      until: repair_redis_health.stdout == 'healthy'
+
+    - name: Inspect recreated Redis mount and image identity
+      ansible.builtin.command:
+        argv: [docker, inspect, "{{ repair_redis }}"]
+      register: repair_redis_after_raw
+      changed_when: false
+
+    - name: Require Redis now uses the persistent ACL mount and same pinned image ID
+      ansible.builtin.assert:
+        that:
+          - ((repair_redis_after_raw.stdout | from_json) | first).Image == repair_redis_local_image.Id
+          - ((repair_redis_after_raw.stdout | from_json) | first).Config.Image == repair_redis_image_name
+          - (((repair_redis_after_raw.stdout | from_json) | first).Mounts | selectattr('Destination', 'equalto', repair_acl_container_path) | map(attribute='Source') | first) == repair_acl_path
+          - "'/tmp/phase426b-customer-config-try3/redis-users.acl' not in (((repair_redis_after_raw.stdout | from_json) | first).Mounts | map(attribute='Source') | list)"
+
+    - name: Verify application credentials authenticate to Redis without displaying credentials
+      ansible.builtin.shell: |
+        set -eu
+        password=$(sed -n 's/^PLAYBACK_RATE_LIMIT_REDIS_PASSWORD=//p' '{{ repair_env }}')
+        test -n "$password"
+        docker exec '{{ repair_redis }}' redis-cli --no-auth-warning --user default --pass "$password" PING | grep -qx PONG
+      register: repair_redis_auth
+      changed_when: false
+      no_log: true
+
+    - name: Verify Keycloak was not restarted
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, "{{ '{{.State.Status}} {{.RestartCount}}' }}", "{{ repair_keycloak }}"]
+      register: repair_keycloak_final
+      changed_when: false
+
+    - name: Require Keycloak remains running
+      ansible.builtin.assert:
+        that: repair_keycloak_final.stdout.startswith('running ')

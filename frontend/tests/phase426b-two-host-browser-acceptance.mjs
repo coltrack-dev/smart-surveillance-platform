@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 
-const origin = 'https://browser.phase426b.test'
+const origin = process.env.PHASE426B_BROWSER_ORIGIN ?? 'https://browser.phase426b.test'
 const issuer = `${origin}/realms/streaming`
 const tenantId = '776a1197-d333-4a5a-bcbd-2fb7463b1406'
-const owner = JSON.parse(readFileSync('/tmp/phase426b-owner-credentials.json', 'utf8'))
+const owner = JSON.parse(readFileSync(process.env.PHASE426B_OWNER_CREDENTIAL_FILE ?? '/tmp/phase426b-owner-credentials.json', 'utf8'))
+const requireExistingFixture = process.env.PHASE426B_REQUIRE_EXISTING_FIXTURE === 'true'
+assert.ok(['https://browser.phase426b.test', 'https://video.tatarinovlabs.com'].includes(origin), 'browser origin must be the established private or public demo origin')
 const activeMarker = process.env.PHASE426B_ACTIVE_MARKER ?? '/tmp/phase426b-playback-active'
 const statuses = []
 const sessionStatuses = []
@@ -28,7 +30,7 @@ function pathOf(rawUrl) {
 
 const browser = await chromium.launch({
   headless: true,
-  args: ['--host-resolver-rules=MAP browser.phase426b.test 192.168.50.39'],
+  args: origin === 'https://browser.phase426b.test' ? ['--host-resolver-rules=MAP browser.phase426b.test 192.168.50.39'] : [],
   env: { ...process.env, HOME: '/tmp/phase426b-browser-home' },
 })
 let page
@@ -134,6 +136,7 @@ try {
   const cameraName = 'Phase426b browser playback fixture'
   const cameraRow = page.getByRole('row').filter({ hasText: cameraName })
   if (await cameraRow.count() === 0) {
+    assert.ok(!requireExistingFixture, 'read-only public playback requires the existing Camera fixture')
     await page.getByLabel('Camera name').fill(cameraName)
     await page.getByLabel('RTSP URL').fill('rtsp://rtsp-fixture-auth:8554/testsrc')
     const cameraCreate = page.waitForResponse(response =>
@@ -149,6 +152,7 @@ try {
   await page.getByLabel('Visibility').first().selectOption('PRIVATE')
   let broadcastCard = page.locator('.broadcast-card').filter({ hasText: cameraName }).first()
   if (await broadcastCard.count() === 0) {
+    assert.ok(!requireExistingFixture, 'read-only public playback requires the existing PRIVATE Broadcast fixture')
     const broadcastCreate = page.waitForResponse(response =>
       pathOf(response.url()) === '/api/v1/broadcasts' && response.request().method() === 'POST')
     await page.getByRole('button', { name: 'Create broadcast', exact: true }).click()
@@ -159,6 +163,7 @@ try {
   await broadcastCard.waitFor({ state: 'visible' })
   let enabledResponseStatus = 200
   if (await broadcastCard.getByRole('button', { name: 'Enable', exact: true }).count()) {
+    assert.ok(!requireExistingFixture, 'read-only public playback requires the existing Broadcast to be enabled')
     const enabledResponse = page.waitForResponse(response =>
       /\/api\/v1\/broadcasts\/[^/]+\/enabled$/.test(pathOf(response.url())))
     await broadcastCard.getByRole('button', { name: 'Enable', exact: true }).click()
@@ -223,6 +228,7 @@ try {
     result: 'PASS', issuer: discovery.body.issuer, audience: 'streaming-api',
     freshLogin: true, authorizationCodePkceS256: true, redirectUri: `${origin}/`,
     cameraCollection: 'authenticated 200', stagingCamera: 'registered and reused', privateBroadcast: 'enabled and reused',
+    fixtureMode: requireExistingFixture ? 'read-only existing fixture' : 'existing two-host acceptance behavior',
     broadcastEnabled: 200, decodedVideo: final, playbackSeconds: Math.round(final.time - initial.time),
     viewerSessionRenewals: sessionStatuses.filter(item => item.method === 'POST' && item.status === 200).length - 1,
     viewerSessionReleased: deleteSeen, invalidGrant: invalidGrantStatus,

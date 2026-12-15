@@ -1,0 +1,213 @@
+---
+- name: Point the existing demo services and Keycloak client at the public browser origin
+  hosts: streaming_demo
+  become: true
+  gather_facts: false
+  vars:
+    customer_project_root: "{{ required_customer_project_root }}"
+    customer_release_source: "{{ customer_project_root }}/releases/{{ required_configuration_only_source_revision }}"
+    customer_compose_base_file: "{{ customer_release_source }}/docker-compose.streaming.yml"
+    customer_compose_production_file: "{{ customer_release_source }}/docker-compose.streaming.production.yml"
+    customer_compose_offline_file: "{{ required_streaming_bundle_directory_remote }}/docker-compose.streaming.offline.yml"
+    customer_compose_file_args: [--file, "{{ customer_compose_base_file }}", --file, "{{ customer_compose_production_file }}", --file, "{{ customer_compose_offline_file }}"]
+    customer_compose_env: "{{ customer_project_root }}/release/v4.2.6-demo.1/streaming-compose.env"
+    customer_public_origin: "https://video.tatarinovlabs.com"
+    customer_keycloak_container: "{{ required_streaming_project_name }}-keycloak-1"
+    customer_preservation_root: "{{ required_configuration_only_preservation_root }}/oidc"
+    customer_keycloak_client_id: streaming-vue
+    customer_keycloak_realm: streaming
+  tasks:
+    - name: Require the explicit configuration-only public demo scope
+      ansible.builtin.assert:
+        that:
+          - required_configuration_only_demo | default(false) | bool
+          - required_configuration_only_release_version == 'v4.2.6-demo.1'
+          - customer_public_origin == 'https://video.tatarinovlabs.com'
+          - customer_project_root == '/opt/smart-surveillance/streaming-v4.2.6-demo.1'
+        fail_msg: "This play changes only OIDC configuration for the explicitly authorized demo release."
+
+    - name: Require the exact running release status before configuration changes
+      ansible.builtin.slurp:
+        src: "{{ customer_project_root }}/streaming-release-status.json"
+      register: customer_oidc_release_status_raw
+      no_log: true
+
+    - name: Confirm the installed release without treating it as a same-release no-op
+      ansible.builtin.assert:
+        that:
+          - (customer_oidc_release_status_raw.content | b64decode | from_json).releaseVersion == required_configuration_only_release_version
+          - (customer_oidc_release_status_raw.content | b64decode | from_json).sourceRevision == required_configuration_only_source_revision
+
+    - name: Verify protected OIDC environment file
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ [customer_compose_env, customer_compose_base_file, customer_compose_production_file, customer_compose_offline_file] }}"
+      register: customer_oidc_env_stat
+
+    - name: Require the existing Keycloak container identity without restarting it yet
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, "{{ '{{.Id}}' }}", "{{ customer_keycloak_container }}"]
+      register: customer_oidc_keycloak_identity
+      changed_when: false
+
+    - name: Assert prerequisites before modifying OIDC state
+      ansible.builtin.assert:
+        that:
+          - customer_oidc_env_stat.results | map(attribute='stat.exists') | min
+          - customer_oidc_keycloak_identity.stdout is match('^[0-9a-f]{64}$')
+
+    - name: Create protected OIDC preservation directory
+      ansible.builtin.file:
+        path: "{{ customer_preservation_root }}"
+        state: directory
+        owner: tatarino
+        group: tatarino
+        mode: "0700"
+
+    - name: Preserve the current runtime environment before editing OIDC values
+      ansible.builtin.copy:
+        src: "{{ customer_compose_env }}"
+        dest: "{{ customer_preservation_root }}/streaming-compose.env"
+        remote_src: true
+        force: false
+        owner: tatarino
+        group: tatarino
+        mode: "0600"
+      no_log: true
+
+    - name: Set the public Keycloak origin and issuer in the preserved demo environment
+      ansible.builtin.lineinfile:
+        path: "{{ customer_compose_env }}"
+        regexp: "^{{ item.key }}="
+        line: "{{ item.key }}={{ item.value }}"
+        owner: tatarino
+        group: "10001"
+        mode: "0600"
+      loop:
+        - { key: STREAMING_OIDC_BASE_URL, value: "{{ customer_public_origin }}" }
+        - { key: STREAMING_OIDC_ISSUER_URI, value: "{{ customer_public_origin }}/realms/streaming" }
+        - { key: STREAMING_OIDC_REDIRECT_URI, value: "{{ customer_public_origin }}/" }
+        - { key: BROADCAST_PLAYER_ORIGIN, value: "{{ customer_public_origin }}" }
+
+    - name: Validate the existing Compose configuration after OIDC-only edits
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'compose', '--project-name', required_streaming_project_name, '--env-file', customer_compose_env] + customer_compose_file_args + ['config', '--quiet'] }}"
+      changed_when: false
+
+    - name: Start only the existing Keycloak image with the configured public hostname
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'compose', '--project-name', required_streaming_project_name, '--env-file', customer_compose_env] + customer_compose_file_args + ['up', '-d', '--no-deps', '--no-build', '--pull', 'never', 'keycloak'] }}"
+      register: customer_oidc_keycloak_reconcile
+      changed_when: "'Recreated' in customer_oidc_keycloak_reconcile.stdout or 'Started' in customer_oidc_keycloak_reconcile.stdout or 'Created' in customer_oidc_keycloak_reconcile.stdout"
+
+    - name: Read the existing Keycloak published endpoint from the active Compose profile
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'compose', '--project-name', required_streaming_project_name, '--env-file', customer_compose_env] + customer_compose_file_args + ['port', 'keycloak', '8080'] }}"
+      register: customer_oidc_keycloak_published_endpoint
+      changed_when: false
+
+    - name: Require the existing loopback-only Keycloak publication
+      ansible.builtin.assert:
+        that:
+          - customer_oidc_keycloak_published_endpoint.stdout is match('^127\\.0\\.0\\.1:[0-9]+$')
+        fail_msg: "Keycloak must remain published on loopback; refusing a public bind."
+
+    - name: Wait for the application realm discovery endpoint on iMac
+      ansible.builtin.command:
+        argv: [curl, --silent, --show-error, --max-time, "3", --output, /tmp/phase43-keycloak-discovery.json, --write-out, "%{http_code}", "http://{{ customer_oidc_keycloak_published_endpoint.stdout }}/realms/streaming/.well-known/openid-configuration"]
+      register: customer_oidc_keycloak_ready
+      changed_when: false
+      retries: 30
+      delay: 2
+      until: customer_oidc_keycloak_ready.rc == 0 and customer_oidc_keycloak_ready.stdout == '200'
+
+    - name: Verify the public issuer and application realm discovery document
+      ansible.builtin.command:
+        argv: [python3, -c, "import json; p='/tmp/phase43-keycloak-discovery.json'; d=json.load(open(p)); assert d.get('issuer') == '{{ customer_public_origin }}/realms/streaming'; assert d.get('authorization_endpoint', '').startswith('{{ customer_public_origin }}/realms/streaming/'); print('application realm discovery verified')"]
+      register: customer_oidc_discovery_validation
+      changed_when: false
+      retries: 15
+      delay: 2
+      until: customer_oidc_discovery_validation.rc == 0
+
+    - name: Authenticate the existing local Keycloak admin CLI and read the current public client
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ customer_keycloak_container }}"
+          - /bin/sh
+          - -ec
+          - |
+            config=$(mktemp /tmp/phase43-kcadm.XXXXXX)
+            trap 'rm -f "$config"' EXIT
+            /opt/keycloak/bin/kcadm.sh config credentials --config "$config" --server http://127.0.0.1:8080 --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null
+            /opt/keycloak/bin/kcadm.sh get clients --config "$config" -r streaming -q clientId=streaming-vue
+      register: customer_oidc_client_query
+      changed_when: false
+      no_log: true
+
+    - name: Require exactly one existing public OIDC client and preserve its current representation
+      ansible.builtin.set_fact:
+        customer_oidc_client_results: "{{ customer_oidc_client_query.stdout | from_json }}"
+      no_log: true
+
+    - name: Assert the existing OIDC client is unambiguous
+      ansible.builtin.assert:
+        that:
+          - customer_oidc_client_results | length == 1
+          - customer_oidc_client_results[0].id is defined
+          - customer_oidc_client_results[0].publicClient | bool
+
+    - name: Preserve the complete existing client configuration before additive URI changes
+      ansible.builtin.copy:
+        dest: "{{ customer_preservation_root }}/streaming-vue-client.json"
+        content: "{{ customer_oidc_client_results[0] | to_nice_json }}\n"
+        force: false
+        owner: tatarino
+        group: tatarino
+        mode: "0600"
+      no_log: true
+
+    - name: Add the public exact redirect and origin while retaining existing entries
+      ansible.builtin.set_fact:
+        customer_oidc_redirect_uris: "{{ (customer_oidc_client_results[0].redirectUris | default([])) + ([] if customer_public_origin + '/' in (customer_oidc_client_results[0].redirectUris | default([])) else [customer_public_origin + '/']) }}"
+        customer_oidc_web_origins: "{{ (customer_oidc_client_results[0].webOrigins | default([])) + ([] if customer_public_origin in (customer_oidc_client_results[0].webOrigins | default([])) else [customer_public_origin]) }}"
+      no_log: true
+
+    - name: Update only the public client redirect and web origin allowlists
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ customer_keycloak_container }}"
+          - /bin/sh
+          - -ec
+          - |
+            config=$(mktemp /tmp/phase43-kcadm.XXXXXX)
+            trap 'rm -f "$config"' EXIT
+            /opt/keycloak/bin/kcadm.sh config credentials --config "$config" --server http://127.0.0.1:8080 --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null
+            exec /opt/keycloak/bin/kcadm.sh update "clients/{{ customer_oidc_client_results[0].id }}" --config "$config" -r streaming -s 'redirectUris={{ customer_oidc_redirect_uris | to_json }}' -s 'webOrigins={{ customer_oidc_web_origins | to_json }}'
+      register: customer_oidc_client_update
+      changed_when: true
+      no_log: true
+      when: >-
+        customer_public_origin + '/' not in (customer_oidc_client_results[0].redirectUris | default([]))
+        or customer_public_origin not in (customer_oidc_client_results[0].webOrigins | default([]))
+
+    - name: Recreate only existing services whose runtime OIDC settings changed, without building or pulling
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'compose', '--project-name', required_streaming_project_name, '--env-file', customer_compose_env] + customer_compose_file_args + ['up', '-d', '--no-deps', '--no-build', '--pull', 'never', 'identity-service', 'camera-service', 'stream-service', 'websocket-service', 'camera-gateway'] }}"
+      register: customer_oidc_services_reconcile
+      changed_when: "'Recreated' in customer_oidc_services_reconcile.stdout or 'Started' in customer_oidc_services_reconcile.stdout"
+
+    - name: Verify the existing playback rate limiter is healthy before Agent handoff
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, "{{ '{{.State.Health.Status}}' }}", "{{ required_streaming_project_name }}-playback-rate-limiter-1"]
+      register: customer_playback_limiter_health
+      changed_when: false
+
+    - name: Require the existing playback rate limiter health check to pass
+      ansible.builtin.assert:
+        that: [customer_playback_limiter_health.stdout == 'healthy']
+        fail_msg: "Playback rate limiter is not healthy; stop before camera playback acceptance."

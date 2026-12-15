@@ -12,6 +12,7 @@ all:
           gateway_installation_uuid: 57bae43a-4974-4914-9b9a-87d99bcb8c6b
           gateway_tenant_uuid: 776a1197-d333-4a5a-bcbd-2fb7463b1406
           gateway_install_root: /home/tatarino/.local/share/smart-surveillance/external-gateway/v4.2.6-demo.1
+          required_gateway_active_agent_release_version: v4.2.6-demo.1
           gateway_admin_image: surveillance/gateway-admin:v4.2.6-demo.1
           gateway_image: surveillance/external-gateway:v4.2.6-demo.1
     streaming_demo:
@@ -28,10 +29,12 @@ all:
           required_streaming_local_state_owner: tatarino
           required_streaming_local_state_group: tatarino
           required_customer_browser_hostname: browser.phase426b.test
+          required_customer_browser_ca_file: /opt/smart-surveillance/streaming-v4.2.6-demo.1/operator/browser-ca/ca.crt
           required_customer_ingress_image: nginx@sha256:30f1c0d78e0ad60901648be663a710bdadf19e4c10ac6782c235200619158284
           required_customer_runtime_config_source: /tmp/phase426b-customer-config-try3/runtime-config.js
           required_gateway_agent_tls_hostname: agent.phase426b.test
           required_gateway_installation_uuid: 57bae43a-4974-4914-9b9a-87d99bcb8c6b
           required_gateway_tenant_uuid: 776a1197-d333-4a5a-bcbd-2fb7463b1406
           required_gateway_edge_private_address: 192.168.50.39
+          required_gateway_active_release_version: v4.2.6-demo.1
           required_gateway_customer_upstream: 172.28.221.10:8080
