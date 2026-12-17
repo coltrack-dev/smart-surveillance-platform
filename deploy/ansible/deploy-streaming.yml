@@ -95,7 +95,7 @@
         streaming_release_history_file: "{{ streaming_install_root }}/streaming-known-good-releases.json"
         streaming_config_root: "{{ streaming_install_root + '/config' if streaming_local_release | bool else '/etc/smart-surveillance' }}"
         streaming_manifest_validator: "{{ (streaming_install_root + '/config/validate-streaming-release-manifest.py') if required_player_build_config_file is defined else (streaming_release_source + '/scripts/validate-streaming-release-manifest.py') }}"
-        streaming_preflight_script: "{{ (streaming_install_root + '/config/streaming-deploy-preflight.py') if streaming_demo_dedicated_host | default(false) | bool else (streaming_release_source + '/scripts/streaming-deploy-preflight.py') }}"
+        streaming_preflight_script: "{{ streaming_install_root + '/config/streaming-deploy-preflight.py' }}"
 
     - name: Verify bootstrap installed the supported Docker Compose version
       ansible.builtin.command: docker compose version --short
@@ -150,7 +150,7 @@
 
     - name: Build target Compose arguments for read-only operation classification
       ansible.builtin.set_fact:
-        streaming_compose_prefix: "{{ (['--profile', 'monitoring'] if streaming_monitoring_enabled | bool else []) + ['--project-name', streaming_project_name, '--env-file', streaming_merged_env_file, '--file', streaming_release_source + '/docker-compose.streaming.yml', '--file', streaming_release_source + '/docker-compose.streaming.production.yml'] + ([ '--file', streaming_release_source + '/docker-compose.streaming.local.yml'] if streaming_local_release | bool else []) + ([ '--file', streaming_offline_bundle_directory + '/docker-compose.streaming.offline.yml'] if streaming_remote_local_release | bool else []) }}"
+        streaming_compose_prefix: "{{ (['--profile', 'monitoring'] if streaming_monitoring_enabled | bool else []) + ['--project-name', streaming_project_name, '--env-file', streaming_merged_env_file, '--file', streaming_release_source + '/docker-compose.streaming.yml', '--file', streaming_release_source + '/docker-compose.streaming.production.yml'] + (['--file', streaming_release_source + '/docker-compose.streaming.monitoring.yml'] if streaming_monitoring_enabled | bool else []) + ([ '--file', streaming_release_source + '/docker-compose.streaming.local.yml'] if streaming_local_release | bool else []) + ([ '--file', streaming_offline_bundle_directory + '/docker-compose.streaming.offline.yml'] if streaming_remote_local_release | bool else []) }}"
 
     - name: Inspect active manifest and rendered environment for an exact same-release candidate
       ansible.builtin.stat:
@@ -486,7 +486,7 @@
 
     - name: Validate secrets and immutable image references
       ansible.builtin.command:
-        argv: "{{ ['python3', streaming_release_source + '/scripts/validate-streaming-production-secrets.py', streaming_merged_env_file] + (['--local-images'] if streaming_local_release | bool else []) }}"
+        argv: "{{ ['python3', streaming_release_source + '/scripts/validate-streaming-production-secrets.py', streaming_merged_env_file] + (['--local-images'] if streaming_local_release | bool else []) + (['--monitoring'] if streaming_monitoring_enabled | bool else []) }}"
       become: false
       changed_when: false
       no_log: true
@@ -500,7 +500,7 @@
 
     - name: Build shared Compose argument vector
       ansible.builtin.set_fact:
-        streaming_compose_prefix: "{{ (['--profile', 'monitoring'] if streaming_monitoring_enabled | bool else []) + ['--project-name', streaming_project_name, '--env-file', streaming_merged_env_file, '--file', streaming_release_source + '/docker-compose.streaming.yml', '--file', streaming_release_source + '/docker-compose.streaming.production.yml'] + ([ '--file', streaming_release_source + '/docker-compose.streaming.local.yml'] if streaming_local_release | bool else []) + ([ '--file', streaming_offline_bundle_directory + '/docker-compose.streaming.offline.yml'] if streaming_remote_local_release | bool else []) }}"
+        streaming_compose_prefix: "{{ (['--profile', 'monitoring'] if streaming_monitoring_enabled | bool else []) + ['--project-name', streaming_project_name, '--env-file', streaming_merged_env_file, '--file', streaming_release_source + '/docker-compose.streaming.yml', '--file', streaming_release_source + '/docker-compose.streaming.production.yml'] + (['--file', streaming_release_source + '/docker-compose.streaming.monitoring.yml'] if streaming_monitoring_enabled | bool else []) + ([ '--file', streaming_release_source + '/docker-compose.streaming.local.yml'] if streaming_local_release | bool else []) + ([ '--file', streaming_offline_bundle_directory + '/docker-compose.streaming.offline.yml'] if streaming_remote_local_release | bool else []) }}"
 
     - name: Validate Compose before changing the running release
       ansible.builtin.command:
@@ -530,14 +530,28 @@
         mode: "0700"
       when: streaming_local_release | bool
 
-    - name: Install staging-aware project preflight without altering the accepted source checkout
+    - name: Install the current read-only deployment preflight helper
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/../../scripts/streaming-deploy-preflight.py"
         dest: "{{ streaming_preflight_script }}"
-        owner: "{{ streaming_local_state_owner }}"
-        group: "{{ streaming_local_state_group }}"
+        owner: "{{ streaming_local_state_owner if streaming_local_release | bool else 'root' }}"
+        group: "{{ streaming_local_state_group if streaming_local_release | bool else 'root' }}"
         mode: "0700"
-      when: streaming_local_release | bool and streaming_demo_dedicated_host | default(false) | bool
+
+    - name: Install the monitoring-only stop helper for safe disable and rollback paths
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/stop-streaming-monitoring.py"
+        dest: "{{ streaming_install_root }}/config/stop-streaming-monitoring.py"
+        owner: "{{ streaming_local_state_owner if streaming_local_release | bool else 'root' }}"
+        group: "{{ streaming_local_state_group if streaming_local_release | bool else 'root' }}"
+        mode: "0700"
+
+    - name: Verify production Compose loopback port availability before deployment
+      ansible.builtin.command:
+        argv: "{{ ['python3', streaming_preflight_script, '--ports-only', '--project', streaming_project_name, '--status-file', streaming_current_status_file, '--pending-file', streaming_pending_status_file, '--'] + streaming_compose_prefix }}"
+      changed_when: false
+      when: not streaming_local_release | bool
+      no_log: true
 
     - name: Install fail-closed release transition verifier
       ansible.builtin.copy:
@@ -881,8 +895,29 @@
 
     - name: Start optional private monitoring profile
       ansible.builtin.command:
-        argv: "{{ ['docker', 'compose'] + streaming_compose_prefix + ['up', '-d', '--no-build', '--pull', 'never', 'prometheus', 'alertmanager', 'kafka-exporter', 'streaming-postgres-exporter', 'keycloak-postgres-exporter', 'redis-exporter', 'blackbox-exporter', 'node-exporter'] }}"
-      changed_when: true
+        argv: "{{ ['docker', 'compose'] + streaming_compose_prefix + ['up', '-d', '--no-build', '--pull', 'never', 'prometheus', 'alertmanager', 'kafka-exporter', 'streaming-postgres-exporter', 'keycloak-postgres-exporter', 'redis-exporter', 'blackbox-exporter', 'node-exporter', 'grafana', 'cadvisor'] }}"
+      register: streaming_monitoring_start
+      changed_when: streaming_monitoring_start.rc == 0 and (streaming_monitoring_start.stdout ~ streaming_monitoring_start.stderr) is search('\\b(Created|Recreated|Started)\\b')
+      when: streaming_monitoring_enabled | bool
+      no_log: true
+
+    - name: Stop only this project's monitoring containers when disabled
+      ansible.builtin.command:
+        argv: [python3, "{{ streaming_install_root }}/config/stop-streaming-monitoring.py", "{{ streaming_project_name }}"]
+      register: streaming_monitoring_stop
+      changed_when: streaming_monitoring_stop.rc == 0 and (streaming_monitoring_stop.stdout | from_json).stoppedCount | int > 0
+      when: not streaming_monitoring_enabled | bool
+      no_log: true
+
+    - name: Wait for Grafana and cAdvisor health when monitoring is enabled
+      ansible.builtin.command:
+        argv: "{{ ['python3', streaming_release_source + '/scripts/streaming-compose-health.py', item] + streaming_compose_prefix }}"
+      loop: [grafana, cadvisor]
+      register: streaming_monitoring_health
+      changed_when: false
+      retries: 30
+      delay: 5
+      until: streaming_monitoring_health.rc == 0
       when: streaming_monitoring_enabled | bool
       no_log: true
 

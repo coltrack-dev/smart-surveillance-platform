@@ -1,21 +1,28 @@
 # Monitoring Deployment Guide
 
-The monitoring stack is part of the maintained `docker-compose.streaming.yml` plus `docker-compose.streaming.production.yml` `monitoring` profile. It remains disabled unless the profile is explicitly selected. The production overlay now includes Prometheus, Alertmanager, Node Exporter, cAdvisor, Grafana, PostgreSQL/Kafka/Redis exporters and Blackbox Exporter.
+The monitoring stack uses the maintained `docker-compose.streaming.yml`, `docker-compose.streaming.production.yml` and optional `docker-compose.streaming.monitoring.yml` overlay with the `monitoring` profile. It remains disabled unless explicitly selected. The production overlay includes Prometheus, Alertmanager, Node Exporter, PostgreSQL/Kafka/Redis exporters and Blackbox Exporter; the optional monitoring overlay adds cAdvisor and Grafana to the same Compose project.
 
 ## Isolated deployment
 
 Use a dedicated VMware Streaming test host and a unique Compose project, for example `phase44b-vmware`. Do not use the Phase 4.3 public Gateway inventory or the iMac deployment. Use the deployment's protected env file and secret files; set `STREAMING_PROMETHEUS_RETENTION_TIME=7d`, `STREAMING_PROMETHEUS_RETENTION_SIZE=1GB`, and a non-conflicting `STREAMING_GRAFANA_PORT` (for example 3300). The image variables for Grafana and cAdvisor must be immutable image digests approved for the test environment.
 
-Representative command, from the isolated Streaming release directory:
+Before starting monitoring, validate the protected environment and credentials. The environment must contain immutable Grafana and cAdvisor references plus `STREAMING_GRAFANA_ADMIN_PASSWORD_FILE`. The admin password and Prometheus health password files must be readable by Grafana UID 472 while remaining private: use owner UID 472 with mode 0600, group GID 472 with mode 0440, or mode 0444 inside the deployment's mode-0700 secret directory. The validator never prints credential values. Run it first, from the isolated Streaming release directory:
+
+```sh
+python3 scripts/validate-streaming-production-secrets.py /secure/phase44b.env --monitoring
+```
+
+Representative startup command, using the same environment and project:
 
 ```sh
 docker compose --project-name phase44b-vmware --env-file /secure/phase44b.env \
   -f docker-compose.streaming.yml -f docker-compose.streaming.production.yml \
+  -f docker-compose.streaming.monitoring.yml \
   --profile monitoring up -d prometheus alertmanager node-exporter cadvisor grafana \
   kafka-exporter streaming-postgres-exporter keycloak-postgres-exporter redis-exporter blackbox-exporter
 ```
 
-This command also requires the monitoring credentials/receiver files and all base Streaming production variables. Do not run it against another project's env file or project name. The Prometheus port defaults to loopback 9090 and Grafana to loopback 3000; choose unused local bindings. Exporters and cAdvisor have no host-published ports.
+This command also requires the monitoring credentials/receiver files and all base Streaming production variables. Do not run it against another project's env file or project name. Keep the same `--project-name` for the base and monitoring services; the overlay does not create a separate deployment. The Prometheus port defaults to loopback 9090 and Grafana to loopback 3000; choose unused local bindings. Exporters and cAdvisor have no host-published ports.
 
 ## Access
 

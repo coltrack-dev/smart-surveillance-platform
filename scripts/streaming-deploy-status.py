@@ -13,7 +13,28 @@ CORE_SERVICES = {
 MONITORING_SERVICES = {
     "prometheus", "alertmanager", "kafka-exporter", "streaming-postgres-exporter",
     "keycloak-postgres-exporter", "redis-exporter", "blackbox-exporter", "node-exporter",
+    "grafana", "cadvisor",
 }
+MONITORING_HEALTH_SERVICES = {"grafana", "cadvisor"}
+
+
+def monitoring_enabled(compose_args: list[str]) -> bool:
+    for index, argument in enumerate(compose_args):
+        if argument == "--profile" and index + 1 < len(compose_args):
+            if compose_args[index + 1] == "monitoring":
+                return True
+        if argument == "--profile=monitoring":
+            return True
+    return False
+
+
+def unhealthy_monitoring_services(rows: list[dict], enabled: bool) -> list[str]:
+    if not enabled:
+        return []
+    return sorted(
+        row.get("Service") for row in rows
+        if row.get("Service") in MONITORING_HEALTH_SERVICES and row.get("Health") != "healthy"
+    )
 
 
 def main() -> int:
@@ -45,12 +66,15 @@ def main() -> int:
     except (AttributeError, ValueError):
         print("compose returned an invalid status response", file=sys.stderr)
         return 1
-    expected = CORE_SERVICES | (MONITORING_SERVICES if "monitoring" in sys.argv else set())
+    is_monitoring_enabled = monitoring_enabled(sys.argv[1:])
+    expected = CORE_SERVICES | (MONITORING_SERVICES if is_monitoring_enabled else set())
     actual = {row.get("Service") for row in rows}
     missing = sorted(expected - actual)
-    print(json.dumps({"services": rows, "missingServices": missing}, sort_keys=True))
+    unhealthy_monitoring = unhealthy_monitoring_services(rows, is_monitoring_enabled)
+    print(json.dumps({"services": rows, "missingServices": missing,
+                      "unhealthyMonitoringServices": unhealthy_monitoring}, sort_keys=True))
     if expected - actual or any(row.get("State") != "running" or
-                       row.get("Health") not in (None, "", "healthy") for row in rows):
+                       row.get("Health") not in (None, "", "healthy") for row in rows) or unhealthy_monitoring:
         return 1
     return 0
 

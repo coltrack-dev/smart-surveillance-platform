@@ -5,10 +5,18 @@ import json
 import subprocess
 import sys
 
-ALLOWED = {
+REQUIRED_SERVICES = {
     "streaming-postgres", "keycloak-postgres", "kafka",
     "playback-rate-limiter", "mediamtx", "keycloak",
 }
+OPTIONAL_MONITORING_SERVICES = {"grafana", "cadvisor"}
+
+
+def selected_services(services: dict) -> list[str]:
+    optional = OPTIONAL_MONITORING_SERVICES & services.keys()
+    if optional and optional != OPTIONAL_MONITORING_SERVICES:
+        raise ValueError("the optional monitoring overlay must define both Grafana and cAdvisor")
+    return sorted(REQUIRED_SERVICES | optional)
 
 
 def run(command: list[str]) -> subprocess.CompletedProcess[str]:
@@ -26,7 +34,8 @@ def main() -> int:
             raise ValueError("Compose configuration validation failed")
         services = json.loads(config_result.stdout).get("services", {})
         missing = []
-        for name in sorted(ALLOWED):
+        required_services = selected_services(services)
+        for name in required_services:
             if name not in services:
                 raise ValueError("a required infrastructure service is absent")
             image = services[name].get("image")
@@ -40,7 +49,7 @@ def main() -> int:
             if pull.returncode:
                 raise ValueError("pulling a missing infrastructure image failed")
         print(json.dumps({"result": "PASS", "pulledInfrastructureServices": missing,
-                          "alreadyPresent": len(ALLOWED) - len(missing)}))
+                          "alreadyPresent": len(required_services) - len(missing)}))
         return 0
     except (OSError, ValueError, json.JSONDecodeError) as error:
         print(f"infrastructure image preflight failed: {error}", file=sys.stderr)

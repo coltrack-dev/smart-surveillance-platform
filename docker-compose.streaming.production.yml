@@ -349,67 +349,6 @@ services:
     restart: unless-stopped
     logging: *rotating-logs
 
-  grafana:
-    image: ${STREAMING_PRODUCTION_GRAFANA_IMAGE:?Set the immutable Grafana image digest}
-    profiles: ["monitoring"]
-    pull_policy: always
-    cpus: 0.5
-    mem_limit: 384m
-    read_only: true
-    security_opt: ["no-new-privileges:true"]
-    cap_drop: ["ALL"]
-    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
-    environment:
-      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/streaming-grafana-admin-password
-      GF_USERS_ALLOW_SIGN_UP: "false"
-      GF_AUTH_ANONYMOUS_ENABLED: "false"
-      GF_SERVER_HTTP_ADDR: 0.0.0.0
-      GF_SERVER_HTTP_PORT: "3000"
-      GF_PATHS_PROVISIONING: /etc/grafana/provisioning
-    volumes:
-      - ./deploy/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./deploy/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
-      - streaming-grafana-data:/var/lib/grafana
-    secrets: [streaming-grafana-admin-password]
-    ports:
-      - "127.0.0.1:${STREAMING_GRAFANA_PORT:-3000}:3000"
-    depends_on:
-      prometheus:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "wget", "--quiet", "--spider", "http://localhost:3000/api/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
-    restart: unless-stopped
-    logging: *rotating-logs
-
-  cadvisor:
-    image: ${STREAMING_PRODUCTION_CADVISOR_IMAGE:?Set the immutable cAdvisor image digest}
-    profiles: ["monitoring"]
-    pull_policy: always
-    cpus: 0.25
-    mem_limit: 192m
-    read_only: true
-    security_opt: ["no-new-privileges:true"]
-    cap_drop: ["ALL"]
-    devices: ["/dev/kmsg:/dev/kmsg"]
-    volumes:
-      - /:/rootfs:ro
-      - /var/run:/var/run:ro
-      - /sys:/sys:ro
-      - /var/lib/docker:/var/lib/docker:ro
-      - /dev/disk:/dev/disk:ro
-    expose: ["8080"]
-    healthcheck:
-      test: ["CMD-SHELL", "wget --quiet --spider http://localhost:8080/healthz"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-    restart: unless-stopped
-    logging: *rotating-logs
-
   alertmanager:
     image: quay.io/prometheus/alertmanager@sha256:e9733bafb1bdef9b00e25a21f8f99dc26a22224bf16641ad754d1649f4c3357a
     profiles: ["monitoring"]
@@ -579,7 +518,6 @@ volumes:
   # Compose scopes this named volume to the selected project.
   streaming-prometheus-data: {}
   streaming-alertmanager-data: {}
-  streaming-grafana-data: {}
 
 secrets:
   streaming-agent-metrics-token:
@@ -588,8 +526,6 @@ secrets:
     file: ${STREAMING_MONITORING_OIDC_CLIENT_SECRET_FILE:?Set a mode-0600 Keycloak monitoring client secret file}
   streaming-prometheus-health-password:
     file: ${STREAMING_PROMETHEUS_HEALTH_PASSWORD_FILE:?Set the Prometheus operator password in a protected file}
-  streaming-grafana-admin-password:
-    file: ${STREAMING_GRAFANA_ADMIN_PASSWORD_FILE:?Set Grafana admin password in a protected file}
   streaming-postgres-monitor-password:
     file: ${STREAMING_POSTGRES_MONITOR_PASSWORD_FILE:?Set a mode-0600 Streaming PostgreSQL monitor password file}
   keycloak-postgres-monitor-password:

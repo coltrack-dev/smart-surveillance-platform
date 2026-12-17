@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only isolation checks for a local Compose rehearsal."""
+"""Read-only published-port checks and isolation checks for Compose deployments."""
 
 import argparse
 import ipaddress
@@ -18,20 +18,40 @@ def run(args: list[str]) -> str:
     return result.stdout
 
 
+def check_loopback_ports(config: dict, owned_ports: set[tuple[str, int]]) -> int:
+    ports = set()
+    for service in config.get("services", {}).values():
+        for port in service.get("ports", []):
+            host_ip = port.get("host_ip", "")
+            if host_ip not in ("127.0.0.1", "::1"):
+                raise ValueError("Compose published ports must bind to loopback")
+            ports.add((host_ip, int(port["published"])))
+    for host_ip, port in sorted(ports):
+        if (host_ip, port) in owned_ports:
+            continue
+        family = socket.AF_INET6 if ":" in host_ip else socket.AF_INET
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
+            probe.bind((host_ip, port, 0, 0) if family == socket.AF_INET6 else (host_ip, port))
+    return len(ports)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--project", required=True)
     parser.add_argument("--status-file", required=True)
     parser.add_argument("--pending-file", required=True)
+    parser.add_argument("--ports-only", action="store_true",
+                        help="check Compose loopback port conflicts without local rehearsal isolation checks")
     options, compose_args = parser.parse_known_args()
     try:
         if compose_args and compose_args[0] == "--":
             compose_args = compose_args[1:]
-        if not re.fullmatch(r"phase[0-9]+[a-z0-9]*-[a-z0-9-]+", options.project):
+        if not options.ports_only and not re.fullmatch(r"phase[0-9]+[a-z0-9]*-[a-z0-9-]+", options.project):
             raise ValueError("local isolated project must use a phase-prefixed project name")
         existing = run(["docker", "ps", "--all", "--quiet", "--filter",
                         f"label=com.docker.compose.project={options.project}"]).split()
-        if existing and not (Path(options.status_file).is_file() or Path(options.pending_file).is_file()):
+        if (not options.ports_only and existing
+                and not (Path(options.status_file).is_file() or Path(options.pending_file).is_file())):
             raise ValueError("project name already has containers but no matching release status or recovery journal")
         owned_ports = set()
         if existing:
@@ -44,19 +64,13 @@ def main() -> int:
                             owned_ports.add((address, int(binding["HostPort"])))
 
         config = json.loads(run(["docker", "compose", *compose_args, "config", "--format", "json"]))
-        ports = set()
-        for service in config.get("services", {}).values():
-            for port in service.get("ports", []):
-                host_ip = port.get("host_ip", "")
-                if host_ip not in ("127.0.0.1", "::1"):
-                    raise ValueError("local rehearsal contains a non-loopback published port")
-                ports.add((host_ip, int(port["published"])))
-        for host_ip, port in sorted(ports):
-            if (host_ip, port) in owned_ports:
-                continue
-            family = socket.AF_INET6 if ":" in host_ip else socket.AF_INET
-            with socket.socket(family, socket.SOCK_STREAM) as probe:
-                probe.bind((host_ip, port, 0, 0) if family == socket.AF_INET6 else (host_ip, port))
+        ports_checked = check_loopback_ports(config, owned_ports)
+
+        if options.ports_only:
+            print(json.dumps({"result": "PASS", "project": options.project,
+                              "loopbackPortsChecked": ports_checked,
+                              "existingProjectContainers": len(existing)}))
+            return 0
 
         requested = []
         for network in config.get("networks", {}).values():
@@ -77,7 +91,7 @@ def main() -> int:
                     raise ValueError("a rehearsal subnet overlaps an existing Docker network")
 
         print(json.dumps({"result": "PASS", "project": options.project,
-                          "loopbackPortsChecked": len(ports), "subnetsChecked": len(requested),
+                          "loopbackPortsChecked": ports_checked, "subnetsChecked": len(requested),
                           "existingProjectContainers": len(existing)}))
         return 0
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:

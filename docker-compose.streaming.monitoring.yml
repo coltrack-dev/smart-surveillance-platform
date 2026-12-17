@@ -1,0 +1,86 @@
+# Optional Grafana and cAdvisor services for the existing Streaming project.
+# Include this overlay only when the monitoring profile is enabled.
+services:
+  grafana:
+    image: ${STREAMING_PRODUCTION_GRAFANA_IMAGE:-grafana/grafana:11.5.2@sha256:8b37a2f028f164ce7b9889e1765b9d6ee23fec80f871d156fbf436d6198d32b7}
+    profiles: ["monitoring"]
+    pull_policy: always
+    cpus: 0.5
+    mem_limit: 384m
+    read_only: true
+    # Grafana 11.5.2's /run.sh does not drop privileges. Run the bootstrap and
+    # server directly as the image's grafana UID; provision the protected host
+    # secret as UID/GID 472 with mode 0400 (never world-readable).
+    user: "472:472"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - export PROMETHEUS_OPERATOR_PASSWORD="$$(cat /run/secrets/streaming-prometheus-health-password)"; exec /run.sh
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/streaming-grafana-admin-password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SERVER_HTTP_ADDR: 0.0.0.0
+      GF_SERVER_HTTP_PORT: "3000"
+      GF_PATHS_PROVISIONING: /etc/grafana/provisioning
+    volumes:
+      - ./deploy/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - streaming-grafana-data:/var/lib/grafana
+    secrets:
+      - streaming-grafana-admin-password
+      - streaming-prometheus-health-password
+    ports:
+      - "127.0.0.1:${STREAMING_GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  cadvisor:
+    image: ${STREAMING_PRODUCTION_CADVISOR_IMAGE:-gcr.io/cadvisor/cadvisor:v0.49.1@sha256:3cde6faf0791ebf7b41d6f8ae7145466fed712ea6f252c935294d2608b1af388}
+    profiles: ["monitoring"]
+    pull_policy: always
+    cpus: 0.25
+    mem_limit: 192m
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    volumes:
+      - /:/rootfs:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+    command: ["--docker_only=true", "--store_container_labels=false", "--housekeeping_interval=30s"]
+    expose: ["8080"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --spider http://localhost:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+volumes:
+  streaming-grafana-data: {}
+
+secrets:
+  streaming-grafana-admin-password:
+    file: ${STREAMING_GRAFANA_ADMIN_PASSWORD_FILE:-/dev/null}

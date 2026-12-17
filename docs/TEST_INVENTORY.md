@@ -1476,3 +1476,16 @@ Detailed gate matrix: [`external-gateway/ACCEPTANCE_PLAN.md`](external-gateway/A
 - Added Grafana/cAdvisor to the existing opt-in Streaming monitoring profile, Grafana provisioning and an infrastructure dashboard. Prometheus retention is configurable while retaining production defaults. Added deployment and acceptance documents under `docs/observability/`.
 - MON-01 PASS by checked-in Ansible default. MON-02 BLOCKED: available `phase426b-staging.example.yml` maps `vmware-staging` to local Gateway deployment, not an isolated Streaming test environment; no monitoring containers were started. MON-03 through MON-07 and MON-10 through MON-13 NOT RUN or BLOCKED as recorded in `PHASE_4_4B_ACCEPTANCE.md`; MON-08/09/14 are partial static configuration only.
 - `python3 -m json.tool deploy/monitoring/grafana/dashboards/infrastructure.json` passed. `git diff --check` passed after removing Phase 4.4A EOF whitespace. Compose config validation was attempted but is blocked by missing required environment values, first reported as `PLAYBACK_RATE_LIMIT_REDIS_PASSWORD`; no secret values were supplied or logged. Ansible syntax validation and runtime/resource acceptance remain NOT RUN.
+
+### FIX-02C — fail-closed optional monitoring validation
+
+- Extended `scripts/validate-streaming-production-secrets.py` with opt-in `--monitoring` validation for explicit digest-pinned Grafana/cAdvisor references, Grafana admin password and the Prometheus health credential consumed by Grafana. Credential diagnostics never include values. UID 472 readability is restricted to owner UID 472, group GID 472, or mode 0444 inside an already-private mode-0700 directory; public permissions are rejected.
+- The supported Ansible deployment passes `--monitoring` only when monitoring is enabled. The manual monitoring deployment guide now requires validation before startup and selects the existing monitoring overlay in the same Compose project.
+- Focused synthetic validation: VAL-01 through VAL-10 **PASS** (10 tests, 0 failures). No production credentials or deployment environment were read or modified. Containers and runtime acceptance were **NOT RUN**.
+
+### FIX-03 — Ansible monitoring lifecycle integration
+
+- Maintained Ansible selects the monitoring overlay only when enabled, validates before startup, prepares local monitoring images, preflights loopback port conflicts, requires healthy Grafana/cAdvisor status and records their Compose status in the deployment record. Disabling monitoring stops only running monitor containers with the exact Compose project/service labels; it does not remove project volumes or application services. Monitoring start/stop change reporting is idempotent.
+- `ANSIBLE_LOCAL_TEMP=/tmp/ansible-fix03-localtmp ansible-playbook --syntax-check deploy/ansible/deploy-streaming.yml` **PASS** (implicit-host inventory warnings only).
+- Quiet Compose validation with isolated synthetic inputs: monitoring disabled **PASS**; monitoring enabled with `docker-compose.streaming.monitoring.yml` and profile **PASS**. No effective Compose configuration or credential values were printed.
+- Focused Python validation **PASS**: 6 lifecycle regression tests and the existing VAL-01–VAL-10 tests (16 total, 0 failures). `git diff --check` **PASS**. Runtime deployment/upgrade/rollback/stop, image pulls, and health acceptance were **NOT RUN**.
