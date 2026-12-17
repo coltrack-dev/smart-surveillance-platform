@@ -6,7 +6,7 @@
   vars:
     monitoring_root: /opt/streaming-monitoring
     monitoring_action: deploy
-    monitoring_supported_actions: [preflight, deploy, upgrade, status, acceptance, measure, summarize, stop, rollback]
+    monitoring_supported_actions: [preflight, deploy, upgrade, status, acceptance, measure, summarize, security-rollout, stop, rollback]
   tasks:
     - name: Validate requested monitoring action
       ansible.builtin.assert:
@@ -123,12 +123,32 @@
             mode: "0440"
           loop: [prometheus.yml, prometheus-web.yml]
 
+    - name: Install only the reviewed Docker API security rollout files
+      when: monitoring_action == 'security-rollout'
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ monitoring_root }}/{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: "{{ playbook_dir }}/../../docker-compose.imac-monitoring.yml", dest: docker-compose.imac-monitoring.yml, mode: "0644" }
+        - { src: "{{ playbook_dir }}/../../scripts/streaming-monitoring.py", dest: streaming-monitoring.py, mode: "0750" }
+        - { src: "{{ playbook_dir }}/../../deploy/monitoring/imac/docker-container-exporter.py", dest: docker-container-exporter.py, mode: "0644" }
+        - { src: "{{ playbook_dir }}/../../deploy/monitoring/imac/docker-api-filter.py", dest: docker-api-filter.py, mode: "0644" }
+
     - name: Run monitoring preflight before any container start
       ansible.builtin.command:
         argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", preflight]
       register: monitoring_preflight
       changed_when: false
       when: monitoring_action == 'preflight'
+
+    - name: Validate and reconcile only the Docker API proxy/filter/collector services
+      ansible.builtin.command:
+        argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", security-rollout]
+      register: monitoring_security_rollout
+      when: monitoring_action == 'security-rollout'
 
     - name: Deploy or upgrade only the monitoring project services
       ansible.builtin.command:

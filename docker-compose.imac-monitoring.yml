@@ -201,7 +201,7 @@ services:
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:2376/-/healthy', timeout=3).read()"]
       interval: 20s
-      timeout: 5s
+      timeout: 15s
       retries: 3
       start_period: 10s
     restart: unless-stopped
@@ -253,7 +253,7 @@ networks:
   monitoring:
     name: streaming-monitoring-net
     driver: bridge
-    internal: true
+    internal: ${MONITORING_NETWORK_INTERNAL:-true}
     ipam:
       config:
         - subnet: ${MONITORING_SUBNET:-10.253.240.0/24}

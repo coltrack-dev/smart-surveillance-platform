@@ -109,7 +109,7 @@ class ImacDockerApiFilterTest(unittest.TestCase):
         self.assertIn("networks: [docker-api, docker-collector]", request_filter)
         self.assertIn("internal: true", compose.split("  docker-api:", 1)[1].split("  docker-collector:", 1)[0])
         self.assertIn("internal: true", compose.split("  docker-collector:", 1)[1])
-        self.assertIn("internal: true", monitoring)
+        self.assertIn("internal: ${MONITORING_NETWORK_INTERNAL:-true}", monitoring)
         self.assertIn('user: "65534:65534"', request_filter)
         self.assertIn('read_only: true', request_filter)
         self.assertIn('cap_drop: ["ALL"]', request_filter)

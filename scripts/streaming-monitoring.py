@@ -38,8 +38,11 @@ IMAGES = (
 )
 
 
-def run(args, timeout=60, check=False):
-    result = subprocess.run(args, text=True, capture_output=True, timeout=timeout, check=False)
+def run(args, timeout=60, check=False, env=None):
+    child_env = os.environ.copy()
+    if env:
+        child_env.update(env)
+    result = subprocess.run(args, text=True, capture_output=True, timeout=timeout, check=False, env=child_env)
     if check and result.returncode:
         diagnostic = (result.stderr or result.stdout).strip()
         diagnostic = re.sub(r"(?i)(password|token|secret)([=: ])+[^\s,;]+", r"\1=[redacted]", diagnostic)
@@ -47,10 +50,188 @@ def run(args, timeout=60, check=False):
     return result
 
 
-def compose(*args, timeout=120, check=False):
+def compose(*args, timeout=120, check=False, env=None):
     return run(["docker", "compose", "--project-name", PROJECT,
                 "--env-file", str(ROOT / "monitoring.env"),
-                "--file", str(ROOT / "docker-compose.imac-monitoring.yml"), *args], timeout=timeout, check=check)
+                "--file", str(ROOT / "docker-compose.imac-monitoring.yml"), *args], timeout=timeout, check=check, env=env)
+
+
+def compose_container_ids(service):
+    result = compose("ps", "-q", service)
+    if result.returncode:
+        raise RuntimeError(f"Unable to inspect monitoring service {service}")
+    return result.stdout.split()
+
+
+def network_members(name):
+    result = run(["docker", "network", "inspect", name], check=True)
+    rows = json.loads(result.stdout)
+    if len(rows) != 1:
+        raise RuntimeError(f"Expected one project network named {name}")
+    return rows[0]
+
+
+def volume_snapshot():
+    result = run(["docker", "volume", "ls", "-q", "--filter", f"label=com.docker.compose.project={PROJECT}"])
+    if result.returncode:
+        raise RuntimeError("Unable to enumerate monitoring project volumes")
+    names = sorted(result.stdout.split())
+    return names
+
+
+def docker_api_runtime_probe():
+    collector_ids = compose_container_ids("docker-container-exporter")
+    if len(collector_ids) != 1:
+        raise RuntimeError("Expected one running Docker metrics collector")
+    probe = r'''import json, urllib.error, urllib.request
+base="http://docker-api-filter:2376/v1.44"
+def request(path, method="GET"):
+    req=urllib.request.Request(base+path, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=8) as response:
+            body=response.read()
+            return response.status, body
+    except urllib.error.HTTPError as error:
+        return error.code, error.read()
+code, body=request("/containers/json?all=0")
+assert code==200, "allowed container listing did not return 200"
+items=json.loads(body)
+assert items and all(set(item)=={"Id","Names","Labels"} for item in items), "unexpected metadata fields"
+apps=[item for item in items if item["Labels"].get("com.docker.compose.project")=="phase426b-imac18-2"]
+assert len(apps)==13, "expected 13 allowlisted Streaming containers"
+assert all(set(item["Labels"])=={"com.docker.compose.project","com.docker.compose.service"} for item in items), "sensitive or arbitrary labels exposed"
+assert all(set(item["Labels"].values()) for item in items), "incomplete container identity"
+stats_ok=0
+for item in apps:
+    status, raw=request("/containers/"+item["Id"]+"/stats?stream=false")
+    assert status==200, "allowed stats request was rejected"
+    stats=json.loads(raw)
+    assert isinstance(stats.get("cpu_stats"),dict) and isinstance(stats.get("memory_stats"),dict), "CPU/memory stats missing"
+    assert isinstance(stats.get("networks"),dict), "network stats missing"
+    stats_ok+=1
+cid=apps[0]["Id"]
+denied=[
+ ("GET", "/containers/"+cid+"/json"),
+ ("GET", "/containers/"+cid+"/logs?stdout=1"),
+ ("GET", "/containers/json?all=1"),
+ ("GET", "/containers/"+cid+"/stats?stream=true"),
+ ("GET", "/secrets"), ("GET", "/volumes"), ("GET", "/images/json"),
+ ("POST", "/containers/create"),
+ ("POST", "/containers/"+cid+"/exec"),
+ ("POST", "/exec/"+"0"*64+"/start"),
+ ("POST", "/containers/"+cid+"/start"),
+ ("PATCH", "/containers/"+cid+""),
+ ("PUT", "/containers/"+cid+"/archive?path=/"),
+ ("DELETE", "/containers/"+cid+""),
+]
+codes=[request(path,method)[0] for method,path in denied]
+assert all(status==403 for status in codes), "one or more forbidden Docker operations were not rejected"
+assert all(code==403 for code in [request("/containers/"+"f"*64+"/stats?stream=false")[0]]), "unknown container stats were not rejected"
+print(json.dumps({"status":"PASS","listed_containers":len(items),"streaming_containers":len(apps),"stats_success":stats_ok,"sensitive_fields_exposed":0,"denied_operations":len(denied)+1,"all_denied_http_403":True},sort_keys=True))
+'''
+    result = run(["docker", "exec", collector_ids[0], "python", "-c", probe], timeout=180)
+    if result.returncode:
+        raise RuntimeError("Runtime Docker API filter probe failed; details withheld to avoid exposing response metadata")
+    try:
+        summary = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise RuntimeError("Runtime Docker API filter probe returned invalid sanitized evidence") from error
+    if summary.get("status") != "PASS":
+        raise RuntimeError("Runtime Docker API filter probe did not pass")
+    return summary
+
+
+def security_rollout():
+    # Preserve the already-running shared network's mode. Recreating it would
+    # restart unrelated monitoring services, so the rollout only updates the
+    # dedicated Docker API and collector networks.
+    current_monitoring_net = run(["docker", "network", "inspect", "streaming-monitoring-net"])
+    if current_monitoring_net.returncode:
+        raise RuntimeError("Existing streaming-monitoring-net was not found; rollout stopped")
+    parsed_monitoring_net = json.loads(current_monitoring_net.stdout)
+    if len(parsed_monitoring_net) != 1:
+        raise RuntimeError("Expected exactly one existing streaming-monitoring-net")
+    monitoring_net_internal = bool(parsed_monitoring_net[0].get("Internal"))
+    compose_env = {"MONITORING_NETWORK_INTERNAL": str(monitoring_net_internal).lower()}
+    # Validate quietly before any service or network reconciliation.
+    compose("config", "--quiet", timeout=120, check=True, env=compose_env)
+    apps_before = app_snapshot()
+    video_before = mediamtx_snapshot()
+    volumes_before = volume_snapshot()
+    if not all(name in volumes_before for name in (
+            "streaming-monitoring_streaming-monitoring-prometheus-data",
+            "streaming-monitoring_streaming-monitoring-grafana-data")):
+        raise RuntimeError("Expected Prometheus and Grafana persistent volumes are missing; rollout stopped")
+    unaffected = ("prometheus", "grafana", "node-exporter", "cadvisor")
+    ids_before = {name: compose_container_ids(name) for name in unaffected + ("docker-api-proxy",)}
+    if any(len(ids_before[name]) != 1 for name in ids_before):
+        raise RuntimeError("An existing monitoring service is missing; rollout stopped")
+    # Both services use the already-present pinned Python image. Never pull or rebuild here.
+    image = "python:3.13.11-alpine3.23@sha256:0d8324e4e3453ec8586b886b95e8fc901689f936c413fdf6ae7d93a32a95956e"
+    image_check = run(["docker", "image", "inspect", image, "--format", "{{.Os}}/{{.Architecture}}"])
+    if image_check.returncode or image_check.stdout.strip() != "linux/amd64":
+        raise RuntimeError("Pinned linux/amd64 Python image is unavailable locally; no pull was attempted")
+    compose("up", "-d", "--no-deps", "--pull", "never", "docker-api-proxy", "docker-api-filter",
+            "docker-container-exporter", timeout=240, check=True, env=compose_env)
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        rows = service_status()
+        wanted = {"docker-api-proxy", "docker-api-filter", "docker-container-exporter"}
+        ready = {row["service"] for row in rows if row["service"] in wanted
+                 and row["state"] == "running" and row["health"] == "healthy"}
+        if ready == wanted:
+            break
+        time.sleep(5)
+    else:
+        raise RuntimeError("Docker API proxy, filter and collector did not become healthy")
+
+    proxy_ids = compose_container_ids("docker-api-proxy")
+    filter_ids = compose_container_ids("docker-api-filter")
+    exporter_ids = compose_container_ids("docker-container-exporter")
+    api_net = network_members("streaming-monitoring-docker-api")
+    collector_net = network_members("streaming-monitoring-docker-collector")
+    api_members = set((api_net.get("Containers") or {}).keys())
+    collector_members = set((collector_net.get("Containers") or {}).keys())
+    network_scope = (api_net.get("Internal") is True and collector_net.get("Internal") is True
+                     and api_members == set(proxy_ids + filter_ids)
+                     and collector_members == set(filter_ids + exporter_ids))
+    if not network_scope:
+        raise RuntimeError("Docker API network membership is not restricted to proxy/filter and filter/collector")
+    api_probe = docker_api_runtime_probe()
+    # Recheck application identity, restart counts, health and active MediaMTX sessions immediately after rollout.
+    apps_after = app_snapshot()
+    video_after = mediamtx_snapshot()
+    volumes_after = volume_snapshot()
+    if apps_after != apps_before:
+        raise RuntimeError("Streaming application container IDs, restart counts or health changed during rollout")
+    if volumes_after != volumes_before:
+        raise RuntimeError("Monitoring volume set changed during rollout")
+    if not (video_before.get("ready_paths") and video_after.get("ready_paths")
+            and video_before.get("rtsp_sessions") and video_after.get("rtsp_sessions")):
+        raise RuntimeError("MediaMTX ready paths or active RTSP sessions were not present before and after rollout")
+    unaffected_after = {name: compose_container_ids(name) for name in unaffected}
+    if any(unaffected_after[name] != ids_before[name] for name in unaffected):
+        raise RuntimeError("An unaffected monitoring service was recreated")
+    if compose_container_ids("docker-api-proxy") != proxy_ids:
+        raise RuntimeError("The existing Docker API proxy container was unexpectedly recreated")
+    # The full functional acceptance is read-only and checks Grafana dashboards, targets, and all 13 app metrics.
+    functional = acceptance()
+    evidence = {
+        "status": "PASS" if functional.get("overall") == "PASS" else "FAIL",
+        "docker_api_runtime": api_probe,
+        "network_scope": {"status": "PASS", "api_internal": api_net.get("Internal"),
+                          "api_members": len(api_members), "collector_internal": collector_net.get("Internal"),
+                          "collector_members": len(collector_members), "exporter_on_api_network": bool(set(exporter_ids) & api_members),
+                          "existing_monitoring_network_internal_preserved": monitoring_net_internal},
+        "unaffected_monitoring_ids_preserved": True,
+        "application_ids_restarts_health_preserved": True,
+        "monitoring_volumes_preserved": True,
+        "video_before": video_before,
+        "video_after": video_after,
+        "functional_acceptance": functional,
+    }
+    write_json(ROOT / "state/docker-api-security-rollout.json", evidence)
+    return evidence
 
 
 def app_snapshot():
@@ -502,16 +683,39 @@ def acceptance():
     datasource_status, datasource = request_json(GRAFANA_URL + "/api/datasources/uid/prometheus/health", ("admin", grafana_password))
     home_status, home = request_json(GRAFANA_URL + "/api/dashboards/home", ("admin", grafana_password))
     dash = {}
+    dashboard_bodies = {}
     for uid in ("streaming-platform-overview", "streaming-infra", "streaming-containers"):
         code, body = request_json(GRAFANA_URL + "/api/dashboards/uid/" + uid, ("admin", grafana_password))
         dash[uid] = code == 200 and body.get("dashboard", {}).get("uid") == uid
+        if code == 200:
+            dashboard_bodies[uid] = body.get("dashboard", {})
+    def dashboard_expressions(node):
+        expressions = []
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in {"expr", "query"} and isinstance(value, str):
+                    expressions.append(value)
+                expressions.extend(dashboard_expressions(value))
+        elif isinstance(node, list):
+            for value in node:
+                expressions.extend(dashboard_expressions(value))
+        return expressions
+    container_expressions = dashboard_expressions(dashboard_bodies.get("streaming-containers", {}))
+    required_container_metrics = ("streaming_container_cpu_usage_seconds_total",
+                                  "streaming_container_memory_working_set_bytes",
+                                  "streaming_container_network_receive_bytes_total",
+                                  "streaming_container_network_transmit_bytes_total")
+    container_dashboard = all(any(metric in expression for expression in container_expressions)
+                              for metric in required_container_metrics)
     evidence["grafana"] = {"health_http": grafana_health, "health_database": health.get("database"),
                            "datasource_http": datasource_status, "datasource_status": datasource.get("status"),
-                           "home_http": home_status, "home_uid": home.get("dashboard", {}).get("uid"), "dashboards": dash}
+                           "home_http": home_status, "home_uid": home.get("dashboard", {}).get("uid"),
+                           "dashboards": dash, "container_dashboard_metric_queries": container_dashboard}
     evidence["checks"]["grafana_provisioning"] = "PASS" if (
         grafana_health == 200 and health.get("database") == "ok" and datasource_status == 200
         and datasource.get("status") == "OK" and home_status == 200
-        and home.get("dashboard", {}).get("uid") == "streaming-platform-overview" and all(dash.values())) else "FAIL"
+        and home.get("dashboard", {}).get("uid") == "streaming-platform-overview" and all(dash.values())
+        and container_dashboard) else "FAIL"
     grafana_rows = compose("ps", "-q", "grafana")
     grafana_id = grafana_rows.stdout.strip()
     runtime_uid = run(["docker", "exec", grafana_id, "id", "-u"]) if grafana_id else None
@@ -648,7 +852,7 @@ def measure(duration=600, interval=15):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preflight", "deploy", "upgrade", "status", "acceptance", "measure", "summarize", "stop", "rollback"))
+    parser.add_argument("action", choices=("preflight", "deploy", "upgrade", "status", "acceptance", "measure", "summarize", "security-rollout", "stop", "rollback"))
     args = parser.parse_args()
     try:
         if args.action == "preflight":
@@ -659,6 +863,8 @@ def main():
             result = {"services": service_status(), "application_preservation": baseline_check()}
         elif args.action == "acceptance":
             result = acceptance()
+        elif args.action == "security-rollout":
+            result = security_rollout()
         elif args.action == "measure":
             result = measure()
         elif args.action == "summarize":
