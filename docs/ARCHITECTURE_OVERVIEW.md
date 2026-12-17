@@ -108,3 +108,7 @@ The production profile adds a reference Nginx TLS edge, strict OIDC host/proxy s
 - [Media credential lifecycle](saas/phase-3.4/MEDIA_CREDENTIAL_ARCHITECTURE.md)
 - [Physical-host deployment](REMOTE_HOST_DEPLOYMENT.md)
 - [Test and acceptance inventory](TEST_INVENTORY.md)
+
+# Observability
+
+The Phase 4.4A repository audit and proposed implementation sequence are documented in [`docs/observability/BASELINE_AUDIT.md`](observability/BASELINE_AUDIT.md). The monitoring profile is optional and private; see the metric source inventory, traffic accounting boundaries, incident catalog and architecture plan in that directory. It does not introduce a telemetry microservice or route infrastructure metrics through Kafka.
