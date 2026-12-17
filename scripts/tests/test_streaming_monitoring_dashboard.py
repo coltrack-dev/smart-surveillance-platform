@@ -9,6 +9,7 @@ OVERVIEW = ROOT / "deploy/monitoring/grafana/dashboards/overview/platform-overvi
 CONTAINERS = ROOT / "deploy/monitoring/grafana/dashboards/containers/streaming-containers.json"
 MONITORING_COMPOSE = ROOT / "docker-compose.streaming.monitoring.yml"
 PRODUCTION_COMPOSE = ROOT / "docker-compose.streaming.production.yml"
+CAMERA_TELEMETRY = ROOT / "deploy/monitoring/grafana/dashboards/infrastructure/streaming-camera-telemetry.json"
 
 
 class StreamingMonitoringDashboardTest(unittest.TestCase):
@@ -124,6 +125,25 @@ class StreamingMonitoringDashboardTest(unittest.TestCase):
             if title.startswith("Monitoring:"):
                 self.assertIn("up{", expressions, title)
         self.assertEqual(len(self.panels), len(self.dashboard["panels"]))
+
+    def test_camera_telemetry_distinguishes_leases_delivery_and_application_bytes(self):
+        camera = json.loads(CAMERA_TELEMETRY.read_text(encoding="utf-8"))
+        panels = {panel["title"]: panel for panel in camera["panels"]}
+        self.assertEqual(camera["uid"], "streaming-camera-telemetry")
+        self.assertIn("Authorized playback sessions", panels)
+        self.assertIn("Recent media delivery sessions", panels)
+        self.assertIn("Application-served HLS traffic", panels)
+        self.assertIn("Playback request rate", panels)
+        self.assertIn("Playback errors", panels)
+        authorized_expr = " ".join(target["expr"] for target in panels["Authorized playback sessions"]["targets"])
+        active_expr = " ".join(target["expr"] for target in panels["Recent media delivery sessions"]["targets"])
+        self.assertIn("max by(camera_id)", authorized_expr)
+        self.assertIn("max by(camera_id)", active_expr)
+        served = panels["Application-served HLS traffic"]
+        self.assertIn("streaming_playback_application_served_bytes_total", served["targets"][0]["expr"])
+        self.assertIn("not public edge", served["description"])
+        self.assertIn("billable usage", served["description"])
+        self.assertIn("paths_readers", panels["Active readers: unavailable"]["description"])
 
 
 if __name__ == "__main__":

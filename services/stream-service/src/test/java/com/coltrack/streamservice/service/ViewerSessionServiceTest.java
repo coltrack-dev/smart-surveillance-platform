@@ -72,6 +72,8 @@ class ViewerSessionServiceTest {
         verify(quotas, times(2)).reserve(tenant, TenantQuotaGuard.Resource.VIEWER);
         verify(sessions, times(2)).create(any(), eq(tenant), eq(broadcastId), isNull(), any(byte[].class), eq(now), any());
         verify(sessions, atLeastOnce()).create(any(), any(), any(), any(), argThat(hash -> hash.length == 32), any(), any());
+        verify(telemetry, times(2)).sessionEvent("started", PlaybackTelemetry.Reason.CREATED, tenant,
+                broadcasts.findByPublicId(publicId).orElseThrow().cameraId());
     }
 
     @Test
@@ -86,6 +88,8 @@ class ViewerSessionServiceTest {
         verify(quotas, never()).reserve(any(), any());
         verify(sessions).renew(eq(sessionId), eq(now), eq(now.plusSeconds(90)));
         verify(telemetry).grantRenewal("success", PlaybackTelemetry.Reason.ACTIVE_RENEWAL);
+        verify(telemetry).sessionEvent("renewed", PlaybackTelemetry.Reason.ACTIVE_RENEWAL, tenant,
+                broadcasts.findByPublicId(publicId).orElseThrow().cameraId());
         verify(telemetry).grantIssued("issued", PlaybackTelemetry.Reason.ACTIVE_RENEWAL);
     }
 

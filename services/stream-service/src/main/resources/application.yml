@@ -109,6 +109,13 @@ identity:
     default-plan: ${IDENTITY_QUOTAS_DEFAULT_PLAN:FREE}
 
 streaming:
+  playback:
+    telemetry:
+      max-entities: ${STREAMING_PLAYBACK_TELEMETRY_MAX_ENTITIES:128}
+      max-active-sessions: ${STREAMING_PLAYBACK_TELEMETRY_MAX_ACTIVE_SESSIONS:10000}
+      inactivity-ttl: ${STREAMING_PLAYBACK_TELEMETRY_INACTIVITY_TTL:PT90S}
+      entity-idle-ttl: ${STREAMING_PLAYBACK_TELEMETRY_ENTITY_IDLE_TTL:PT24H}
+      refresh-interval: ${STREAMING_PLAYBACK_TELEMETRY_REFRESH_INTERVAL:PT15S}
   internal:
     workload-secret: ${STREAMING_INTERNAL_JWT_SECRET:}
 

@@ -355,6 +355,11 @@ def main() -> None:
     }
     if not required_limiter_permissions.issubset(limiter_permissions):
         fail("Redis limiter ACL is missing scoped Lua execution or token-bucket permissions")
+    required_telemetry_permissions = {
+        "~streaming:playback:telemetry:v1:*", "+hexists", "+hlen", "+hgetall", "+hdel", "+del",
+    }
+    if not required_telemetry_permissions.issubset(limiter_permissions):
+        fail("Redis application ACL is missing scoped playback telemetry state permissions")
 
     try:
         exporter_passwords = json.loads(Path(values["STREAMING_REDIS_EXPORTER_PASSWORDS_FILE"]).read_text(encoding="utf-8"))

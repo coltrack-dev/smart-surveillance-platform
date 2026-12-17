@@ -5,6 +5,7 @@ import com.coltrack.streamservice.model.BroadcastVisibility;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.coltrack.streamservice.metrics.PlaybackTelemetry;
+import com.coltrack.streamservice.metrics.PlaybackDeliveryTracker;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
@@ -20,16 +21,24 @@ import java.util.UUID;
 public class BroadcastRepository {
     private final JdbcTemplate jdbc;
     private final PlaybackTelemetry playbackTelemetry;
+    private final PlaybackDeliveryTracker deliveryTracker;
 
     @Autowired
-    public BroadcastRepository(JdbcTemplate jdbc, PlaybackTelemetry playbackTelemetry) {
+    public BroadcastRepository(JdbcTemplate jdbc, PlaybackTelemetry playbackTelemetry,
+                               PlaybackDeliveryTracker deliveryTracker) {
         this.jdbc = jdbc;
         this.playbackTelemetry = playbackTelemetry;
+        this.deliveryTracker = deliveryTracker;
     }
 
     public BroadcastRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
         this.playbackTelemetry = null;
+        this.deliveryTracker = null;
+    }
+
+    public BroadcastRepository(JdbcTemplate jdbc, PlaybackTelemetry playbackTelemetry) {
+        this(jdbc, playbackTelemetry, null);
     }
 
     private static final RowMapper<Broadcast> ROW_MAPPER = BroadcastRepository::map;
@@ -94,11 +103,23 @@ public class BroadcastRepository {
     }
 
     public void delete(UUID id) {
+        Optional<Broadcast> before = find(id);
         jdbc.update("DELETE FROM broadcasts WHERE id = ?", id);
+        before.ifPresent(value -> removePlaybackMetrics(value));
     }
 
     public void delete(UUID id, UUID tenantId) {
+        Optional<Broadcast> before = find(id, tenantId);
         jdbc.update("DELETE FROM broadcasts WHERE id = ? AND tenant_id = ?", id, tenantId);
+        before.ifPresent(value -> removePlaybackMetrics(value));
+    }
+
+    private void removePlaybackMetrics(Broadcast broadcast) {
+        if (playbackTelemetry == null) return;
+        playbackTelemetry.afterCommitAction(() -> {
+            playbackTelemetry.removeEntity(broadcast.tenantId(), broadcast.cameraId());
+            if (deliveryTracker != null) deliveryTracker.removeEntity(broadcast.tenantId(), broadcast.cameraId());
+        });
     }
 
     public int revokeViewerSessions(UUID broadcastId, Instant now) {
@@ -107,8 +128,15 @@ public class BroadcastRepository {
     }
 
     public int revokeViewerSessions(UUID broadcastId, Instant now, PlaybackTelemetry.Reason reason) {
+        Optional<Broadcast> broadcast = find(broadcastId);
         int revoked = revokeViewerSessions(broadcastId, now);
-        if (playbackTelemetry != null) playbackTelemetry.sessionsRevoked(reason, revoked);
+        if (playbackTelemetry != null) {
+            playbackTelemetry.sessionsRevoked(reason, revoked);
+            if (revoked > 0) broadcast.ifPresent(value -> playbackTelemetry.afterCommitAction(() -> {
+                playbackTelemetry.sessionEvents("terminated", reason, value.tenantId(), value.cameraId(), revoked);
+                if (deliveryTracker != null) deliveryTracker.revokeEntity(value.tenantId(), value.cameraId());
+            }));
+        }
         return revoked;
     }
 

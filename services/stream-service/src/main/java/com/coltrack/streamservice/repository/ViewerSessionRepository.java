@@ -8,6 +8,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 @Repository
 public class ViewerSessionRepository {
@@ -72,16 +74,47 @@ public class ViewerSessionRepository {
                 Timestamp.from(now), sessionId) > 0;
     }
 
+    public java.util.Map<com.coltrack.streamservice.metrics.PlaybackTelemetry.EntityKey, Long> countActiveByCamera(
+            Instant now, int maximumEntities) {
+        return jdbc.query("""
+                SELECT s.tenant_id, b.camera_id, COUNT(*) AS active_count
+                FROM viewer_sessions s
+                JOIN broadcasts b ON b.id = s.broadcast_id AND b.tenant_id = s.tenant_id
+                WHERE s.revoked_at IS NULL AND s.expires_at > ?
+                GROUP BY s.tenant_id, b.camera_id
+                ORDER BY s.tenant_id, b.camera_id
+                LIMIT ?
+                """, rs -> {
+            java.util.Map<com.coltrack.streamservice.metrics.PlaybackTelemetry.EntityKey, Long> counts = new LinkedHashMap<>();
+            while (rs.next()) counts.put(new com.coltrack.streamservice.metrics.PlaybackTelemetry.EntityKey(
+                    rs.getObject("tenant_id", UUID.class), rs.getObject("camera_id", UUID.class)),
+                    rs.getLong("active_count"));
+            return counts;
+        }, Timestamp.from(now), Math.max(1, maximumEntities));
+    }
+
     public CleanupResult deleteExpiredBatch(Instant now, int batchSize) {
-        int expired = jdbc.update("""
+        Map<com.coltrack.streamservice.metrics.PlaybackTelemetry.EntityKey, Long> expiredByEntity = jdbc.query("""
                 WITH expired AS (
                     SELECT session_id FROM viewer_sessions
                     WHERE expires_at <= ? AND revoked_at IS NULL
                     ORDER BY expires_at, session_id
                     LIMIT ? FOR UPDATE SKIP LOCKED
+                ), deleted AS (
+                    DELETE FROM viewer_sessions s USING expired e WHERE s.session_id = e.session_id
+                    RETURNING s.tenant_id, s.broadcast_id
                 )
-                DELETE FROM viewer_sessions s USING expired e WHERE s.session_id = e.session_id
-                """, Timestamp.from(now), batchSize);
+                SELECT d.tenant_id, b.camera_id, COUNT(*) AS expired_count
+                FROM deleted d LEFT JOIN broadcasts b ON b.id = d.broadcast_id AND b.tenant_id = d.tenant_id
+                GROUP BY d.tenant_id, b.camera_id
+                """, rs -> {
+            Map<com.coltrack.streamservice.metrics.PlaybackTelemetry.EntityKey, Long> counts = new LinkedHashMap<>();
+            while (rs.next()) counts.put(new com.coltrack.streamservice.metrics.PlaybackTelemetry.EntityKey(
+                    rs.getObject("tenant_id", UUID.class), rs.getObject("camera_id", UUID.class)),
+                    rs.getLong("expired_count"));
+            return counts;
+        }, Timestamp.from(now), batchSize);
+        int expired = expiredByEntity.values().stream().mapToInt(Long::intValue).sum();
         int revoked = jdbc.update("""
                 WITH revoked AS (
                     SELECT session_id FROM viewer_sessions
@@ -91,10 +124,11 @@ public class ViewerSessionRepository {
                 )
                 DELETE FROM viewer_sessions s USING revoked r WHERE s.session_id = r.session_id
                 """, batchSize);
-        return new CleanupResult(expired, revoked);
+        return new CleanupResult(expired, revoked, expiredByEntity);
     }
 
-    public record CleanupResult(int expired, int revoked) {}
+    public record CleanupResult(int expired, int revoked,
+                                Map<com.coltrack.streamservice.metrics.PlaybackTelemetry.EntityKey, Long> expiredByEntity) {}
 
     public record ViewerSession(UUID sessionId, UUID tenantId, UUID broadcastId, UUID userId,
                                 Instant expiresAt, Instant revokedAt) {

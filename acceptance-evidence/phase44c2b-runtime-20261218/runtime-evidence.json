@@ -1,0 +1,52 @@
+{
+  "project": "phase44c2b-playback-runtime-926932",
+  "runtime_host": "VMware-Ryzen",
+  "timestamp_utc": "2026-12-17T18:38:57.403991+00:00",
+  "stream_service_image_id": "sha256:b063cf25e95c1a318b3c00a95a0a8a2743ae6cdcc82b997534ed5292f90ef821",
+  "stream_service_replicas": 2,
+  "prometheus_scrape_targets_up": 2,
+  "active_sessions_observed": {
+    "tenant_a_camera_a_peak": 2,
+    "tenant_b_camera_b_peak": 1
+  },
+  "segment_payload_bytes": 65536,
+  "segment_application_bytes": {
+    "tenant_a_camera_a": 196608,
+    "tenant_b_camera_b": 65536
+  },
+  "playlist_application_bytes": 364,
+  "gauge_replica_samples": 2,
+  "entity_series_observed_at_peak": 12,
+  "test_results": {
+    "compose_validation": "PASS",
+    "postgres_init": "PASS",
+    "redis_acl_startup": "PASS",
+    "hls_fixture": "PASS",
+    "prometheus_startup": "PASS",
+    "grafana_startup": "PASS",
+    "stream_service_first_replica": "PASS",
+    "stream_service_second_replica": "PASS",
+    "prometheus_oauth_scrape": "PASS",
+    "grafana_health": "PASS",
+    "grafana_datasource": "PASS",
+    "grafana_home": "PASS",
+    "grafana_camera_dashboard": "PASS",
+    "authorized_admission": "PASS",
+    "viewer_quota_enforced": "PASS",
+    "playlist_only_no_delivery": "PASS",
+    "authorized_session_counts": "PASS",
+    "authorized_hls_segments": "PASS",
+    "invalid_and_cross_tenant_grants": "PASS",
+    "replica_dedup_and_gauge_semantics": "PASS",
+    "application_served_byte_accuracy": "PASS",
+    "untrusted_error_cardinality": "PASS",
+    "grafana_dashboard_queries": "PASS",
+    "delivery_ttl": "PASS",
+    "revoked_session_cleanup": "PASS",
+    "telemetry_redis_failure_fail_open": "PASS",
+    "authorized_expiry_and_entity_cleanup": "PASS",
+    "runtime_cardinality_budget": "PASS",
+    "prometheus_targets": "PASS",
+    "status": "PASS"
+  }
+}

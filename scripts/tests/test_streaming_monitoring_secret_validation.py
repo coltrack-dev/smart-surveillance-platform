@@ -103,7 +103,8 @@ class StreamingMonitoringSecretValidationTest(unittest.TestCase):
         redis_acl = self.directory / "redis.acl"
         redis_acl.write_text(
             f"user default on #{hashlib.sha256(redis_password.encode()).hexdigest()} "
-            "~streaming:playback:rate:v1:* +eval +evalsha +time +hmget +hset +pexpire +ping\n"
+            "~streaming:playback:rate:v1:* ~streaming:playback:telemetry:v1:* "
+            "+eval +evalsha +time +hmget +hset +pexpire +ping +hexists +hlen +hgetall +hdel +del\n"
             f"user streaming_metrics on #{hashlib.sha256(metrics_password.encode()).hexdigest()} ~* +ping\n",
             encoding="utf-8")
         self.configs["STREAMING_REDIS_ACL_FILE"] = redis_acl

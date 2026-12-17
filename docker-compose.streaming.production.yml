@@ -185,6 +185,9 @@ services:
     mem_limit: 4g
     environment:
       IDENTITY_QUOTAS_DEFAULT_PLAN: ${STREAMING_PRODUCTION_DEFAULT_PLAN:-PRO}
+      SPRING_DATA_REDIS_HOST: playback-rate-limiter
+      SPRING_DATA_REDIS_PORT: 6379
+      SPRING_DATA_REDIS_PASSWORD: ${PLAYBACK_RATE_LIMIT_REDIS_PASSWORD:?Set a dedicated playback rate-limit Redis password}
       BROADCAST_PLAYER_BASE_URL: ${STREAMING_PUBLIC_PLAYER_BASE_URL:?Set the public HTTPS player watch URL}
       CORS_ALLOWED_ORIGIN: ${STREAMING_PUBLIC_PLAYER_ORIGIN:?Set the public HTTPS player origin}
       STREAM_HLS_PROXY_MAX_CONCURRENT_REQUESTS: ${STREAMING_PRODUCTION_HLS_CONCURRENCY:-32}
@@ -211,6 +214,8 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
+      playback-rate-limiter:
+        condition: service_started
     networks: !override
       default: {}
       media-auth:

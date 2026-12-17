@@ -277,6 +277,10 @@ public class BroadcastService {
     }
 
     public Broadcast authorizePlayback(UUID publicId, String token, Instant now) {
+        return authorizePlaybackRequest(publicId, token, now).broadcast();
+    }
+
+    public PlaybackAuthorization authorizePlaybackRequest(UUID publicId, String token, Instant now) {
         Broadcast broadcast = repository.findByPublicId(publicId).orElseThrow(() -> new BroadcastNotFoundException(publicId));
         var grant = tokens.verify(token, now).orElseThrow(PrivateBroadcastException::new);
         if (!broadcast.enabled() || !grant.broadcastId().equals(broadcast.id())
@@ -298,7 +302,7 @@ public class BroadcastService {
                 || !membershipResolver.hasPermission(grant.userId(), grant.tenantId(), "playback.view")) {
             throw new PrivateBroadcastException();
         }
-        return broadcast;
+        return new PlaybackAuthorization(broadcast, grant.sessionId());
     }
 
     private void acquireBroadcastLease(Broadcast broadcast) {
@@ -313,6 +317,7 @@ public class BroadcastService {
 
     public record PlaybackInfo(UUID publicId, BroadcastVisibility visibility, boolean enabled,
                                String playerUrl, String embedHtml) {}
+    public record PlaybackAuthorization(Broadcast broadcast, UUID sessionId) {}
     public record PlaybackToken(Instant expiresAt, String token, String playlistUrl) {}
 
     public static class BroadcastNotFoundException extends RuntimeException {

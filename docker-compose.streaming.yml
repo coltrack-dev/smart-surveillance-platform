@@ -215,6 +215,9 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://streaming-postgres:5432/streaming
       SPRING_DATASOURCE_USERNAME: stream_runtime
       SPRING_DATASOURCE_PASSWORD: ${STREAMING_STREAM_RUNTIME_PASSWORD:?Set the Stream runtime database password}
+      SPRING_DATA_REDIS_HOST: playback-rate-limiter
+      SPRING_DATA_REDIS_PORT: 6379
+      SPRING_DATA_REDIS_PASSWORD: ${PLAYBACK_RATE_LIMIT_REDIS_PASSWORD:?Set a dedicated playback rate-limit Redis password}
       SPRING_FLYWAY_USER: stream_migrator
       SPRING_FLYWAY_PASSWORD: ${STREAMING_STREAM_MIGRATOR_PASSWORD:?Set the Stream migration database password}
       IDENTITY_QUOTAS_DEFAULT_PLAN: ${IDENTITY_QUOTAS_DEFAULT_PLAN:-FREE}
@@ -253,6 +256,8 @@ services:
         ipv4_address: ${STREAMING_MEDIA_AUTH_STREAM_SERVICE_IP:-172.30.250.3}
     depends_on:
       streaming-postgres:
+        condition: service_healthy
+      playback-rate-limiter:
         condition: service_healthy
       identity-service:
         condition: service_healthy

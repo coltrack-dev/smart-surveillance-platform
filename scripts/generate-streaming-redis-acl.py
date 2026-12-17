@@ -37,7 +37,8 @@ def main() -> None:
     lines = [
         "# Generated from the protected deployment environment. Hashes only.",
         "user default on #" + hashlib.sha256(app.encode()).hexdigest()
-        + " ~streaming:playback:rate:v1:* +eval +evalsha +time +hmget +hset +pexpire +ping",
+        + " ~streaming:playback:rate:v1:* ~streaming:playback:telemetry:v1:*"
+        + " +eval +evalsha +time +hmget +hset +pexpire +ping +hexists +hlen +hgetall +hdel +del",
         "user streaming_metrics on #" + hashlib.sha256(monitor.encode()).hexdigest()
         + " +ping +info +client|setinfo +client|setname +command|info +config|get",
     ]
@@ -63,7 +64,7 @@ def main() -> None:
         stream.write("\n")
     os.replace(exporter_temporary, exporter_passwords)
     os.chmod(exporter_passwords, 0o444)
-    print("Redis ACL generated with hashed credentials and scoped limiter/metrics commands.")
+    print("Redis ACL generated with hashed credentials and scoped limiter, playback telemetry, and metrics commands.")
 
 
 if __name__ == "__main__":

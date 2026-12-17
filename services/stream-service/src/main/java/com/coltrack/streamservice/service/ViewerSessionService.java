@@ -10,6 +10,7 @@ import com.coltrack.streamservice.model.BroadcastVisibility;
 import com.coltrack.streamservice.repository.BroadcastRepository;
 import com.coltrack.streamservice.repository.ViewerSessionRepository;
 import com.coltrack.streamservice.metrics.PlaybackTelemetry;
+import com.coltrack.streamservice.metrics.PlaybackDeliveryTracker;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,12 +31,13 @@ public class ViewerSessionService {
     private final PlaybackTokenService tokens;
     private final BroadcastProperties properties;
     private final PlaybackTelemetry telemetry;
+    private final PlaybackDeliveryTracker deliveryTracker;
 
     @Autowired
     public ViewerSessionService(BroadcastRepository broadcasts, ViewerSessionRepository sessions,
                                 TenantQuotaGuard quotas, JdbcTenantMembershipResolver memberships,
                                 PlaybackTokenService tokens, BroadcastProperties properties,
-                                PlaybackTelemetry telemetry) {
+                                PlaybackTelemetry telemetry, PlaybackDeliveryTracker deliveryTracker) {
         this.broadcasts = broadcasts;
         this.sessions = sessions;
         this.quotas = quotas;
@@ -43,13 +45,21 @@ public class ViewerSessionService {
         this.tokens = tokens;
         this.properties = properties;
         this.telemetry = telemetry;
+        this.deliveryTracker = deliveryTracker;
+    }
+
+    public ViewerSessionService(BroadcastRepository broadcasts, ViewerSessionRepository sessions,
+                                TenantQuotaGuard quotas, JdbcTenantMembershipResolver memberships,
+                                PlaybackTokenService tokens, BroadcastProperties properties,
+                                PlaybackTelemetry telemetry) {
+        this(broadcasts, sessions, quotas, memberships, tokens, properties, telemetry, null);
     }
 
     public ViewerSessionService(BroadcastRepository broadcasts, ViewerSessionRepository sessions,
                                 TenantQuotaGuard quotas, JdbcTenantMembershipResolver memberships,
                                 PlaybackTokenService tokens, BroadcastProperties properties) {
         this(broadcasts, sessions, quotas, memberships, tokens, properties,
-                new PlaybackTelemetry(new io.micrometer.core.instrument.simple.SimpleMeterRegistry()));
+                new PlaybackTelemetry(new io.micrometer.core.instrument.simple.SimpleMeterRegistry()), null);
     }
 
     @Transactional
@@ -96,6 +106,8 @@ public class ViewerSessionService {
                     quotas.requireCapacity(tenantId, TenantQuotaGuard.Resource.VIEWER);
                     sessionId = UUID.randomUUID(); // invalidate every grant tied to the expired session id
                     sessions.renew(session.sessionId(), sessionId, now, expiry(now));
+                    if (deliveryTracker != null) telemetry.afterCommitAction(
+                            () -> deliveryTracker.revokeSession(session.sessionId()));
                 } else {
                     operation = "renewal";
                     operationReason = PlaybackTelemetry.Reason.ACTIVE_RENEWAL;
@@ -115,6 +127,8 @@ public class ViewerSessionService {
                     tenantId, userId, sessionId);
             if ("renewal".equals(operation)) telemetry.grantRenewal("success", operationReason);
             else telemetry.sessionAdmission("admitted", visibility, operationReason);
+            telemetry.sessionEvent("renewal".equals(operation) ? "renewed" : "started", operationReason,
+                    tenantId, broadcast.cameraId());
             telemetry.grantIssued("issued", operationReason);
             return new Admission(sessionId, grantExpiry, grant,
                     "/broadcast-play/" + publicId + "/index.m3u8?token=" + grant);
@@ -139,9 +153,16 @@ public class ViewerSessionService {
         if (broadcast.tenantId() == null) return;
         quotas.lock(broadcast.tenantId());
         sessions.findByCredentialHash(hash).ifPresent(session -> {
-            if (broadcast.tenantId().equals(session.tenantId()) && broadcast.id().equals(session.broadcastId()))
-                telemetry.sessionsRevoked(PlaybackTelemetry.Reason.EXPLICIT_RELEASE,
-                        sessions.revoke(session.sessionId(), now) ? 1 : 0);
+            if (broadcast.tenantId().equals(session.tenantId()) && broadcast.id().equals(session.broadcastId())) {
+                boolean revoked = sessions.revoke(session.sessionId(), now);
+                telemetry.sessionsRevoked(PlaybackTelemetry.Reason.EXPLICIT_RELEASE, revoked ? 1 : 0);
+                if (revoked) {
+                    telemetry.sessionEvent("terminated", PlaybackTelemetry.Reason.EXPLICIT_RELEASE,
+                            session.tenantId(), broadcast.cameraId());
+                    if (deliveryTracker != null) telemetry.afterCommitAction(
+                            () -> deliveryTracker.revokeSession(session.sessionId()));
+                }
+            }
         });
     }
 

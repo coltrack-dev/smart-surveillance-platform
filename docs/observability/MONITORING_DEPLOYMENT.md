@@ -56,6 +56,22 @@ ansible-playbook -i 'imac-staging,' deploy/ansible/deploy-streaming-monitoring.y
 
 The dashboard uses the collected `paths`, `paths_bytes_received` and `paths_bytes_sent` MediaMTX families. Its selector displays a camera UUID derived from the canonical tenant/camera path, not the raw path; the existing Stream Service ownership model is `<persisted tenant UUID>/<camera UUID>` with a legacy camera-only alias. The dashboard does not show tenant UUIDs, RTSP URLs, credentials or client addresses. Rate and increase queries handle counter resets; absent samples remain No data.
 
+#### Stream Service playback observability
+
+Phase 4.4C.2B adds Stream Service metrics for authorized `viewer_sessions`, recent successful HLS segment sessions, playback request rates/errors, lifecycle events and application-served response-body bytes. Per-entity series use only the persisted tenant and camera UUIDs plus fixed enums. A process exports at most 128 tenant/camera pairs; inactive entity meters are removed after the configured idle TTL, and Broadcast deletion removes them immediately. The Redis active-delivery state has a hard 10,000-session cap and expires stale activity. If the cap or telemetry backend is unavailable, playback continues and attribution may be missing.
+
+Focused Java and synthetic ACL tests pass. Isolated VMware runtime acceptance on 2026-12-17 exercised PostgreSQL quota/session state, the generated Redis ACL, two Stream Service replicas, authenticated Prometheus scraping and Grafana dashboard queries. Sanitized evidence is in `acceptance-evidence/phase44c2b-runtime-20261218/runtime-evidence.json`. The temporary project and network were removed after the run; no volumes were deleted and no existing VMware project or iMac deployment was changed.
+
+The session and active-delivery gauges represent shared snapshots and must be queried with `max by (tenant_id,camera_id)`, never summed across Stream Service replicas. Request, event and application-byte counters are process-local and may be summed across replicas. Global/untrusted counter samples use `tenant_id="unattributed",camera_id="unattributed"`; this keeps the Prometheus label schema consistent while withholding untrusted entity attribution.
+
+#### Safe Redis ACL upgrade and rollback
+
+The Redis ACL generator consumes the existing protected deployment environment and hashes the existing application/monitor passwords. It does not rotate credentials, change Redis data, or regenerate application account secrets. Before the Stream Service upgrade, back up the current protected ACL file, regenerate the additive ACL with `scripts/generate-streaming-redis-acl.py`, and validate it. Reconcile Redis first so it loads the ACL that allows the existing rate-limit namespace and the new playback telemetry namespace; then deploy/reconcile Stream Service. Keep monitoring configuration and persistent volumes unchanged. Never flush Redis or replace its data volume for this upgrade.
+
+For rollback, first roll Stream Service back to the previous application image so no instance attempts telemetry writes; then restore the protected pre-upgrade ACL file and reconcile Redis. Do not restore the old ACL while the new Stream Service is running. Both orders retain the existing password values and Redis data. The isolated acceptance verified the updated ACL using only synthetic credentials and Redis state.
+
+`streaming_playback_application_served_bytes_total` counts the body prepared by Stream Service after HLS processing. It is **not** the body sent by the public Nginx edge, confirmed browser receipt, physical interface traffic, or billable traffic. MediaMTX path counters remain separate. Public-edge accounting and billing are not implemented by this phase. See [Phase 4.4C.2A design](PHASE_4_4C_2A_DESIGN.md).
+
 MediaMTX egress is aggregate path-reader traffic and is not physical NIC traffic or customer-billable usage. This iMac MediaMTX build has no `paths_readers` series, and its collected `rtsp_sessions` lacks a path label; the dashboard explicitly reports per-camera readers as unsupported. See the Phase 4.4C.1 acceptance section for live verification and Phase 4.4C.2 recommendations.
 
 ## Isolated deployment

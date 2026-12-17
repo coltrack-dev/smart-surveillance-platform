@@ -2,12 +2,25 @@
 """Create isolated Phase 4.2B customer deployment credentials and Compose inputs."""
 
 import base64
+import hashlib
 import json
 import os
 import secrets
 import stat
 import sys
 from pathlib import Path
+
+
+def render_redis_acl(app_password: str, monitor_password: str) -> str:
+    app_hash = hashlib.sha256(app_password.encode()).hexdigest()
+    monitor_hash = hashlib.sha256(monitor_password.encode()).hexdigest()
+    return (
+        f"user default on #{app_hash} ~streaming:playback:rate:v1:* "
+        "~streaming:playback:telemetry:v1:* "
+        "+eval +evalsha +time +hmget +hset +pexpire +ping +hexists +hlen +hgetall +hdel +del\n"
+        f"user streaming_metrics on #{monitor_hash} "
+        "+ping +info +client|setinfo +client|setname +command|info +config|get\n"
+    )
 
 
 def write_once(path: Path, data: str, mode: int = 0o600) -> None:
@@ -164,7 +177,8 @@ def main() -> int:
     # Redis/config helper files are rendered after the env exists by the maintained release helpers.
     write_once(Path(values["STREAMING_PROMETHEUS_WEB_CONFIG_FILE"]), "basic_auth_users: {}\n")
     write_once(Path(values["STREAMING_ALERTMANAGER_CONFIG_FILE"]), "route:\n  receiver: staging-null\nreceivers:\n  - name: staging-null\n")
-    write_once(Path(values["STREAMING_REDIS_ACL_FILE"]), "user default on #" + __import__("hashlib").sha256(values["PLAYBACK_RATE_LIMIT_REDIS_PASSWORD"].encode()).hexdigest() + " ~streaming:playback:rate:v1:* +eval +evalsha +time +hmget +hset +pexpire +ping\nuser streaming_metrics on #" + __import__("hashlib").sha256(values["STREAMING_REDIS_MONITOR_PASSWORD"].encode()).hexdigest() + " +ping +info +client|setinfo +client|setname +command|info +config|get\n", 0o444)
+    write_once(Path(values["STREAMING_REDIS_ACL_FILE"]), render_redis_acl(
+        values["PLAYBACK_RATE_LIMIT_REDIS_PASSWORD"], values["STREAMING_REDIS_MONITOR_PASSWORD"]), 0o444)
     write_once(Path(values["STREAMING_REDIS_EXPORTER_PASSWORDS_FILE"]), json.dumps({"redis://streaming_metrics@playback-rate-limiter:6379": values["STREAMING_REDIS_MONITOR_PASSWORD"]}) + "\n", 0o444)
     realm = json.loads(Path("docker/keycloak/realm-streaming-dev.json").read_text())
     realm["clients"] = [dict(client, redirectUris=[origin + "/"], webOrigins=[origin]) if client.get("clientId") == "streaming-vue" else client for client in realm.get("clients", [])]
