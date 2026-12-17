@@ -280,7 +280,7 @@ Focused verification results for this FIX-05 change: 24 Python tests passed (12 
 - Grafana now provisions a default Prometheus datasource (UID `prometheus`, Basic Auth sourced from the existing protected secret) and three file-provisioned dashboards with stable UIDs/folders: Platform Overview (`streaming-platform-overview`), Infrastructure (`streaming-infra`) and Containers (`streaming-containers`). Platform Overview is configured as Grafana's default home dashboard. Dashboards default to a 15-minute range and 30-second refresh; anonymous access remains disabled and Grafana data stays in the existing persistent project volume.
 - Platform Overview summarizes monitoring targets, host CPU/RAM/free disk/network, discovered containers and firing Prometheus alerts, with links to detail dashboards. Infrastructure contains host-only CPU, memory, swap, disk capacity/use/I/O, interface-selectable host network, uptime/load and scrape health panels. Containers contains cAdvisor-attributed CPU, RAM/limit, network, filesystem I/O, process and top-consumer panels, with name/ID labels; restart counts are explicitly marked unavailable. The Infrastructure dashboard's accidentally mislabeled duplicate container panels were removed and host/container metrics are separated.
 - Grafana plugin preinstallation/admin and update/reporting checks remain disabled. No external plugin is needed. The version-controlled JSON/YAML is mounted read-only; the Grafana named volume remains the data store.
-- Added `scripts/phase44b-monitoring-acceptance.py`, hard-bound to the existing isolated project name and exactly four services. With `--reconcile`, it invokes only those four services with `--no-deps --no-build --pull never`, preserving project volumes. It quiet-validates Compose first, then checks service state/health, loopback-only published bindings, Grafana runtime UID, Prometheus anonymous rejection and Basic Auth, authenticated target status, host metric families/interfaces, cAdvisor per-container metric families and labels, Grafana health/datasource/home/dashboard API, and resource samples for at least 600 seconds. It captures TSDB series/sample rate/storage snapshots and Docker per-service CPU/RAM/PID/network/block I/O values. Credentials and secret-bearing configuration are never printed or written to evidence. The result file is mode 0600.
+- Added `scripts/phase44b-monitoring-acceptance.py`, hard-bound to the existing isolated project name and exactly four services. With `--reconcile`, it invokes only those four services with `--no-deps --no-build --pull missing`, preserving project volumes while allowing a missing digest-pinned image to be fetched. It quiet-validates Compose first, waits for health before API diagnostics, and records sanitized results. Functional diagnostics and the optional >=600-second resource window are separate modes.
 
 ### Runtime evidence and cAdvisor assessment
 
@@ -301,4 +301,205 @@ Upstream reports cAdvisor v0.49.1 uses Docker API 1.41, while Docker Engine 29 r
 | Resource and TSDB observation >=600s | NOT RUN | Existing evidence is 512 seconds; helper is prepared for the VMware host. |
 | Full Streaming integration | NOT PASSED | Isolated four-service smoke checks cannot establish application integration. |
 
-On the VMware host, from the repository root, perform one project-scoped reconciliation and acceptance run with `python3 scripts/phase44b-monitoring-acceptance.py --reconcile --duration-seconds 600`. It saves sanitized results to `/tmp/phase44b-monitoring-smoke/fix06-acceptance-evidence.json`; inspect the status fields and preserve this evidence. The helper does not stop the project or remove volumes. The operator's routine path is start monitoring, open Grafana, log in, and view Platform Overview.
+On the VMware host, from the repository root, run `python3 scripts/phase44b-monitoring-acceptance.py --reconcile --mode diagnostics` for functional acceptance. The helper saves sanitized results to `/tmp/phase44b-monitoring-smoke/fix06-acceptance-evidence.json`; it does not stop the project or remove volumes. Only after diagnostics pass, run the same helper with `--measure-resources --duration-seconds 600` for the ten-minute resource/TSDB window.
+
+## FIX-06 runtime defect follow-up
+
+The existing `/tmp/phase44b-monitoring-smoke/fix06-acceptance-evidence.json` includes a completed 602.2-second resource measurement with 36 samples. It is valid historical evidence for the previous runtime configuration; functional checks failed, so no new 10-minute measurement has been started.
+
+Read-only diagnostics of the existing isolated project found:
+
+- Grafana is healthy with restart count 0. `/api/health`, the Prometheus datasource health endpoint, all three dashboard APIs, and the home dashboard endpoint returned HTTP 200; home UID is `streaming-platform-overview`. The prior provisioning error was a folder UID collision: the Containers folder and dashboard both used `streaming-containers`. The provisioned folder UID is now `folder-streaming-containers`. The current test password files are mode 0640/group 1000 and are unreadable by Grafana UID/GID 472 with supplemental GID 65534. Datasource API health is not proof that this file remains readable; reconciliation is gated on the temporary file metadata correction below.
+- Node Exporter's `/host/proc/net` view contained container interfaces `eth0` and `lo`; `/host/proc/1/net/dev` from the host root mount showed VMware interfaces `ens33` and `ens37`. The overlay now uses host networking and binds only to the private application bridge gateway on port 9100. Prometheus reaches it using `node-exporter-host`. It has no published port; deployment preflight checks the host listener for conflicts. Counter comparison after reconciliation remains pending.
+- cAdvisor logs showed Docker factory registration failure because no Docker socket is mounted. Raw Prometheus queries had CPU, memory, RX/TX and filesystem families, but only root cgroup `id="/"`; per-container metrics were genuinely absent rather than hidden only by the `name` filter. The prior `--docker_only=true` and private cgroup namespace prevented socket-free host-cgroup discovery. The overlay now uses host cgroup namespace and `--docker_only=false`, retaining dropped capabilities, no privileged mode, read-only mounts and no Docker socket. It selects official cAdvisor v0.61.1 pinned to the verified linux/amd64 digest. Per-container series and ID labels need runtime confirmation; names are not promised without a separately reviewed metadata source.
+- TSDB checks could not find Prometheus internal time-series/sample metrics because the smoke scrape config lacked an authenticated self-scrape. The maintained Prometheus config now has a self-scrape. The helper now separates readiness and diagnostics, distinguishes connection/authentication/HTTP/empty-series errors, checks raw metrics separately from label-filtered series, rechecks service status after diagnostics, and measures resources only when explicitly requested.
+
+Changing group metadata on `/tmp/phase44b-monitoring-smoke/secrets/grafana-admin-password` failed with exact error `Operation not permitted`; the attempt changed no secret contents or permissions. On the VMware host, after verifying these are the isolated synthetic credentials, apply the metadata changes and run the project-scoped reconcile/diagnostics command:
+
+```sh
+sudo chgrp 472 /tmp/phase44b-monitoring-smoke/secrets/grafana-admin-password && sudo chmod 0440 /tmp/phase44b-monitoring-smoke/secrets/grafana-admin-password && sudo chgrp 65534 /tmp/phase44b-monitoring-smoke/secrets/prometheus-operator-password /tmp/phase44b-monitoring-smoke/prometheus.yml /tmp/phase44b-monitoring-smoke/prometheus-web.yml && sudo chmod 0440 /tmp/phase44b-monitoring-smoke/secrets/prometheus-operator-password /tmp/phase44b-monitoring-smoke/prometheus.yml /tmp/phase44b-monitoring-smoke/prometheus-web.yml && python3 scripts/phase44b-monitoring-acceptance.py --reconcile --mode diagnostics
+```
+
+The isolated `monitoring.env` must define `STREAMING_PRODUCTION_APP_GATEWAY_IP=10.254.60.1`. After functional checks pass, repeat resource measurement with `--measure-resources --duration-seconds 600`; the previous 602.2-second measurement does not qualify the updated runtime.
+
+| Defect / acceptance | Result | Evidence / remaining gate |
+|---|---|---|
+| Grafana provisioning UID collision | FIXED IN CONFIG | Current instance healthy; provisioning UID corrected for next reconciliation. |
+| Grafana synthetic secret readable by UID 472 | BLOCKED | Metadata update denied; exact host commands above. |
+| Host `ens33`/`ens37` network counters | CONFIG UPDATED; RUNTIME NOT RUN | Prior `eth0`/`lo` confirmed container namespace; compare counters against host `/proc/net/dev` after reconciliation. |
+| cAdvisor per-container CPU/RAM/RX/TX | CONFIG UPDATED; RUNTIME NOT RUN | Prior raw series only had root `id="/"`; v0.61.1 host-cgroup configuration requires runtime proof. |
+| Dashboards and default home | PASS ON CURRENT INSTANCE | APIs returned 200 and home UID was `streaming-platform-overview`; new folder config is not reconciled. |
+| TSDB storage/ingest diagnostics | CONFIG UPDATED; RUNTIME NOT RUN | Authenticated self-scrape is added. |
+| New 600-second resource window | NOT RUN | Run only after diagnostics pass. |
+| Full Streaming integration acceptance | NOT PASSED | Isolated monitoring evidence does not establish application integration. |
+
+## iMac18-2 operational deployment audit (2026-12-17)
+
+**Deployment status: BLOCKED before change.** SSH and Docker read access succeeded. No monitoring image was pulled, no credential was created, no Compose service was started, stopped or recreated, and no application config, container, network, volume or credential was changed.
+
+### Host and deployment facts
+
+| Item | Observed value |
+|---|---|
+| Host / address | `iMac18-2`; physical Wi-Fi `wlp2s0` at `192.168.50.143/24`; other `hostname -I` addresses are Docker bridge gateways, not physical NICs. SSH alias `imac-staging` resolves to `192.168.50.143`. |
+| OS / kernel | Ubuntu 26.04.1 LTS; `7.0.0-44-generic` |
+| Architecture / CPU | x86_64 (`linux/amd64` target), Intel Core i5-7400, 4 CPUs |
+| RAM / swap | 15 GiB RAM, 10 GiB available at audit; 4 GiB swap, 0 used |
+| Disk | `/` and `/var/lib/docker` on 3.6 TiB filesystem, 3.4 TiB available |
+| Docker | Engine 29.10.1, Compose 5.8.1, `overlayfs`, cgroup v2 (`cgroup2fs`) |
+| Physical NICs | `wlp2s0` up; `enp3s0f0` down. At the audit snapshot, Wi-Fi RX was 4,481,490,229 bytes and TX was 199,583,024 bytes; Ethernet counters were zero. |
+| Existing Streaming networks | `phase426b-imac18-2_default`: `172.29.64.0/20`, gateway `172.29.64.1`; `phase426b-imac18-2_media-auth`: `172.30.250.0/29`, gateway `172.30.250.1`. Reuse this project/network; do not apply VMware subnets. |
+| Candidate ports | 9090, 9093, 3000 and 9100 were free; 19999 is already used by loopback Netdata. The prospective Node Exporter bind `172.29.64.1:9100` was also free at inspection. |
+
+The following immutable registry references were checked from iMac with read-only `docker buildx imagetools inspect`; no image layers were pulled. All listed indexes expose linux/amd64. For cAdvisor, official GHCR v0.61.1 index `sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916` exposes the selected linux/amd64 child digest `sha256:9def5b7a01cbf75bad93197bacc08f8e9139223c02083c940dbbd4811a48fb1b`.
+
+| Component | Registry | Verified digest |
+|---|---|---|
+| Prometheus | Docker Hub | `sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702` |
+| Alertmanager | Quay.io | `sha256:e9733bafb1bdef9b00e25a21f8f99dc26a22224bf16641ad754d1649f4c3357a` |
+| Kafka Exporter | Docker Hub | `sha256:346a53c2489a3530790d01f7b96632496d0d58926662f4c35bb65f569db2ab42` |
+| PostgreSQL Exporter | Quay.io | `sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615` |
+| Redis Exporter | GHCR | `sha256:93831cd4d5d67687de67c9d5221b14312fea580af8d157583ed9d4459bf2dd70` |
+| Blackbox Exporter | Quay.io | `sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13` |
+| Node Exporter | Quay.io | `sha256:337ff1d356b68d39cef853e8c6345de11ce7556bb34cda8bd205bcf2ed30b565` |
+| Grafana 11.5.2 | Docker Hub | `sha256:8b37a2f028f164ce7b9889e1765b9d6ee23fec80f871d156fbf436d6198d32b7` |
+| cAdvisor v0.61.1 | GHCR | `sha256:9def5b7a01cbf75bad93197bacc08f8e9139223c02083c940dbbd4811a48fb1b` (linux/amd64 child) |
+
+The current `phase426b-imac18-2` project has 13 running containers. All configured health checks were healthy; Keycloak, Broadcast Player and MediaMTX have no Docker healthcheck. Video Ingest Agent is healthy with restart count 4. Container IDs below are the pre-change snapshot; no subsequent deployment operation was run:
+
+| Compose service | Container ID | State / health / restarts |
+|---|---|---|
+| camera-gateway | `494d59b1155403fc797ca131c98e6f7f64e5a0a3310492c95eb7ef8048a11f40` | running / healthy / 0 |
+| stream-service | `d5122f3b3a0748d1c88d4190b412613e10e08b2bfced48026ffb2ad50123e2ab` | running / healthy / 0 |
+| websocket-service | `384325d1c1d9b1710aee61e98899d8d8bb1236743719012894ed341bb763e778` | running / healthy / 0 |
+| keycloak | `1854ad7947fc518a693fa3af1b2ec52832dbbfe2b327f7b174b8fd6af604ab89` | running / no healthcheck / 0 |
+| playback-rate-limiter | `ab48551ce58bc26101ca8dd7a2bd65b6864a1d51d5e5739602e24053d7d7a755` | running / healthy / 0 |
+| camera-service | `dfa1b01d6e38eb904684a2eb99bb5ba925ccb0c0ad50bab932862e0ed702dbca` | running / healthy / 0 |
+| identity-service | `c2c9dbca70735c9fa1a90a0fd6323814fe35bb39565634a08679e066b4dd69d1` | running / healthy / 0 |
+| video-ingest-agent | `b15d163826e966d7e3e748af14f6be2baceb5abd54356d2723e76ece452c8305` | running / healthy / 4 |
+| broadcast-player | `771069698d763a534df66fe148aa70643f1da5cb6878aa2b9bf4aac9ecbc6580` | running / no healthcheck / 0 |
+| mediamtx | `d9a9757b06e3bbd763e312fd01bbea61d31ffe19f9f5f9cbd1b9e5751241613d` | running / no healthcheck / 0 |
+| keycloak-postgres | `fa9eb22153a8eb6b9d55d7dd1bcc5445a34aed6a11baa8e843a922fad38a42db` | running / healthy / 0 |
+| streaming-postgres | `dd6736894ec84d4bc2164102489b6fa0a3d0e86bbfb4b3a59a9de0b78357f932` | running / healthy / 0 |
+| kafka | `64fc758e77d9024f3d839a9aeff52c3da85361965e01753dfc01fef78d524b66` | running / healthy / 0 |
+
+The separately scoped customer Agent and local ingress are also running outside the Streaming project; neither was changed. An unrelated `i287-test` network has a separate `i287-mediamtx` plus `i287-publisher`; those containers and their existing port publication were not used as the Streaming monitoring target and were not modified.
+
+Streaming MediaMTX `/metrics` was queried privately at `172.29.64.14:9998`. It returned 77 metric series, one ready path and one RTSP session; path counters reported 785,976,438 bytes received and 945,628,182 bytes sent. This is evidence that a video path was active before the monitoring audit. Path labels and credentials were not recorded. The iMac application compose configuration, with monitoring disabled, passed quiet Compose validation using the installed release files and protected merged env file.
+
+### Exact deployment blockers
+
+The active Compose source and files are:
+
+- Project: `phase426b-imac18-2`.
+- Working directory: `/opt/smart-surveillance/streaming-v4.2.6-demo.1/releases/3d307707b4165a5862102e20f9b8ae35e503f990`.
+- Manifest/source revision: `3d307707b4165a5862102e20f9b8ae35e503f990`.
+- Current config files: that release's `docker-compose.streaming.yml`, `docker-compose.streaming.production.yml`, `docker-compose.streaming.local.yml`, plus `/var/tmp/phase426b-v4.2.6-demo.1-bundle/docker-compose.streaming.offline.yml`.
+- The pinned source directory does **not** contain `docker-compose.streaming.monitoring.yml`. The repo overlay and FIX-06A assets are in the controller worktree, which is not the immutable source revision used by the live project. The overlay was not copied into or substituted for the installed release source.
+- Running `scripts/validate-streaming-production-secrets.py` against the actual merged iMac env with `--monitoring` failed closed with: `missing required variables: STREAMING_GRAFANA_ADMIN_PASSWORD_FILE, STREAMING_PRODUCTION_APP_GATEWAY_IP, STREAMING_PRODUCTION_CADVISOR_IMAGE, STREAMING_PRODUCTION_GRAFANA_IMAGE`.
+- The current env also points monitoring files at missing paths below `/tmp/phase426b-customer-config-try3`: Agent metrics token, Alertmanager config, Kafka/PostgreSQL/Keycloak-PostgreSQL/Redis monitor password files, Prometheus health password, Prometheus web config and monitoring OIDC client secret. Values of production credentials were not read, printed or changed. Grafana/cAdvisor/Prometheus/Alertmanager/exporter image references were not present in the local Docker image cache.
+- The maintained full-release playbook contains application dependency, identity, camera, stream and edge service `up` tasks before its monitoring task. It is not a monitoring-only command; invoking it here would not satisfy the hard requirement that application containers must not be restarted/recreated merely to enable monitoring. No separate Compose project or ad hoc monitoring deployment was created.
+
+The deployment must remain BLOCKED until the operational source and protected monitoring inputs are admitted through the maintained Ansible workflow, with an execution path that targets monitoring services only. Do not reuse VMware synthetic credentials, regenerate current app/Keycloak/Agent credentials, change the deployed release source behind its manifest, or call the full application deployment playbook as a monitoring toggle.
+
+### iMac deployment acceptance status
+
+| Gate | Status | Result |
+|---|---|---|
+| SSH and Docker audit access | PASS | Read-only SSH and Docker queries succeeded. |
+| iMac identity, resources, NICs, existing projects and ports | PASS | Values above. |
+| Active Streaming video before changes | PASS | MediaMTX reported one ready path and one RTSP session. |
+| Existing monitoring services | PASS | None running in the existing Streaming project. |
+| Monitoring-disabled actual Compose config | PASS | `docker compose ... config --quiet`; no effective config was printed. |
+| Monitoring-enabled production secret validation | FAIL (EXPECTED FAIL-CLOSED) | Four mandatory env variables are absent; additional protected paths do not exist. |
+| Current immutable release contains FIX monitoring overlay | BLOCKED | Overlay absent at the manifest-pinned source revision. |
+| Registry digest/platform verification | PASS | Read-only manifest inspection resolved the pinned refs above and confirmed linux/amd64; no image layers were pulled. |
+| Monitoring image availability in local Docker cache | BLOCKED | No selected monitoring image was cached; no pull attempted before secret/source admission. |
+| Monitoring-only Ansible execution with app preservation | BLOCKED | Current full-release playbook invokes app service groups; no monitoring-only route used. |
+| Prometheus/Grafana/cAdvisor runtime, scrape accuracy, dashboards | NOT RUN | Nothing was started. |
+| Monitoring resource measurement >=600 seconds | NOT RUN | Nothing was started. |
+| Stop monitoring independently | NOT RUN | No monitoring services were deployed. |
+| Existing application containers unchanged during this task | PASS | No deployment action occurred; pre-change IDs/status remain as recorded. |
+| Full Streaming integration acceptance | NOT PASSED | This audit is not a deployment acceptance. |
+
+If the operational release and secrets are prepared, access Grafana through `ssh -N -L 3000:127.0.0.1:3000 imac-staging` and open `http://127.0.0.1:3000`. This access path is documented for the future deployment only; there is currently no Grafana listener on iMac.
+
+### FIX-06B — independent operational iMac monitoring deployment (2026-12-17)
+
+This section supersedes the deployment-blocked status above for the **independent monitoring project only**. The installed Streaming release `3d307707b4165a5862102e20f9b8ae35e503f990`, application Compose project `phase426b-imac18-2`, its credentials and its volumes were not modified. Monitoring runs as separate Compose project `streaming-monitoring` with dedicated project network and persistent monitoring volumes. Prometheus and Grafana are bound to `127.0.0.1:9090` and `127.0.0.1:3000`; exporters have no host-published ports.
+
+#### Runtime acceptance
+
+| Check | Status | Runtime evidence |
+|---|---|---|
+| Monitoring services available and healthy after measurement | PASS | Prometheus, Grafana, Node Exporter, cAdvisor, restricted Docker API proxy and container stats collector were present and ready. |
+| Prometheus authentication and TSDB self-scrape | PASS | Unauthenticated request rejected; Basic Auth API and self-scrape queries succeeded. |
+| Prometheus ingestion and storage | PASS | Final diagnostics: 15,666 active series, `rate(prometheus_tsdb_head_samples_appended_total[5m])` = 420.59 samples/s, TSDB directory 25,645,599 bytes. |
+| Grafana health, datasource and dashboards | PASS | Health API HTTP 200; datasource HTTP 200 / `OK`; three provisioned dashboards available; home UID `streaming-platform-overview`; server UID 472. |
+| Host identity and physical network | PASS | Host CPU, memory, swap, disk and `wlp2s2` RX/TX series available; interface byte counters were compared to host `/proc/net/dev`. |
+| Docker container metrics and identification | PASS | CPU, working-set memory, RX and TX queries each returned HTTP 200 and 23 series; all 13 Streaming app containers had container-name labels. |
+| Docker API boundary | PASS | API proxy is internal to the monitoring project, mutating API methods disabled, no published listener; neither cAdvisor nor the collector receives a direct Docker socket. No privileged mode. |
+| Application preservation and active stream | PASS | All 13 application container IDs, restart counts and health states unchanged. MediaMTX had one ready path and one RTSP session before and after; session delta 0. |
+| Loopback-only monitoring access | PASS | Prometheus and Grafana host binds use loopback; exporters are not published. Operator access is through SSH forwarding. |
+| Full application exporter coverage | NOT PASSED | MediaMTX is scraped. Kafka, PostgreSQL, Redis, Agent and OIDC exporters remain disabled until their real authorized monitor credentials/configuration are provided. This isolated infrastructure acceptance is not full Streaming integration acceptance. |
+
+The official pinned cAdvisor v0.61.1 container starts under the host's restrictions and reports host/cgroup metrics. Its Docker factory does not register on Docker Engine 29.10.1 using the containerd image store unless `/run/containerd/containerd.sock` is provided. That socket was intentionally not mounted. The project instead obtains per-container statistics using a restricted internal API proxy and a small project-scoped collector. No Docker daemon security setting was changed.
+
+#### Resource measurement
+
+The completed window was **602.1 seconds with 37 complete samples** (about 16.7 seconds between samples). CPU is percent of one logical CPU; memory is MiB. Network and block-I/O columns are total counter deltas in bytes for the window. `Block R/W` means read/write.
+
+| Service | CPU avg / max % | RAM avg / max MiB | PIDs avg / max | Network RX / TX delta B | Block read / write delta B |
+|---|---:|---:|---:|---:|---:|
+| Prometheus | 0.33 / 4.44 | 57.46 / 59.25 | 8.00 / 8 | 4,250,000 / 114,000 | 0 / 2,030,000 |
+| Grafana | 1.91 / 9.69 | 72.73 / 73.33 | 17.00 / 17 | 1,000 / 700 | 0 / 12,000 |
+| Node Exporter | 1.37 / 19.38 | 10.26 / 10.98 | 6.00 / 6 | 0 / 0 | 0 / 0 |
+| Docker API proxy | 1.03 / 10.10 | 19.10 / 22.80 | 5.41 / 11 | 291,000 / 2,460,000 | 0 / 0 |
+| Docker container exporter | 5.74 / 27.34 | 17.18 / 26.93 | 3.14 / 11 | 2,470,000 / 1,666,300 | 0 / 0 |
+| cAdvisor | 1.99 / 20.75 | 25.63 / 28.82 | 13.00 / 13 | 38,000 / 1,800,000 | 0 / 0 |
+| **Aggregate** | **12.37 / 41.00** | **202.37 / 216.13** | — | — | — |
+
+These are measured values for this idle/normal-operation window, not resource limits or a representative peak-stream load test. Node Exporter host-network traffic is not attributed in Docker's per-container network counters; its host interface counters are verified separately from Prometheus and `/proc/net/dev`.
+
+#### Operator workflow and evidence
+
+Run the independent playbook from the controller. The `deploy` action preflights and starts only monitoring, checks functionality, then samples for ten minutes; `upgrade` reconciles only monitoring. `status`, `acceptance`, `measure`, `stop` and `rollback` are project-scoped. `summarize` reprocesses a completed protected measurement without starting another resource window. Stopping preserves named volumes and leaves Streaming application services running.
+
+```sh
+ANSIBLE_LOCAL_TEMP=/tmp/ansible-imac-monitoring-playbook \
+ansible-playbook -i 'imac-staging,' deploy/ansible/deploy-streaming-monitoring.yml \
+  -e monitoring_action=status
+```
+
+For Grafana, run `ssh -N -L 3000:127.0.0.1:3000 imac-staging`, browse to `http://127.0.0.1:3000`, authenticate with the dedicated protected Grafana password file on iMac and view Platform Overview. The operator does not import dashboards or enter PromQL. Do not print the password or effective Compose configuration.
+
+The initial measurement calculation exposed a helper bug after all 602.1 seconds had already been captured: aggregation selected the sample object instead of its service row (`KeyError: 'cpu_percent'`). The raw protected measurement was intact. The row selection was corrected, a `summarize` action was added, and the saved measurement was reprocessed without repeating the ten-minute window. The final automated acceptance ran after reprocessing and returned PASS. The initial failed summarization is retained here as a test result; it did not cause a container restart or application change.
+
+#### Verification status
+
+- **PASS** — 15 focused Python tests, including resource-summary and Prometheus ingestion-rate regression tests; Python compilation; monitoring-only Ansible syntax check; quiet Compose validation with isolated synthetic inputs; `git diff --check`.
+- **PASS** — iMac monitoring functional acceptance and 602.1-second/37-sample resource window; sanitized runtime evidence stored under `/opt/streaming-monitoring/state/` with restricted permissions.
+- **FAIL, corrected** — first summary attempt failed with `KeyError: 'cpu_percent'`; saved samples were preserved and successfully summarized by the new action.
+- **NOT RUN** — 600-second measurement after the helper-only change. The already completed valid measurement was reused because the runtime configuration did not change.
+- **NOT PASSED** — full Streaming integration monitoring and peak-load resource acceptance. Application-specific exporters are still gated on authorized existing inputs.
+
+### FIX-06B focused Docker API proxy and collector security review
+
+#### Finding and implementation
+
+The pinned Tecnativa socket proxy's `CONTAINERS=1` category permits a wider set of GET routes than the collector requires. Its `POST=0` setting is not a route allowlist: container inspect can expose `Config.Env`, while logs, archive/export and process-list endpoints can return sensitive application data. Upstream tracks the broad container route behavior in [issue #182](https://github.com/Tecnativa/docker-socket-proxy/issues/182) and proposed route hardening in [PR #183](https://github.com/Tecnativa/docker-socket-proxy/pull/183).
+
+The monitoring-only Compose definition now inserts a low-privilege API filter. It accepts only GET of the running-container list with `all=0` and GET of one-shot stats (`stream=false`) for a full container ID obtained from a recent filtered list. The list is restricted to `phase426b-imac18-2` and `streaming-monitoring`; its response contains only ID, generated name and the two Compose labels. It drops arbitrary labels, environment, mounts, image/config fields and raw container names. Stats IDs outside the latest 60-second allowlist are denied. Every other method, path, version and query receives HTTP 403 before reaching the upstream proxy.
+
+The socket proxy is connected only to the private `streaming-monitoring-docker-api` network with the filter. The filter and collector share a second internal `streaming-monitoring-docker-collector` network; Prometheus/Grafana are not members. Neither API service has a host-published port. Proxy settings keep `POST=0`, disable unrelated API families, drop capabilities, use a read-only root filesystem and no-new-privileges. The filter and collector run as UID/GID 65534 with dropped capabilities, read-only filesystems, no-new-privileges and bounded CPU/RAM. cAdvisor receives no Docker socket.
+
+The collector emits only whitelisted project/service labels, a generated name and container IDs needed for identification. It does not return Docker inspect payloads or arbitrary labels. Secret values, environment entries, mounts, logs and filesystem contents are not included in Prometheus metrics.
+
+#### Security verification
+
+- **PASS — route/method policy tests:** deny container create, exec, update, delete; deny inspect, logs, archive, export and process listing; reject broad list queries, streaming stats, wrong API version, invalid or unlisted IDs, and request bodies.
+- **PASS — metadata minimization tests:** filter removes unrelated project records, arbitrary labels, `Config.Env`, mounts and raw name values. Collector tests confirm only the two authorized project IDs and selected Compose identity fields can appear in metrics.
+- **PASS — Compose static boundary:** proxy/filter and filter/collector memberships are separate internal networks; no API host port; non-root UID for filter/collector; capability drop, read-only root filesystems, no-new-privileges, CPU/memory limits and pinned image references.
+- **PASS — focused regression:** 50 selected tests passed across `test_imac_docker_api_filter`, `test_imac_docker_container_exporter`, `test_streaming_monitoring_dashboard`, `test_streaming_monitoring_resource_summary`, `test_phase44b_monitoring_acceptance`, `test_streaming_monitoring_lifecycle` and `test_streaming_monitoring_secret_validation`. The 25 direct filter/collector/dashboard/resource tests include the negative endpoint, method and metadata cases. Compose quiet validation, Ansible syntax validation, Python compilation and `git diff --check` passed.
+- **NOT RUN — live rollout validation:** no operational iMac container was restarted or reconciled in this review. The live deployment still uses the prior topology until a separately controlled monitoring-only rollout. Before calling the runtime API boundary PASS, reconcile only `streaming-monitoring` and verify both internal network memberships plus denied routes. The existing runtime measurement predates this filter and does not validate it.
+- **NOT PASSED — full Streaming integration:** Alertmanager and application-specific Kafka, PostgreSQL, Redis, Agent and OIDC exporters remain pending authorized configuration.

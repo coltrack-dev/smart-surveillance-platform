@@ -4,6 +4,7 @@
 import base64
 import binascii
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -168,7 +169,8 @@ def main() -> None:
     if monitoring:
         effective_monitoring_inputs = (
             MONITORING_IMAGE_REFERENCES | GRAFANA_CREDENTIAL_FILES
-            | {"STREAMING_GRAFANA_ADMIN_PASSWORD_FILE"}
+            | {"STREAMING_GRAFANA_ADMIN_PASSWORD_FILE", "STREAMING_PRODUCTION_APP_SUBNET",
+               "STREAMING_PRODUCTION_APP_GATEWAY_IP"}
         )
         for key in effective_monitoring_inputs:
             if key in os.environ:
@@ -177,10 +179,23 @@ def main() -> None:
                     fail(f"invalid environment override for {key}")
                 values[key] = override
 
-    monitoring_required = MONITORING_IMAGE_REFERENCES | {"STREAMING_GRAFANA_ADMIN_PASSWORD_FILE"} if monitoring else set()
+    monitoring_required = MONITORING_IMAGE_REFERENCES | {
+        "STREAMING_GRAFANA_ADMIN_PASSWORD_FILE", "STREAMING_PRODUCTION_APP_SUBNET",
+        "STREAMING_PRODUCTION_APP_GATEWAY_IP",
+    } if monitoring else set()
     missing = sorted((REQUIRED | BASE64_KEYS | PROTECTED_FILES | PROTECTED_CONFIG_FILES | monitoring_required) - values.keys())
     if missing:
         fail("missing required variables: " + ", ".join(missing))
+
+    if monitoring:
+        try:
+            app_subnet = ipaddress.ip_network(values["STREAMING_PRODUCTION_APP_SUBNET"], strict=True)
+            app_gateway = ipaddress.ip_address(values["STREAMING_PRODUCTION_APP_GATEWAY_IP"])
+        except ValueError:
+            fail("monitoring application subnet and gateway must be valid IP values")
+        if (app_subnet.version != 4 or app_gateway.version != 4 or app_gateway not in app_subnet
+                or app_gateway not in app_subnet.hosts() or not app_gateway.is_private):
+            fail("monitoring application gateway must be a usable private IPv4 address inside the application subnet")
 
     for name in IMMUTABLE_IMAGE_REFERENCES | (MONITORING_IMAGE_REFERENCES if monitoring else set()):
         value = values.get(name, "")

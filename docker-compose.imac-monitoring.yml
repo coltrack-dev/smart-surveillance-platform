@@ -1,0 +1,269 @@
+# Independent core monitoring project for the operational iMac host.
+# It deliberately has no dependency on the Streaming release or its env file.
+services:
+  prometheus:
+    image: prom/prometheus@sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702
+    platform: linux/amd64
+    pull_policy: always
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${MONITORING_RETENTION_TIME:-30d}
+      - --storage.tsdb.retention.size=${MONITORING_RETENTION_SIZE:-4GB}
+      - --web.listen-address=0.0.0.0:9090
+      - --web.config.file=/etc/prometheus/web.yml
+    cpus: 1.0
+    mem_limit: 1g
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus-web.yml:/etc/prometheus/web.yml:ro
+      - streaming-monitoring-prometheus-data:/prometheus
+    secrets:
+      - prometheus-operator-password
+    ports:
+      - "127.0.0.1:${MONITORING_PROMETHEUS_PORT:-9090}:9090"
+    extra_hosts:
+      - "node-exporter-host:${MONITORING_HOST_BRIDGE_IP:-10.253.240.1}"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          password=$$(cat /run/secrets/prometheus-operator-password);
+          auth=$$(printf 'operator:%s' "$$password" | base64 | tr -d '\n');
+          wget --quiet --spider --header="Authorization: Basic $$auth" http://localhost:9090/-/healthy
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    logging: &rotating_logs
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    networks: [monitoring, streaming-observe]
+
+  grafana:
+    image: grafana/grafana:11.5.2@sha256:8b37a2f028f164ce7b9889e1765b9d6ee23fec80f871d156fbf436d6198d32b7
+    platform: linux/amd64
+    pull_policy: always
+    cpus: 0.5
+    mem_limit: 384m
+    read_only: true
+    user: "472:472"
+    group_add: ["65534"]
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - export PROMETHEUS_OPERATOR_PASSWORD="$$(cat /run/secrets/prometheus-operator-password)"; exec /run.sh
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana-admin-password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SERVER_HTTP_ADDR: 0.0.0.0
+      GF_SERVER_HTTP_PORT: "3000"
+      GF_PATHS_PROVISIONING: /etc/grafana/provisioning
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/overview/platform-overview.json
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_PLUGINS_PLUGIN_ADMIN_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - streaming-monitoring-grafana-data:/var/lib/grafana
+    secrets: [grafana-admin-password, prometheus-operator-password]
+    ports:
+      - "127.0.0.1:${MONITORING_GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://localhost:3000/api/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    restart: unless-stopped
+    logging: *rotating_logs
+    networks: [monitoring]
+
+  node-exporter:
+    image: quay.io/prometheus/node-exporter@sha256:337ff1d356b68d39cef853e8c6345de11ce7556bb34cda8bd205bcf2ed30b565
+    platform: linux/amd64
+    pull_policy: always
+    network_mode: host
+    command:
+      - --path.rootfs=/host
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --web.listen-address=${MONITORING_HOST_BRIDGE_IP:-10.253.240.1}:9100
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($|/)
+    cpus: 0.25
+    mem_limit: 128m
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    volumes:
+      - /:/host:ro,rslave
+    restart: unless-stopped
+    logging: *rotating_logs
+
+  docker-api-proxy:
+    image: ghcr.io/tecnativa/docker-socket-proxy:3.4@sha256:2e3ffc7ffa5d05ea6754f1905b96fec5d06df3039463fd31eb2ad7abb8c800f5
+    platform: linux/amd64
+    pull_policy: always
+    environment:
+      CONTAINERS: "1"
+      INFO: "0"
+      POST: "0"
+      EVENTS: "0"
+      AUTH: "0"
+      SECRETS: "0"
+      EXEC: "0"
+      IMAGES: "0"
+      NETWORKS: "0"
+      VOLUMES: "0"
+      SERVICES: "0"
+      SWARM: "0"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs: ["/run:rw,noexec,nosuid,size=8m", "/tmp:rw,noexec,nosuid,size=8m"]
+    cpus: 0.1
+    mem_limit: 64m
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    expose: ["2375"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:2375/_ping | grep -qx OK"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    logging: *rotating_logs
+    networks: [docker-api]
+
+  docker-container-exporter:
+    image: python:3.13.11-alpine3.23@sha256:0d8324e4e3453ec8586b886b95e8fc901689f936c413fdf6ae7d93a32a95956e
+    platform: linux/amd64
+    pull_policy: always
+    user: "65534:65534"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    cpus: 0.25
+    mem_limit: 128m
+    environment:
+      DOCKER_API_URL: http://docker-api-filter:2376/v1.44
+      DOCKER_ALLOWED_PROJECTS: phase426b-imac18-2,streaming-monitoring
+    volumes:
+      - ./docker-container-exporter.py:/app/exporter.py:ro
+    command: ["python", "-u", "/app/exporter.py"]
+    expose: ["9400"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9400/-/healthy', timeout=3).read()"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+    logging: *rotating_logs
+    networks: [monitoring, docker-collector]
+    depends_on:
+      docker-api-filter:
+        condition: service_healthy
+
+  docker-api-filter:
+    image: python:3.13.11-alpine3.23@sha256:0d8324e4e3453ec8586b886b95e8fc901689f936c413fdf6ae7d93a32a95956e
+    platform: linux/amd64
+    pull_policy: always
+    user: "65534:65534"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    cpus: 0.1
+    mem_limit: 64m
+    environment:
+      DOCKER_API_UPSTREAM: http://docker-api-proxy:2375
+      DOCKER_ALLOWED_PROJECTS: phase426b-imac18-2,streaming-monitoring
+    volumes:
+      - ./docker-api-filter.py:/app/api_filter.py:ro
+    command: ["python", "-u", "/app/api_filter.py"]
+    expose: ["2376"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:2376/-/healthy', timeout=3).read()"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    logging: *rotating_logs
+    networks: [docker-api, docker-collector]
+    depends_on:
+      docker-api-proxy:
+        condition: service_healthy
+
+  cadvisor:
+    image: ghcr.io/google/cadvisor:v0.61.1@sha256:9def5b7a01cbf75bad93197bacc08f8e9139223c02083c940dbbd4811a48fb1b
+    platform: linux/amd64
+    pull_policy: always
+    cgroup: host
+    command: ["--docker_only=false", "--store_container_labels=false", "--housekeeping_interval=30s"]
+    cpus: 0.25
+    mem_limit: 192m
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    volumes:
+      - /:/rootfs:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+    expose: ["8080"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --spider http://localhost:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    logging: *rotating_logs
+    networks:
+      - monitoring
+
+secrets:
+  prometheus-operator-password:
+    file: ./secrets/prometheus-operator-password
+  grafana-admin-password:
+    file: ./secrets/grafana-admin-password
+
+volumes:
+  streaming-monitoring-prometheus-data: {}
+  streaming-monitoring-grafana-data: {}
+
+networks:
+  monitoring:
+    name: streaming-monitoring-net
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${MONITORING_SUBNET:-10.253.240.0/24}
+          gateway: ${MONITORING_HOST_BRIDGE_IP:-10.253.240.1}
+  streaming-observe:
+    external: true
+    name: phase426b-imac18-2_default
+  docker-api:
+    name: streaming-monitoring-docker-api
+    internal: true
+  docker-collector:
+    name: streaming-monitoring-docker-collector
+    internal: true

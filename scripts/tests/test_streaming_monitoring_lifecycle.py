@@ -61,6 +61,30 @@ class StreamingMonitoringLifecycleTest(unittest.TestCase):
                 {"services": {"grafana": {"ports": [{"host_ip": "0.0.0.0", "published": "3000"}]}}},
                 set())
 
+    def test_host_network_node_exporter_listener_is_private_and_conflict_checked(self):
+        config = {"services": {"node-exporter": {
+            "network_mode": "host",
+            "command": ["--web.listen-address=10.254.60.1:9100"],
+        }}}
+        with patch.object(deploy_preflight.socket, "socket") as make_socket:
+            probe = make_socket.return_value.__enter__.return_value
+            self.assertEqual(deploy_preflight.check_host_network_listeners(config, set()), 1)
+            probe.bind.assert_called_once_with(("0.0.0.0", 9100))
+            probe.reset_mock()
+            self.assertEqual(deploy_preflight.check_host_network_listeners(config,
+                                                                           {("10.254.60.1", 9100)}), 1)
+            probe.bind.assert_not_called()
+
+        config["services"]["node-exporter"]["command"] = ["--web.listen-address=0.0.0.0:9100"]
+        with self.assertRaisesRegex(ValueError, "private address"):
+            deploy_preflight.check_host_network_listeners(config, set())
+
+        config["services"]["node-exporter"]["command"] = ["--web.listen-address=10.254.60.1:9100"]
+        with patch.object(deploy_preflight.socket, "socket") as make_socket:
+            make_socket.return_value.__enter__.return_value.bind.side_effect = OSError("occupied")
+            with self.assertRaisesRegex(OSError, "occupied"):
+                deploy_preflight.check_host_network_listeners(config, set())
+
     def test_monitoring_disable_stops_only_project_monitoring_labels(self):
         commands = []
 

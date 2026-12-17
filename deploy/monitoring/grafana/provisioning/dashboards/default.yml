@@ -21,7 +21,7 @@ providers:
   - name: Containers
     orgId: 1
     folder: Containers
-    folderUid: streaming-containers
+    folderUid: folder-streaming-containers
     type: file
     disableDeletion: true
     editable: false

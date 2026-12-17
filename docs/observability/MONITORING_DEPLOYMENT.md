@@ -2,6 +2,46 @@
 
 The monitoring stack uses the maintained `docker-compose.streaming.yml`, `docker-compose.streaming.production.yml` and optional `docker-compose.streaming.monitoring.yml` overlay with the `monitoring` profile. It remains disabled unless explicitly selected. The production overlay includes Prometheus, Alertmanager, Node Exporter, PostgreSQL/Kafka/Redis exporters and Blackbox Exporter; the optional monitoring overlay adds cAdvisor and Grafana to the same Compose project.
 
+## Deployment environments
+
+Keep three environments distinct:
+
+| Environment | Purpose | Boundary |
+|---|---|---|
+| VMware Ubuntu | Development and isolated Phase 4.4B smoke acceptance (`phase44b-monitoring-smoke`) | Synthetic credentials, test-only scrape configuration, dedicated project resources; never use these inputs on iMac. |
+| iMac18-2 | Operational Streaming host (`phase426b-imac18-2`) | Application release remains immutable. Independent monitoring project `streaming-monitoring` uses dedicated configuration, network and persistent volumes; it does not recreate application services. |
+| Public Gateway VPS | External Gateway/Edge only | Do not deploy Prometheus, Grafana, cAdvisor, Node Exporter or application exporters there. |
+
+The iMac was observed as Ubuntu 26.04.1, kernel `7.0.0-44-generic`, x86_64, Docker Engine 29.10.1 and Compose 5.8.1, with 4 CPUs, 15 GiB RAM and 3.4 TiB free on `/`. Wi-Fi `wlp2s0` (`192.168.50.143/24`) is up; Ethernet `enp3s0f0` is down. Do not carry over VMware interface names or its subnets. If monitoring is enabled on iMac, host network metrics should include `wlp2s0`; `enp3s0f0` is expected to remain at zero while down. The exact audit and blocker are recorded in `PHASE_4_4B_ACCEPTANCE.md`.
+
+The deployed Streaming release is pinned to source revision `3d307707b4165a5862102e20f9b8ae35e503f990` and remains untouched. Its former monitoring blockers are superseded by the independent monitoring-only deployment procedure below; the production release, its credentials, volumes and application Compose project are not changed.
+
+## Independent iMac monitoring deployment
+
+The maintained standalone playbook is `deploy/ansible/deploy-streaming-monitoring.yml`; it does not invoke `deploy-streaming.yml`. It installs the isolated `docker-compose.imac-monitoring.yml` and monitoring-only configuration at `/opt/streaming-monitoring`, then operates only project `streaming-monitoring`. Actions are `preflight`, `deploy`, `upgrade`, `status`, `acceptance`, `measure`, `stop` and `rollback`. Deployment and upgrade run quiet Compose validation and functional acceptance before the 600-second resource measurement. Stop and rollback stop only project services and retain Prometheus/Grafana volumes. No action runs `down -v`.
+
+Run from the repository controller with the configured `imac-staging` inventory alias:
+
+```sh
+ANSIBLE_LOCAL_TEMP=/tmp/ansible-imac-monitoring-playbook \
+ansible-playbook -i 'imac-staging,' deploy/ansible/deploy-streaming-monitoring.yml \
+  -e monitoring_action=preflight
+```
+
+Use `-e monitoring_action=deploy` to create monitoring-only secrets if absent, pull pinned images, deploy, accept and measure. Use `upgrade` for idempotent reconciliation; generated synthetic monitoring credentials are preserved on subsequent runs. Application-specific exporters are opt-in and require real authorized inputs; the infrastructure deployment does not manufacture Kafka, PostgreSQL, Redis, Agent or OIDC credentials. Alertmanager is omitted until a valid monitoring-only receiver configuration is supplied. MediaMTX is scraped directly from the existing application network without reconfiguring the application containers.
+
+The monitoring project uses its own non-overlapping internal `10.253.240.0/24` network and persistent Prometheus/Grafana volumes. Prometheus and Grafana bind to iMac loopback ports 9090 and 3000; exporters are not published. Prometheus alone also attaches to the existing Streaming network to scrape MediaMTX; no application service is changed. Node Exporter reads host metrics in host network mode but binds its listener only on the private monitoring bridge gateway. Grafana's admin and Prometheus datasource credentials are dedicated monitoring secrets with service-specific group-readable permissions. Never copy VMware smoke credentials to iMac.
+
+Open a secure operator session with `ssh -N -L 3000:127.0.0.1:3000 imac-staging`, then browse to `http://127.0.0.1:3000` and log in with the provisioned secret. Platform Overview opens by default. To stop monitoring independently, run the playbook with `-e monitoring_action=stop`; persistent metrics remain in place.
+
+Docker Engine 29.10.1 with the containerd image store prevents cAdvisor v0.61.1 from registering its Docker factory without containerd socket access. The deployment does not mount that socket into cAdvisor, enable privileged mode or weaken daemon API security. Per-container statistics use a small collector behind two internal networks: the pinned socket proxy network contains only the proxy and API filter; the collector network contains only the filter and collector. The filter accepts only `GET /v1.44/containers/json?all=0` and `GET /v1.44/containers/{recent-allowlisted-id}/stats?stream=false`. It returns only a validated Docker ID, generated name, Compose project and service, dropping arbitrary labels, environment, mounts and other inspect fields. Only `phase426b-imac18-2` and `streaming-monitoring` are eligible. The API proxy has no host-published port, disables POST, and disables unrelated API sections. cAdvisor remains available for host/cgroup metrics. This is an explicit collector split, not a claim that cAdvisor supplies Docker container metrics on this host.
+
+#### Docker API access boundary and rollout state
+
+The upstream socket proxy's `CONTAINERS=1` switch is a coarse path-prefix allowlist. `POST=0` blocks writes but does not by itself restrict sensitive GET endpoints such as container inspect, logs and archives; see the [upstream security issue](https://github.com/Tecnativa/docker-socket-proxy/issues/182) and [upstream hardening discussion](https://github.com/Tecnativa/docker-socket-proxy/pull/183). The monitoring consumers do not join the raw proxy network. The versioned filter denies all methods except GET, exact-matches the two required routes, scopes IDs to the most recent filtered project list, and sanitizes that list before returning it. Regression tests cover container creation, exec, modification, deletion, inspect, logs, archive/export, process listings, wide queries and unrelated-project metadata.
+
+The code change has not been reconciled to the running iMac project as part of this security review. The current operational deployment therefore remains on its prior proxy-to-collector topology until a separately controlled monitoring-only rollout. Until then, the collector container is the only peer on the internal Docker API network and has broader Docker GET access than it needs. Do not treat the new route-filter policy as active on iMac until the filter service is deployed and its network membership is verified. No containers were restarted for this review.
+
 ## Isolated deployment
 
 Use a dedicated VMware Streaming test host and a unique Compose project, for example `phase44b-vmware`. Do not use the Phase 4.3 public Gateway inventory or the iMac deployment. Use the deployment's protected env file and secret files; set `STREAMING_PROMETHEUS_RETENTION_TIME=7d`, `STREAMING_PROMETHEUS_RETENTION_SIZE=1GB`, and a non-conflicting `STREAMING_GRAFANA_PORT` (for example 3300). The image variables for Grafana and cAdvisor must be immutable image digests approved for the test environment.
@@ -39,7 +79,7 @@ This command also requires the monitoring credentials/receiver files and all bas
 
 Access Grafana through `http://127.0.0.1:${STREAMING_GRAFANA_PORT:-3000}` and Prometheus through `http://127.0.0.1:${STREAMING_PROMETHEUS_PORT:-9090}`. Both remain bound to localhost. Grafana admin password is supplied through `STREAMING_GRAFANA_ADMIN_PASSWORD_FILE`; no default credential is provided. Use an SSH local forward for remote administration; never open these ports on public interfaces.
 
-Grafana provisions the authenticated default Prometheus datasource and three dashboards from `deploy/monitoring/grafana`: Platform Overview, Infrastructure and Containers. Platform Overview is the default home dashboard; all dashboards open at the last 15 minutes and refresh every 30 seconds. Infrastructure exposes a host network interface selector. Node Exporter remains on the private Compose bridge with no published host port; its read-only `/proc/1/net` mount makes host network counters visible without switching to host networking. Host panels are separate from cAdvisor-attributed container panels, memory/disk use readable byte units, network uses bits/sec with RX/TX series, and history legends show current/mean/maximum. Container legends identify the name and ID. The Containers dashboard explicitly describes restart counts as unsupported by this metric set.
+Grafana provisions the authenticated default Prometheus datasource and three dashboards from `deploy/monitoring/grafana`: Platform Overview, Infrastructure and Containers. Platform Overview is the default home dashboard; dashboards open at the last 15 minutes and refresh every 30 seconds. Infrastructure exposes a host network interface selector. Node Exporter uses the host network namespace, reports the target's physical interfaces, and binds only to the private bridge gateway. On VMware those interfaces are `ens33`/`ens37`; on iMac the active interface is `wlp2s0`. Host panels are separate from container panels, memory/disk use readable units, network uses bits/sec with RX/TX series, and legends expose current/mean/maximum. In the independent iMac project, Containers reads named `streaming_container_*` families from the restricted Docker stats collector. The standard production overlay and VMware four-service smoke harness do not deploy this collector, so their Container dashboard is not covered by the iMac container-metrics acceptance and may have no matching series. Restart counts remain unsupported.
 
 Grafana's automatic default plugin preinstall, plugin administration, version/plugin update checks and usage reporting are disabled. No `GF_INSTALL_PLUGINS` or plugin catalog installation list is configured; the dashboard uses bundled Grafana panels and the built-in Prometheus datasource. This keeps startup tied to the pinned Grafana image without surprise plugin downloads.
 
@@ -48,17 +88,17 @@ Grafana's automatic default plugin preinstall, plugin administration, version/pl
 For the supported Ansible release, enable `streaming_monitoring_enabled` and run the existing `deploy-streaming.yml` workflow; it validates monitoring credentials and immutable images before Compose starts services. For the isolated VMware smoke project, run the project-scoped acceptance helper from the repository root on the VMware host:
 
 ```sh
-python3 scripts/phase44b-monitoring-acceptance.py --reconcile --duration-seconds 600
+python3 scripts/phase44b-monitoring-acceptance.py --reconcile --mode diagnostics
 ```
 
-The helper quiet-validates the four-file harness, reconciles only Prometheus, Grafana, Node Exporter and cAdvisor in project `phase44b-monitoring-smoke`, then checks health, authenticated APIs, metric families, dashboards and at least ten minutes of resource/TSDB measurements. It saves sanitized evidence in the harness directory with mode 0600 and never prints credentials or effective Compose configuration. It preserves named volumes; do not use `down -v` or project-wide cleanup. The operator workflow is:
+The helper quiet-validates the four-file harness, reconciles only Prometheus, Grafana, Node Exporter and cAdvisor in project `phase44b-monitoring-smoke`, then checks readiness, authenticated APIs, metric families and dashboards. It saves sanitized evidence with mode 0600 and never prints credentials or effective Compose configuration. Only after diagnostics pass, repeat it with `--measure-resources --duration-seconds 600`. It preserves named volumes; do not use `down -v` or project-wide cleanup. The operator workflow is:
 
 1. Start monitoring with the supported Ansible release workflow, or run the project-scoped smoke helper above.
 2. Open `http://127.0.0.1:23000` (or the configured loopback port).
 3. Log in with the existing Grafana admin secret.
 4. View **Platform Overview**.
 
-If host API/network or Docker access is blocked, the helper records BLOCKED and gives a non-secret status; run the single command on the VMware host where the existing project is available.
+For Grafana on iMac, use `ssh -N -L 3000:127.0.0.1:3000 imac-staging` and open `http://127.0.0.1:3000`; log in with the dedicated protected admin secret and view Platform Overview. For the isolated VMware test, run the project-scoped helper on its VMware host. Do not add a LAN/public bind.
 
 ## Shutdown and persistence
 
@@ -68,7 +108,7 @@ To stop only monitoring services, use the same project/env/files and run `docker
 
 - Check `docker compose ... ps` and health status; confirm required secret files are readable and protected.
 - Prometheus targets: open `/targets`; OAuth2 scraping requires the configured monitoring OIDC client, and Agent scraping requires the Agent metrics bearer token.
-- cAdvisor: verify compatible cgroup version, Docker root path and read-only mounts; it is not privileged and has no Docker socket. Its HTTP health endpoint and Prometheus target being UP do not prove container discovery. The currently pinned `v0.49.1` has a known Docker Engine 29 API compatibility risk: Docker 29 raised the minimum API to 1.44, while cAdvisor v0.49.1's Docker client uses API 1.41. Confirm `container_cpu_usage_seconds_total`, `container_memory_working_set_bytes`, and `container_network_receive_bytes_total` series and inspect cAdvisor startup logs. Do not work around this by lowering the daemon API minimum or granting Docker socket access without a separately reviewed change.
+- cAdvisor: the production overlay pins official cAdvisor v0.61.1 to the verified linux/amd64 digest and remains unprivileged with restricted read-only host mounts. On iMac's Docker 29.10.1/containerd snapshotter, cAdvisor cannot register its Docker factory without the containerd socket. The independent iMac project deliberately does not mount that socket; it uses a separate internal Docker API proxy with mutating methods disabled and a small exporter for Docker-name CPU, memory, network and related stats. Confirm the `docker-containers` target and named `streaming_container_*` series. Do not lower daemon API security, expose a Docker socket to cAdvisor, or enable privileged mode.
 - Grafana: inspect provisioning logs and confirm datasource URL `http://prometheus:9090`; dashboard panels remain empty when exporters are down.
 - Disk: Prometheus retention time and size are configurable with `STREAMING_PROMETHEUS_RETENTION_TIME` and `STREAMING_PROMETHEUS_RETENTION_SIZE`; production defaults remain 30d/4GB. Use 7d/1GB in isolated acceptance.
 

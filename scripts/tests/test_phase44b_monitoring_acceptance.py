@@ -37,6 +37,18 @@ class Phase44BMonitoringAcceptanceTest(unittest.TestCase):
         self.assertIn("--project-name", compose)
         self.assertIn("--profile", compose)
 
+    def test_diagnostics_distinguish_transport_auth_and_empty_metric_results(self):
+        self.assertEqual(HELPER.response_category(-1, {}), "connection_error")
+        self.assertEqual(HELPER.response_category(401, {}), "authentication_error")
+        self.assertEqual(HELPER.response_category(200, {"data": {"result": []}}), "empty_series")
+        self.assertEqual(HELPER.response_category(200, {"data": {"result": [{"metric": {}}]}}), "success")
+
+    def test_private_node_exporter_host_binding_is_gateway_scoped(self):
+        services = {"node-exporter": {"network_mode": "host", "web_listen_address": "10.254.60.1:9100"}}
+        self.assertTrue(HELPER.private_gateway_bind(services, "10.254.60.1"))
+        services["node-exporter"]["web_listen_address"] = "0.0.0.0:9100"
+        self.assertFalse(HELPER.private_gateway_bind(services, "10.254.60.1"))
+
 
 if __name__ == "__main__":
     unittest.main()

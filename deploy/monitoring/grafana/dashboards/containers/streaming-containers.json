@@ -19,7 +19,7 @@
       "id": 1,
       "type": "timeseries",
       "title": "Container CPU cores",
-      "description": "CPU consumption in cores.",
+      "description": "Per-container CPU cores from Docker Engine stats through the restricted read-only API proxy; labels include host, project, service, name and ID.",
       "gridPos": {
         "x": 0,
         "y": 0,
@@ -32,8 +32,8 @@
       },
       "targets": [
         {
-          "expr": "rate(container_cpu_usage_seconds_total{id!=\"\",name=~\"$container\"}[5m])",
-          "legendFormat": "{{name}} ({{id}})",
+          "expr": "rate(streaming_container_cpu_usage_seconds_total{id=~\"$container\",id=~\".*(docker-|/docker/)[0-9a-f]{12,64}.*\"}[5m])",
+          "legendFormat": "{{name}} ({{service}})",
           "refId": "A"
         }
       ],
@@ -82,7 +82,7 @@
       "id": 2,
       "type": "timeseries",
       "title": "Container memory working set",
-      "description": "Working-set RAM, human-scaled to MiB/GiB.",
+      "description": "Per-container RAM in MiB/GiB, identified by Docker cgroup ID.",
       "gridPos": {
         "x": 12,
         "y": 0,
@@ -95,8 +95,8 @@
       },
       "targets": [
         {
-          "expr": "container_memory_working_set_bytes{id!=\"\",name=~\"$container\"}",
-          "legendFormat": "{{name}} ({{id}})",
+          "expr": "streaming_container_memory_working_set_bytes{id=~\"$container\",id=~\".*(docker-|/docker/)[0-9a-f]{12,64}.*\"}",
+          "legendFormat": "{{name}} ({{service}})",
           "refId": "A"
         }
       ],
@@ -145,7 +145,7 @@
       "id": 3,
       "type": "timeseries",
       "title": "Container memory limit",
-      "description": "Limit only when cAdvisor/runtime provides a finite limit.",
+      "description": "Container memory limit reported by Docker Engine stats; unlimited containers use the daemon-reported host memory limit.",
       "gridPos": {
         "x": 0,
         "y": 8,
@@ -158,8 +158,8 @@
       },
       "targets": [
         {
-          "expr": "container_spec_memory_limit_bytes{id!=\"\",name=~\"$container\"}",
-          "legendFormat": "{{name}} ({{id}})",
+          "expr": "streaming_container_memory_limit_bytes{id=~\"$container\",id=~\".*(docker-|/docker/)[0-9a-f]{12,64}.*\"}",
+          "legendFormat": "{{name}} ({{service}})",
           "refId": "A"
         }
       ],
@@ -208,7 +208,7 @@
       "id": 4,
       "type": "timeseries",
       "title": "Container network RX / TX",
-      "description": "RX and TX in bits/sec; cAdvisor series required.",
+      "description": "Per-container RX/TX from Docker Engine stats through the restricted read-only API proxy, identified by container name and ID.",
       "gridPos": {
         "x": 12,
         "y": 8,
@@ -221,13 +221,13 @@
       },
       "targets": [
         {
-          "expr": "8 * rate(container_network_receive_bytes_total{id!=\"\",name=~\"$container\"}[5m])",
-          "legendFormat": "RX {{name}} {{interface}} ({{id}})",
+          "expr": "8 * rate(streaming_container_network_receive_bytes_total{id=~\"$container\",id=~\".*(docker-|/docker/)[0-9a-f]{12,64}.*\"}[5m])",
+          "legendFormat": "RX {{name}} ({{service}})",
           "refId": "A"
         },
         {
-          "expr": "8 * rate(container_network_transmit_bytes_total{id!=\"\",name=~\"$container\"}[5m])",
-          "legendFormat": "TX {{name}} {{interface}} ({{id}})",
+          "expr": "8 * rate(streaming_container_network_transmit_bytes_total{id=~\"$container\",id=~\".*(docker-|/docker/)[0-9a-f]{12,64}.*\"}[5m])",
+          "legendFormat": "TX {{name}} ({{service}})",
           "refId": "B"
         }
       ],
@@ -276,7 +276,7 @@
       "id": 5,
       "type": "timeseries",
       "title": "Container disk read / write",
-      "description": "Filesystem throughput where supported.",
+      "description": "Per-container block I/O reported by Docker Engine stats where the storage driver exposes it.",
       "gridPos": {
         "x": 0,
         "y": 16,
@@ -289,13 +289,13 @@
       },
       "targets": [
         {
-          "expr": "rate(container_fs_reads_bytes_total{id!=\"\",name=~\"$container\"}[5m])",
-          "legendFormat": "Read {{name}} {{id}}",
+          "expr": "rate(streaming_container_block_read_bytes_total{id=~\"$container\",id=~\".*(docker-|/docker/)[0-9a-f]{12,64}.*\"}[5m])",
+          "legendFormat": "Read {{name}} ({{service}})",
           "refId": "A"
         },
         {
-          "expr": "rate(container_fs_writes_bytes_total{id!=\"\",name=~\"$container\"}[5m])",
-          "legendFormat": "Write {{name}} {{id}}",
+          "expr": "rate(streaming_container_block_write_bytes_total{id=~\"$container\",id=~\".*(docker-|/docker/)[0-9a-f]{12,64}.*\"}[5m])",
+          "legendFormat": "Write {{name}} ({{service}})",
           "refId": "B"
         }
       ],
@@ -344,7 +344,7 @@
       "id": 6,
       "type": "timeseries",
       "title": "Container processes",
-      "description": "Process counts where supported.",
+      "description": "Per-container process count from Docker Engine stats; identity is the Docker cgroup ID.",
       "gridPos": {
         "x": 12,
         "y": 16,
@@ -357,8 +357,8 @@
       },
       "targets": [
         {
-          "expr": "container_processes{id!=\"\",name=~\"$container\"}",
-          "legendFormat": "{{name}} ({{id}})",
+          "expr": "streaming_container_processes{id=~\"$container\",id=~\".*(docker-|/docker/)[0-9a-f]{12,64}.*\"}",
+          "legendFormat": "{{name}} ({{service}})",
           "refId": "A"
         }
       ],
@@ -420,8 +420,8 @@
       },
       "targets": [
         {
-          "expr": "topk(10, sum by(name,id) (rate(container_cpu_usage_seconds_total{id!=\"\",name!=\"\"}[5m])))",
-          "legendFormat": "{{name}} ({{id}})",
+          "expr": "topk(10, sum by(id,name,service,project) (rate(streaming_container_cpu_usage_seconds_total{id=~\".*(docker-|/docker/)[0-9a-f]{12,64}.*\"}[5m])))",
+          "legendFormat": "{{name}} ({{service}})",
           "refId": "A"
         }
       ],
@@ -483,8 +483,8 @@
       },
       "targets": [
         {
-          "expr": "topk(10, container_memory_working_set_bytes{id!=\"\",name!=\"\"})",
-          "legendFormat": "{{name}} ({{id}})",
+          "expr": "topk(10, streaming_container_memory_working_set_bytes{id=~\".*(docker-|/docker/)[0-9a-f]{12,64}.*\"})",
+          "legendFormat": "{{name}} ({{service}})",
           "refId": "A"
         }
       ],
@@ -549,14 +549,14 @@
     "list": [
       {
         "name": "container",
-        "label": "Container",
+        "label": "Docker cgroup ID",
         "type": "query",
         "datasource": {
           "type": "prometheus",
           "uid": "prometheus"
         },
         "refresh": 2,
-        "query": "label_values(container_cpu_usage_seconds_total{id!=\"\",name!=\"\"}, name)",
+        "query": "label_values(streaming_container_cpu_usage_seconds_total{id=~\".*(docker-|/docker/)[0-9a-f]{12,64}.*\"}, id)",
         "current": {
           "selected": true,
           "text": "All",

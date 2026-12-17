@@ -131,6 +131,8 @@ class StreamingMonitoringSecretValidationTest(unittest.TestCase):
             "grafana/grafana:11.5.2@sha256:" + "a" * 64)
         self.values["STREAMING_PRODUCTION_CADVISOR_IMAGE"] = (
             "gcr.io/cadvisor/cadvisor:v0.49.1@sha256:" + "b" * 64)
+        self.values["STREAMING_PRODUCTION_APP_SUBNET"] = "10.254.60.0/24"
+        self.values["STREAMING_PRODUCTION_APP_GATEWAY_IP"] = "10.254.60.1"
         self.write_env()
 
     def tearDown(self):
@@ -190,6 +192,13 @@ class StreamingMonitoringSecretValidationTest(unittest.TestCase):
     def test_val02_monitoring_accepts_valid_credentials_and_digest_images(self):
         result = self.validate_with_service_group_permissions()
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_monitoring_rejects_gateway_outside_private_app_subnet(self):
+        self.values["STREAMING_PRODUCTION_APP_GATEWAY_IP"] = "198.51.100.1"
+        self.write_env()
+        result = self.validate(monitoring=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("private IPv4 address inside the application subnet", result.stderr)
 
     def test_val03_missing_grafana_password_file_is_rejected(self):
         self.values["STREAMING_GRAFANA_ADMIN_PASSWORD_FILE"] = str(self.directory / "absent")

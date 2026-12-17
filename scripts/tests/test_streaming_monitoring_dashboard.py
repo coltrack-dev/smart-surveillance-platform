@@ -55,14 +55,38 @@ class StreamingMonitoringDashboardTest(unittest.TestCase):
                       "Container network RX / TX", "Container disk read / write"):
             legends = " ".join(target["legendFormat"] for target in panel_map[title]["targets"])
             self.assertIn("{{name}}", legends)
-            self.assertIn("{{id}}", legends)
+            self.assertIn("{{service}}", legends)
+            expressions = " ".join(target["expr"] for target in panel_map[title]["targets"])
+            self.assertIn("docker-", expressions)
+        self.assertIn("streaming_container_cpu_usage_seconds_total", " ".join(
+            target["expr"] for target in panel_map["Container CPU cores"]["targets"]))
+        self.assertIn("streaming_container_network_receive_bytes_total", " ".join(
+            target["expr"] for target in panel_map["Container network RX / TX"]["targets"]))
+        variable = next(item for item in containers["templating"]["list"] if item["name"] == "container")
+        self.assertIn("streaming_container_cpu_usage_seconds_total", variable["query"])
 
-    def test_node_exporter_reads_host_network_proc_without_host_network_mode(self):
-        compose = PRODUCTION_COMPOSE.read_text(encoding="utf-8")
-        self.assertIn("/proc/1/net:/host/proc/net:ro", compose)
-        node_exporter = compose.split("  node-exporter:", 1)[1].split("\nvolumes:", 1)[0]
-        self.assertNotIn("network_mode: host", node_exporter)
-        self.assertIn('expose: ["9100"]', node_exporter)
+    def test_node_exporter_uses_host_namespace_but_binds_only_private_bridge_gateway(self):
+        overlay = MONITORING_COMPOSE.read_text(encoding="utf-8")
+        node_exporter = overlay.split("  node-exporter:", 1)[1].split("\n  grafana:", 1)[0]
+        self.assertIn("network_mode: host", node_exporter)
+        self.assertIn("STREAMING_PRODUCTION_APP_GATEWAY_IP", node_exporter)
+        self.assertIn("--web.listen-address=", node_exporter)
+        self.assertNotIn("/proc/1/net:/host/proc/net", node_exporter)
+        self.assertNotIn("ports:", node_exporter)
+        self.assertIn('node-exporter-host:${STREAMING_PRODUCTION_APP_GATEWAY_IP', overlay)
+
+    def test_cadvisor_uses_host_cgroup_namespace_without_docker_socket_or_privilege(self):
+        overlay = MONITORING_COMPOSE.read_text(encoding="utf-8")
+        cadvisor = overlay.split("  cadvisor:", 1)[1].split("\n  prometheus:", 1)[0]
+        self.assertIn(
+            "ghcr.io/google/cadvisor:v0.61.1@sha256:"
+            "9def5b7a01cbf75bad93197bacc08f8e9139223c02083c940dbbd4811a48fb1b",
+            cadvisor,
+        )
+        self.assertIn("cgroup: host", cadvisor)
+        self.assertIn('"--docker_only=false"', cadvisor)
+        self.assertNotIn("/var/run/docker.sock", cadvisor)
+        self.assertNotIn("privileged: true", cadvisor)
 
     def test_grafana_disables_plugin_installs_updates_and_reporting(self):
         compose = MONITORING_COMPOSE.read_text(encoding="utf-8")
@@ -88,7 +112,7 @@ class StreamingMonitoringDashboardTest(unittest.TestCase):
 
     def test_dashboard_providers_create_stable_folders(self):
         providers = (ROOT / "deploy/monitoring/grafana/provisioning/dashboards/default.yml").read_text()
-        for folder in ("platform-overview", "streaming-infrastructure", "streaming-containers"):
+        for folder in ("platform-overview", "streaming-infrastructure", "folder-streaming-containers"):
             self.assertIn(f"folderUid: {folder}", providers)
 
     def test_infrastructure_dashboard_panels_match_their_metric_families(self):

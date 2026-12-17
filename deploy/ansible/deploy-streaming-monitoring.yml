@@ -1,0 +1,170 @@
+---
+- name: Manage the independent iMac Streaming monitoring project
+  hosts: all
+  gather_facts: false
+  become: true
+  vars:
+    monitoring_root: /opt/streaming-monitoring
+    monitoring_action: deploy
+    monitoring_supported_actions: [preflight, deploy, upgrade, status, acceptance, measure, summarize, stop, rollback]
+  tasks:
+    - name: Validate requested monitoring action
+      ansible.builtin.assert:
+        that:
+          - monitoring_action in monitoring_supported_actions
+
+    - name: Install independent monitoring project files
+      when: monitoring_action in ['preflight', 'deploy', 'upgrade', 'summarize']
+      block:
+        - name: Create protected monitoring directories
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "{{ item.mode }}"
+          loop:
+            - { path: "{{ monitoring_root }}", mode: "0755" }
+            - { path: "{{ monitoring_root }}/secrets", mode: "0700" }
+            - { path: "{{ monitoring_root }}/state", mode: "0700" }
+
+        - name: Install the independent Compose file and acceptance helper
+          ansible.builtin.copy:
+            src: "{{ item.src }}"
+            dest: "{{ monitoring_root }}/{{ item.dest }}"
+            owner: root
+            group: root
+            mode: "{{ item.mode }}"
+          loop:
+            - { src: "{{ playbook_dir }}/../../docker-compose.imac-monitoring.yml", dest: docker-compose.imac-monitoring.yml, mode: "0644" }
+            - { src: "{{ playbook_dir }}/../../scripts/streaming-monitoring.py", dest: streaming-monitoring.py, mode: "0750" }
+            - { src: "{{ playbook_dir }}/../../deploy/monitoring/imac/prometheus.yml", dest: prometheus.yml, mode: "0644" }
+            - { src: "{{ playbook_dir }}/../../deploy/monitoring/imac/docker-container-exporter.py", dest: docker-container-exporter.py, mode: "0644" }
+            - { src: "{{ playbook_dir }}/../../deploy/monitoring/imac/docker-api-filter.py", dest: docker-api-filter.py, mode: "0644" }
+
+        - name: Install Grafana provisioning and dashboard assets
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../../deploy/monitoring/grafana/{{ item.src }}/"
+            dest: "{{ monitoring_root }}/grafana/{{ item.dest }}/"
+            owner: root
+            group: root
+            directory_mode: "0755"
+            mode: "0644"
+          loop:
+            - { src: provisioning, dest: provisioning }
+            - { src: dashboards, dest: dashboards }
+
+        - name: Write non-secret standalone monitoring settings
+          ansible.builtin.copy:
+            dest: "{{ monitoring_root }}/monitoring.env"
+            owner: root
+            group: root
+            mode: "0600"
+            content: |
+              MONITORING_SUBNET=10.253.240.0/24
+              MONITORING_HOST_BRIDGE_IP=10.253.240.1
+              MONITORING_PROMETHEUS_PORT=9090
+              MONITORING_GRAFANA_PORT=3000
+              MONITORING_RETENTION_TIME=30d
+              MONITORING_RETENTION_SIZE=4GB
+
+        - name: Generate dedicated monitoring passwords only when absent
+          ansible.builtin.shell: >-
+            set -eu; umask 077;
+            test -s {{ item.path | quote }} || openssl rand -hex 32 > {{ item.path | quote }}
+          args:
+            executable: /bin/bash
+          loop:
+            - { path: "{{ monitoring_root }}/secrets/prometheus-operator-password" }
+            - { path: "{{ monitoring_root }}/secrets/grafana-admin-password" }
+          register: monitoring_password_generation
+          changed_when: false
+          no_log: true
+
+        - name: Protect monitoring password files for their container identities
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            state: file
+            owner: root
+            group: "{{ item.group }}"
+            mode: "0440"
+          loop:
+            - { path: "{{ monitoring_root }}/secrets/prometheus-operator-password", group: "65534" }
+            - { path: "{{ monitoring_root }}/secrets/grafana-admin-password", group: "472" }
+
+        - name: Check whether the Prometheus web authentication config already exists
+          ansible.builtin.stat:
+            path: "{{ monitoring_root }}/prometheus-web.yml"
+          register: monitoring_web_config_stat
+
+        - name: Read the dedicated Prometheus password without logging it
+          ansible.builtin.slurp:
+            src: "{{ monitoring_root }}/secrets/prometheus-operator-password"
+          register: monitoring_prometheus_password
+          no_log: true
+
+        - name: Provision bcrypt Basic Auth without changing an existing hash
+          ansible.builtin.copy:
+            dest: "{{ monitoring_root }}/prometheus-web.yml"
+            owner: root
+            group: "65534"
+            mode: "0440"
+            content: |
+              basic_auth_users:
+                operator: {{ (monitoring_prometheus_password.content | b64decode | trim) | password_hash('bcrypt') }}
+          when: not monitoring_web_config_stat.stat.exists
+          no_log: true
+
+        - name: Ensure Prometheus config is readable only by its UID/GID
+          ansible.builtin.file:
+            path: "{{ monitoring_root }}/{{ item }}"
+            owner: root
+            group: "65534"
+            mode: "0440"
+          loop: [prometheus.yml, prometheus-web.yml]
+
+    - name: Run monitoring preflight before any container start
+      ansible.builtin.command:
+        argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", preflight]
+      register: monitoring_preflight
+      changed_when: false
+      when: monitoring_action == 'preflight'
+
+    - name: Deploy or upgrade only the monitoring project services
+      ansible.builtin.command:
+        argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", "{{ monitoring_action }}"]
+      register: monitoring_deploy
+      when: monitoring_action in ['deploy', 'upgrade']
+
+    - name: Run automated functional acceptance after deployment
+      ansible.builtin.command:
+        argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", acceptance]
+      register: monitoring_acceptance
+      changed_when: false
+      when: monitoring_action in ['deploy', 'upgrade']
+
+    - name: Require functional acceptance to pass before measuring resources
+      ansible.builtin.assert:
+        that:
+          - (monitoring_acceptance.stdout | from_json).overall == 'PASS'
+        fail_msg: Functional acceptance failed; the 600-second measurement was not started.
+      when: monitoring_action in ['deploy', 'upgrade']
+
+    - name: Measure monitoring resources for at least ten minutes
+      ansible.builtin.command:
+        argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", measure]
+      register: monitoring_measurement
+      when: monitoring_action in ['deploy', 'upgrade']
+
+    - name: Summarize an already completed resource measurement
+      ansible.builtin.command:
+        argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", summarize]
+      register: monitoring_summary
+      when: monitoring_action == 'summarize'
+
+    - name: Run requested status, acceptance, measurement or safe stop action
+      ansible.builtin.command:
+        argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", "{{ monitoring_action }}"]
+      register: monitoring_operation
+      changed_when: monitoring_action in ['measure', 'stop', 'rollback']
+      when: monitoring_action in ['status', 'acceptance', 'measure', 'stop', 'rollback']

@@ -99,6 +99,8 @@ Use [deployment modes](deployment-modes.md) for the correct Compose entry point.
 
 The production profile adds a reference Nginx TLS edge, strict OIDC host/proxy settings, authenticated Kafka/Redis, scoped MediaMTX authentication and optional private Prometheus/Alertmanager. Real DNS, certificates, production secrets, firewall boundaries and off-host backup delivery remain operator-provisioned deployment gates. The single-host stack has no HA guarantee.
 
+Observability deployment has separate host boundaries. The iMac18-2 operational Streaming application remains pinned to its existing immutable release and Compose project. Its monitoring runs independently under project `streaming-monitoring`, with dedicated network, secrets and persistent monitoring volumes; it does not recreate application services. Grafana and Prometheus remain loopback-only and are reached through SSH forwarding. The VMware `phase44b-monitoring-smoke` project remains development/acceptance-only; none of its subnets, interfaces or secrets are production inputs. The public Gateway VPS remains limited to Gateway/Edge services and must not host Prometheus, Grafana, cAdvisor or application exporters. The monitoring implementation places a project-scoped Docker API route/response filter between its collector and the coarse socket proxy; cAdvisor receives no Docker or containerd socket. The route filter is pending a separately controlled rollout to the already-running iMac project. See [Phase 4.4B acceptance](observability/PHASE_4_4B_ACCEPTANCE.md) for runtime evidence and remaining gates.
+
 ## Related design and evidence
 
 - [Broadcast playback architecture](broadcast-mvp-architecture.md)

@@ -1,6 +1,22 @@
 # Optional Grafana and cAdvisor services for the existing Streaming project.
 # Include this overlay only when the monitoring profile is enabled.
 services:
+  # Node Exporter shares the host network namespace so /proc/net/dev is the
+  # VMware host view. It binds only to this Compose bridge gateway, never to
+  # the host's public interfaces, and the service has no published port.
+  node-exporter:
+    network_mode: host
+    command: !override
+      - --path.rootfs=/host
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --web.listen-address=${STREAMING_PRODUCTION_APP_GATEWAY_IP:?Set the private Compose bridge gateway for Node Exporter}:9100
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($|/)
+      - --collector.textfile.directory=/textfile
+    volumes: !override
+      - /:/host:ro,rslave
+      - ${STREAMING_NODE_EXPORTER_TEXTFILE_DIRECTORY:?Set an existing host-owned Node Exporter textfile directory}:/textfile:ro
+
   grafana:
     image: ${STREAMING_PRODUCTION_GRAFANA_IMAGE:-grafana/grafana:11.5.2@sha256:8b37a2f028f164ce7b9889e1765b9d6ee23fec80f871d156fbf436d6198d32b7}
     profiles: ["monitoring"]
@@ -63,8 +79,9 @@ services:
         max-file: "5"
 
   cadvisor:
-    image: ${STREAMING_PRODUCTION_CADVISOR_IMAGE:-gcr.io/cadvisor/cadvisor:v0.49.1@sha256:3cde6faf0791ebf7b41d6f8ae7145466fed712ea6f252c935294d2608b1af388}
+    image: ${STREAMING_PRODUCTION_CADVISOR_IMAGE:-ghcr.io/google/cadvisor:v0.61.1@sha256:9def5b7a01cbf75bad93197bacc08f8e9139223c02083c940dbbd4811a48fb1b}
     profiles: ["monitoring"]
+    cgroup: host
     pull_policy: always
     cpus: 0.25
     mem_limit: 192m
@@ -76,7 +93,9 @@ services:
       - /sys:/sys:ro
       - /var/lib/docker:/var/lib/docker:ro
       - /dev/disk:/dev/disk:ro
-    command: ["--docker_only=true", "--store_container_labels=false", "--housekeeping_interval=30s"]
+    # Without Docker API access, Docker-only mode sees only the root cgroup.
+    # Read the host cgroup v2 hierarchy and use Docker cgroup IDs for identity.
+    command: ["--docker_only=false", "--store_container_labels=false", "--housekeeping_interval=30s"]
     expose: ["8080"]
     healthcheck:
       test: ["CMD-SHELL", "wget --quiet --spider http://localhost:8080/healthz"]
@@ -90,9 +109,20 @@ services:
         max-size: "20m"
         max-file: "5"
 
+  prometheus:
+    extra_hosts:
+      - "node-exporter-host:${STREAMING_PRODUCTION_APP_GATEWAY_IP:?Set the private Compose bridge gateway for Node Exporter}"
+
 volumes:
   streaming-grafana-data: {}
 
 secrets:
   streaming-grafana-admin-password:
     file: ${STREAMING_GRAFANA_ADMIN_PASSWORD_FILE:-/dev/null}
+
+networks:
+  default:
+    ipam:
+      config: !override
+        - subnet: ${STREAMING_PRODUCTION_APP_SUBNET:?Set a non-overlapping private production application subnet}
+          gateway: ${STREAMING_PRODUCTION_APP_GATEWAY_IP:?Set the private Compose bridge gateway for Node Exporter}
