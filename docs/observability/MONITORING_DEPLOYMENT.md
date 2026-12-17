@@ -44,6 +44,20 @@ The route filter is now active on iMac. The focused `security-rollout` action qu
 
 Runtime route, metadata, metrics, dashboard and application-preservation results are recorded in `PHASE_4_4B_ACCEPTANCE.md` under “iMac Docker API filter rollout”.
 
+#### MediaMTX Camera Telemetry
+
+The independent iMac Grafana project provisions **Camera Telemetry** from the existing Infrastructure dashboard directory. Deploy it without restarting application services with:
+
+```bash
+ANSIBLE_LOCAL_TEMP=/tmp/ansible-imac-camera-telemetry \
+ansible-playbook -i 'imac-staging,' deploy/ansible/deploy-streaming-monitoring.yml \
+  -e monitoring_action=camera-telemetry
+```
+
+The dashboard uses the collected `paths`, `paths_bytes_received` and `paths_bytes_sent` MediaMTX families. Its selector displays a camera UUID derived from the canonical tenant/camera path, not the raw path; the existing Stream Service ownership model is `<persisted tenant UUID>/<camera UUID>` with a legacy camera-only alias. The dashboard does not show tenant UUIDs, RTSP URLs, credentials or client addresses. Rate and increase queries handle counter resets; absent samples remain No data.
+
+MediaMTX egress is aggregate path-reader traffic and is not physical NIC traffic or customer-billable usage. This iMac MediaMTX build has no `paths_readers` series, and its collected `rtsp_sessions` lacks a path label; the dashboard explicitly reports per-camera readers as unsupported. See the Phase 4.4C.1 acceptance section for live verification and Phase 4.4C.2 recommendations.
+
 ## Isolated deployment
 
 Use a dedicated VMware Streaming test host and a unique Compose project, for example `phase44b-vmware`. Do not use the Phase 4.3 public Gateway inventory or the iMac deployment. Use the deployment's protected env file and secret files; set `STREAMING_PROMETHEUS_RETENTION_TIME=7d`, `STREAMING_PROMETHEUS_RETENTION_SIZE=1GB`, and a non-conflicting `STREAMING_GRAFANA_PORT` (for example 3300). The image variables for Grafana and cAdvisor must be immutable image digests approved for the test environment.

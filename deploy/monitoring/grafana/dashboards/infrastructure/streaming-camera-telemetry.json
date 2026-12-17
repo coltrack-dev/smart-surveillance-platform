@@ -1,0 +1,180 @@
+{
+  "id": null,
+  "uid": "streaming-camera-telemetry",
+  "title": "Camera Telemetry",
+  "tags": ["streaming", "camera", "mediamtx"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "description": "MediaMTX path counters for operational diagnostics. These values are not physical-interface traffic or customer-billable usage.",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Camera path availability",
+      "description": "1 means the selected MediaMTX path is ready; 0 means it was seen in the last 30 days but is not currently ready. No data means no retained path counter sample is available.",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "max by(camera_id) (label_replace(paths{job=\"mediamtx\",state=\"ready\",name=~\"^([0-9a-fA-F-]{36}/)?${camera_id}$\"}, \"camera_id\", \"$2\", \"name\", \"^([0-9a-fA-F-]{36}/)?([0-9a-fA-F-]{36})$\")) or on(camera_id) (0 * max by(camera_id) (label_replace(last_over_time(paths_bytes_received{job=\"mediamtx\",name=~\"^([0-9a-fA-F-]{36}/)?${camera_id}$\"}[30d]), \"camera_id\", \"$2\", \"name\", \"^([0-9a-fA-F-]{36}/)?([0-9a-fA-F-]{36})$\"))",
+          "legendFormat": "Camera {{camera_id}}",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "max": 1,
+          "decimals": 0,
+          "mappings": [
+            {"type": "value", "options": {"0": {"text": "Unavailable", "color": "red"}, "1": {"text": "Available", "color": "green"}}}
+          ],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "orientation": "auto", "textMode": "value", "colorMode": "background", "graphMode": "none", "justifyMode": "center"}
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Incoming bitrate at MediaMTX",
+      "description": "Rate of bytes received by MediaMTX for the selected path. Prometheus rate() handles counter resets. This is MediaMTX path traffic, not host NIC or billable traffic.",
+      "gridPos": {"x": 6, "y": 0, "w": 9, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "8 * sum by(camera_id) (label_replace(rate(paths_bytes_received{job=\"mediamtx\",name=~\"^([0-9a-fA-F-]{36}/)?${camera_id}$\"}[$__rate_interval]), \"camera_id\", \"$2\", \"name\", \"^([0-9a-fA-F-]{36}/)?([0-9a-fA-F-]{36})$\"))",
+          "legendFormat": "Camera {{camera_id}} RX",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "bps", "decimals": 1, "noValue": "No samples in selected interval", "custom": {"drawStyle": "line", "lineInterpolation": "smooth", "lineWidth": 2, "fillOpacity": 12, "showPoints": "never"}}, "overrides": []},
+      "options": {"legend": {"calcs": ["lastNotNull", "mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "single", "sort": "desc"}}
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Outgoing bitrate from MediaMTX",
+      "description": "Rate of bytes sent by MediaMTX to readers of the selected path. It may include internal probes, recording or analytics readers; it is not viewer-only or billable traffic.",
+      "gridPos": {"x": 15, "y": 0, "w": 9, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "8 * sum by(camera_id) (label_replace(rate(paths_bytes_sent{job=\"mediamtx\",name=~\"^([0-9a-fA-F-]{36}/)?${camera_id}$\"}[$__rate_interval]), \"camera_id\", \"$2\", \"name\", \"^([0-9a-fA-F-]{36}/)?([0-9a-fA-F-]{36})$\"))",
+          "legendFormat": "Camera {{camera_id}} TX",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "bps", "decimals": 1, "noValue": "No samples in selected interval", "custom": {"drawStyle": "line", "lineInterpolation": "smooth", "lineWidth": 2, "fillOpacity": 12, "showPoints": "never"}}, "overrides": []},
+      "options": {"legend": {"calcs": ["lastNotNull", "mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "single", "sort": "desc"}}
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Received during selected time range",
+      "description": "MediaMTX path bytes received during the selected dashboard range. increase() compensates for counter resets; missing samples remain No data.",
+      "gridPos": {"x": 0, "y": 5, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"expr": "sum by(camera_id) (label_replace(increase(paths_bytes_received{job=\"mediamtx\",name=~\"^([0-9a-fA-F-]{36}/)?${camera_id}$\"}[$__range]), \"camera_id\", \"$2\", \"name\", \"^([0-9a-fA-F-]{36}/)?([0-9a-fA-F-]{36})$\"))", "legendFormat": "Camera {{camera_id}} received", "refId": "A", "instant": true}
+      ],
+      "fieldConfig": {"defaults": {"unit": "bytes", "decimals": 2, "noValue": "No samples in selected range"}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "orientation": "auto", "textMode": "value", "colorMode": "value", "graphMode": "area", "justifyMode": "center"}
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Transmitted during selected time range",
+      "description": "MediaMTX path bytes sent during the selected dashboard range. This counts MediaMTX readers collectively and is not customer-billable egress.",
+      "gridPos": {"x": 6, "y": 5, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"expr": "sum by(camera_id) (label_replace(increase(paths_bytes_sent{job=\"mediamtx\",name=~\"^([0-9a-fA-F-]{36}/)?${camera_id}$\"}[$__range]), \"camera_id\", \"$2\", \"name\", \"^([0-9a-fA-F-]{36}/)?([0-9a-fA-F-]{36})$\"))", "legendFormat": "Camera {{camera_id}} transmitted", "refId": "A", "instant": true}
+      ],
+      "fieldConfig": {"defaults": {"unit": "bytes", "decimals": 2, "noValue": "No samples in selected range"}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "orientation": "auto", "textMode": "value", "colorMode": "value", "graphMode": "area", "justifyMode": "center"}
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Rolling 24-hour MediaMTX traffic",
+      "description": "Counter increases over one day. RX is path ingress; TX is aggregate path egress. These are not physical network or billable traffic totals.",
+      "gridPos": {"x": 12, "y": 5, "w": 12, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"expr": "sum by(camera_id) (label_replace(increase(paths_bytes_received{job=\"mediamtx\",name=~\"^([0-9a-fA-F-]{36}/)?${camera_id}$\"}[1d]), \"camera_id\", \"$2\", \"name\", \"^([0-9a-fA-F-]{36}/)?([0-9a-fA-F-]{36})$\"))", "legendFormat": "Camera {{camera_id}} RX received", "refId": "A", "instant": true}
+      ],
+      "fieldConfig": {"defaults": {"unit": "bytes", "decimals": 2, "noValue": "No samples in the last 24 hours"}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "orientation": "auto", "textMode": "value", "colorMode": "value", "graphMode": "area", "justifyMode": "center"}
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Rolling 24-hour MediaMTX egress",
+      "description": "Aggregate bytes sent to MediaMTX path readers over one day. Does not identify reader class and is not viewer-only or billable traffic.",
+      "gridPos": {"x": 0, "y": 10, "w": 12, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"expr": "sum by(camera_id) (label_replace(increase(paths_bytes_sent{job=\"mediamtx\",name=~\"^([0-9a-fA-F-]{36}/)?${camera_id}$\"}[1d]), \"camera_id\", \"$2\", \"name\", \"^([0-9a-fA-F-]{36}/)?([0-9a-fA-F-]{36})$\"))", "legendFormat": "Camera {{camera_id}} TX sent", "refId": "A", "instant": true}
+      ],
+      "fieldConfig": {"defaults": {"unit": "bytes", "decimals": 2, "noValue": "No samples in the last 24 hours"}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "orientation": "auto", "textMode": "value", "colorMode": "value", "graphMode": "area", "justifyMode": "center"}
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Historical received and transmitted data",
+      "description": "Counter increase per Prometheus rate interval, separated by direction. Counter resets are handled by increase(); gaps stay empty rather than being reported as zero.",
+      "gridPos": {"x": 12, "y": 10, "w": 12, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"expr": "sum by(camera_id) (label_replace(increase(paths_bytes_received{job=\"mediamtx\",name=~\"^([0-9a-fA-F-]{36}/)?${camera_id}$\"}[$__rate_interval]), \"camera_id\", \"$2\", \"name\", \"^([0-9a-fA-F-]{36}/)?([0-9a-fA-F-]{36})$\"))", "legendFormat": "Camera {{camera_id}} RX received", "refId": "A"},
+        {"expr": "sum by(camera_id) (label_replace(increase(paths_bytes_sent{job=\"mediamtx\",name=~\"^([0-9a-fA-F-]{36}/)?${camera_id}$\"}[$__rate_interval]), \"camera_id\", \"$2\", \"name\", \"^([0-9a-fA-F-]{36}/)?([0-9a-fA-F-]{36})$\"))", "legendFormat": "Camera {{camera_id}} TX sent", "refId": "B"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "bytes", "decimals": 2, "noValue": "No samples in selected interval", "custom": {"drawStyle": "line", "lineInterpolation": "smooth", "lineWidth": 2, "fillOpacity": 12, "showPoints": "never"}}, "overrides": []},
+      "options": {"legend": {"calcs": ["lastNotNull", "mean", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 9,
+      "type": "text",
+      "title": "Active readers: unavailable",
+      "description": "This MediaMTX build does not expose paths_readers. Its collected RTSP session series do not carry a path label, so reader counts cannot be safely assigned to a camera.",
+      "gridPos": {"x": 0, "y": 15, "w": 24, "h": 3},
+      "options": {"mode": "markdown", "content": "**Per-camera active reader counts are unavailable.** The live MediaMTX metrics endpoint does not export `paths_readers`, and `rtsp_sessions` has no path label in the collected series. Reader/session totals are not inferred or presented as camera-specific."}
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "camera_id",
+        "label": "Camera ID",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "definition": "label_values(paths_bytes_received{job=\"mediamtx\"}, name)",
+        "query": {"query": "label_values(paths_bytes_received{job=\"mediamtx\"}, name)", "refId": "PrometheusVariableQueryEditor-VariableQuery"},
+        "regex": "/^(?:[0-9a-fA-F-]{36}\\/)?([0-9a-fA-F-]{36})$/",
+        "refresh": 1,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false,
+        "current": {"selected": false, "text": "", "value": ""},
+        "options": [],
+        "hide": 0
+      }
+    ]
+  },
+  "annotations": {"list": []},
+  "links": [
+    {"title": "Infrastructure", "type": "link", "url": "/d/streaming-infra/streaming-infrastructure", "targetBlank": false, "includeVars": true, "keepTime": true, "icon": "dashboard"},
+    {"title": "Containers", "type": "link", "url": "/d/streaming-containers/streaming-containers", "targetBlank": false, "includeVars": false, "keepTime": true, "icon": "dashboard"}
+  ]
+}

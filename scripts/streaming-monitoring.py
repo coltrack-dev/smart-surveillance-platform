@@ -38,11 +38,11 @@ IMAGES = (
 )
 
 
-def run(args, timeout=60, check=False, env=None):
+def run(args, timeout=60, check=False, env=None, input_text=None):
     child_env = os.environ.copy()
     if env:
         child_env.update(env)
-    result = subprocess.run(args, text=True, capture_output=True, timeout=timeout, check=False, env=child_env)
+    result = subprocess.run(args, text=True, input=input_text, capture_output=True, timeout=timeout, check=False, env=child_env)
     if check and result.returncode:
         diagnostic = (result.stderr or result.stdout).strip()
         diagnostic = re.sub(r"(?i)(password|token|secret)([=: ])+[^\s,;]+", r"\1=[redacted]", diagnostic)
@@ -139,6 +139,183 @@ print(json.dumps({"status":"PASS","listed_containers":len(items),"streaming_cont
     if summary.get("status") != "PASS":
         raise RuntimeError("Runtime Docker API filter probe did not pass")
     return summary
+
+
+def camera_telemetry_baseline():
+    baseline = {"containers": app_snapshot(), "mediamtx": mediamtx_snapshot()}
+    if not baseline["mediamtx"].get("ready_paths") or not baseline["mediamtx"].get("rtsp_sessions"):
+        raise RuntimeError("No active MediaMTX path/session is available for dashboard acceptance")
+    write_json(ROOT / "state/camera-telemetry-baseline.json", baseline)
+    return {"status": "PASS", "streaming_containers": len(baseline["containers"]),
+            "ready_paths": baseline["mediamtx"]["ready_paths"],
+            "rtsp_sessions": baseline["mediamtx"]["rtsp_sessions"]}
+
+
+def camera_telemetry_acceptance():
+    baseline_path = ROOT / "state/camera-telemetry-baseline.json"
+    if not baseline_path.is_file():
+        raise RuntimeError("Camera Telemetry deployment baseline is missing")
+    baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+    monitoring = {row["service"]: row for row in service_status()}
+    if any(monitoring.get(name, {}).get("state") != "running"
+           or monitoring[name].get("health") != "healthy" for name in ("prometheus", "grafana")):
+        raise RuntimeError("Prometheus and Grafana must be healthy before dashboard acceptance")
+    secrets_dir = ROOT / "secrets"
+    prom_password = (secrets_dir / "prometheus-operator-password").read_text(encoding="utf-8").strip()
+    grafana_password = (secrets_dir / "grafana-admin-password").read_text(encoding="utf-8").strip()
+    unauth_status, _ = request_json(PROM_URL + "/api/v1/targets")
+    auth_status, target_body = request_json(PROM_URL + "/api/v1/targets", ("operator", prom_password))
+    active_targets = target_body.get("data", {}).get("activeTargets", [])
+    media_up = any(item.get("labels", {}).get("job") == "mediamtx" and item.get("health") == "up"
+                   for item in active_targets)
+    if unauth_status != 401 or auth_status != 200 or not media_up:
+        raise RuntimeError("Authenticated Prometheus access or MediaMTX scrape target failed")
+
+    def query(query_text):
+        return prom_query(query_text, prom_password)
+
+    ready_status, ready = query('paths{job="mediamtx",state="ready"}')
+    ready_rows = ready if ready_status == 200 else []
+    canonical_paths, legacy_paths, owner_matches = 0, 0, 0
+    active_camera_ids = set()
+    pg_ids = run(["docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={APP_PROJECT}",
+                  "--filter", "label=com.docker.compose.service=streaming-postgres"])
+    pg_containers = pg_ids.stdout.split() if pg_ids.returncode == 0 else []
+    if len(pg_containers) != 1:
+        raise RuntimeError("Unable to identify the existing Streaming PostgreSQL container for read-only path ownership validation")
+    path_regex = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z")
+    for row in ready_rows:
+        path = row.get("metric", {}).get("name", "")
+        parts = path.split("/")
+        if len(parts) == 2 and all(path_regex.fullmatch(item) for item in parts):
+            tenant_id, camera_id = parts
+            active_camera_ids.add(camera_id)
+            sql = ("SELECT EXISTS(SELECT 1 FROM cameras WHERE id = '" + camera_id
+                   + "'::uuid AND tenant_id = '" + tenant_id + "'::uuid);\n")
+            canonical_paths += 1
+        elif len(parts) == 1 and path_regex.fullmatch(parts[0]):
+            camera_id = parts[0]
+            active_camera_ids.add(camera_id)
+            sql = "SELECT EXISTS(SELECT 1 FROM cameras WHERE id = '" + camera_id + "'::uuid);\n"
+            legacy_paths += 1
+        else:
+            continue
+        db_result = run(["docker", "exec", "-i", pg_containers[0], "sh", "-c",
+                         'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -AtX'],
+                        timeout=20, input_text=sql)
+        if db_result.returncode:
+            raise RuntimeError("Read-only camera ownership lookup failed; query output withheld")
+        owner_matches += db_result.stdout.strip() == "t"
+
+    selector = 'job="mediamtx",name=~"^([0-9a-fA-F-]{36}/)?[0-9a-fA-F-]{36}$"'
+    metrics = {}
+    for metric_name in ("paths", "paths_bytes_received", "paths_bytes_sent"):
+        code, series = query(f"{metric_name}{{{selector}}}")
+        # Keep evidence to names/counts; never serialize path labels or values.
+        metrics[metric_name] = {"http": code, "series": len(series),
+                                "nonzero": sum(float(item.get("value", [0, 0])[1]) > 0 for item in series)}
+    if not ready_rows or ready_status != 200:
+        raise RuntimeError("No ready MediaMTX path series were returned")
+    ready_names = {row.get("metric", {}).get("name") for row in ready_rows}
+    for metric_name in ("paths_bytes_received", "paths_bytes_sent"):
+        code, series = query(f"{metric_name}{{{selector}}}")
+        names = {item.get("metric", {}).get("name") for item in series}
+        metrics[metric_name]["ready_path_matches"] = len(ready_names & names)
+
+    bitrate_queries = {}
+    for metric_name, direction in (("paths_bytes_received", "incoming"), ("paths_bytes_sent", "outgoing")):
+        for window, fn in (("rate_5m", "rate"), ("selected_15m", "increase"), ("daily_1d", "increase")):
+            interval = {"rate_5m": "5m", "selected_15m": "15m", "daily_1d": "1d"}[window]
+            code, series = query(f"{fn}({metric_name}{{{selector}}}[{interval}])")
+            bitrate_queries[f"{direction}_{window}"] = {"http": code, "series": len(series)}
+    camera_ids_regex = r"[0-9a-fA-F-]{36}"
+    dashboard_queries = {}
+    for camera_index, camera_id in enumerate(sorted(active_camera_ids), start=1):
+        path_match = f"^({camera_ids_regex}/)?{camera_id}$"
+        label_regex = f"^({camera_ids_regex}/)?({camera_ids_regex})$"
+        availability = (
+            f'max by(camera_id) (label_replace(paths{{job="mediamtx",state="ready",name=~"{path_match}"}}, '
+            f'"camera_id", "$2", "name", "{label_regex}")) or on(camera_id) '
+            f'(0 * max by(camera_id) (label_replace(last_over_time(paths_bytes_received{{job="mediamtx",'
+            f'name=~"{path_match}"}}[30d]), "camera_id", "$2", "name", "{label_regex}")))'
+        )
+        code, series = query(availability)
+        camera_key = f"camera_{camera_index}"
+        dashboard_queries[f"{camera_key}:availability"] = {"http": code, "series": len(series)}
+        for metric_name, direction in (("paths_bytes_received", "incoming"), ("paths_bytes_sent", "outgoing")):
+            raw = f'{metric_name}{{job="mediamtx",name=~"{path_match}"}}'
+            def labelled(expression):
+                return f'label_replace({expression}, "camera_id", "$2", "name", "{label_regex}")'
+            queries = {
+                f"{direction}_rate_5m": f"8 * sum by(camera_id) ({labelled(f'rate({raw}[5m])')})",
+                f"{direction}_selected_15m": f"sum by(camera_id) ({labelled(f'increase({raw}[15m])')})",
+                f"{direction}_daily_1d": f"sum by(camera_id) ({labelled(f'increase({raw}[1d])')})",
+            }
+            for check_name, expression in queries.items():
+                code, series = query(expression)
+                dashboard_queries[f"{camera_key}:{check_name}"] = {"http": code, "series": len(series)}
+    readers_status, readers = query('paths_readers{job="mediamtx"}')
+    sessions_status, sessions = query('rtsp_sessions{job="mediamtx"}')
+    session_path_labels = sum("path" in item.get("metric", {}) for item in sessions)
+
+    dashboard_path = ROOT / "grafana/dashboards/infrastructure/streaming-camera-telemetry.json"
+    local_dashboard = json.loads(dashboard_path.read_text(encoding="utf-8"))
+    if local_dashboard.get("uid") != "streaming-camera-telemetry":
+        raise RuntimeError("Camera Telemetry dashboard file has an unexpected UID")
+    dashboard_code, dashboard_body = -1, {}
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        dashboard_code, dashboard_body = request_json(
+            GRAFANA_URL + "/api/dashboards/uid/streaming-camera-telemetry", ("admin", grafana_password))
+        if dashboard_code == 200:
+            break
+        time.sleep(5)
+    dashboard = dashboard_body.get("dashboard", {})
+    provisioned = dashboard_code == 200 and dashboard.get("uid") == "streaming-camera-telemetry" \
+        and dashboard_body.get("meta", {}).get("provisioned") is True
+    datasource_code, datasource = request_json(
+        GRAFANA_URL + "/api/datasources/uid/prometheus/health", ("admin", grafana_password))
+    checks = {
+        "prometheus_auth_and_target": "PASS",
+        "active_path_and_owner_mapping": "PASS" if (ready_rows and owner_matches == len(ready_rows)
+                                                       and canonical_paths + legacy_paths == len(ready_rows)) else "FAIL",
+        "path_ingress_egress_counters": "PASS" if all(metrics[name]["http"] == 200
+                                                        and metrics[name]["ready_path_matches"] == len(ready_rows)
+                                                        for name in ("paths_bytes_received", "paths_bytes_sent")) else "FAIL",
+        "counter_rate_and_increase_queries": "PASS" if all(item["http"] == 200 and item["series"]
+                                                              for item in bitrate_queries.values()) else "FAIL",
+        "camera_dashboard_promql": "PASS" if dashboard_queries and all(item["http"] == 200 and item["series"]
+                                                                          for item in dashboard_queries.values()) else "FAIL",
+        "grafana_datasource": "PASS" if datasource_code == 200 and datasource.get("status") == "OK" else "FAIL",
+        "provisioned_dashboard": "PASS" if provisioned else "FAIL",
+    }
+    app_after = app_snapshot()
+    video_after = mediamtx_snapshot()
+    app_preserved = app_after == baseline.get("containers")
+    video_preserved = bool(video_after.get("ready_paths") and video_after.get("rtsp_sessions"))
+    checks["application_containers_unchanged"] = "PASS" if app_preserved else "FAIL"
+    checks["active_stream_continues"] = "PASS" if video_preserved else "FAIL"
+    evidence = {
+        "status": "PASS" if all(value == "PASS" for value in checks.values()) else "FAIL",
+        "host": "iMac18-2",
+        "checks": checks,
+        "prometheus_unauthenticated_http": unauth_status,
+        "active_paths": {"ready": len(ready_rows), "canonical_tenant_camera_paths": canonical_paths,
+                         "legacy_camera_only_paths": legacy_paths, "database_owner_matches": owner_matches},
+        "path_metrics": metrics,
+        "calculated_traffic_queries": bitrate_queries,
+        "camera_dashboard_query_results": dashboard_queries,
+        "readers": {"paths_readers_http": readers_status, "paths_readers_series": len(readers),
+                    "rtsp_sessions_series": len(sessions), "rtsp_sessions_with_path_label": session_path_labels,
+                    "per_camera_reader_count_supported": bool(readers) or bool(session_path_labels)},
+        "grafana": {"dashboard_http": dashboard_code, "provisioned": provisioned,
+                    "datasource_http": datasource_code, "datasource_status": datasource.get("status")},
+        "application_containers_unchanged": app_preserved,
+        "stream_before": baseline.get("mediamtx"),
+        "stream_after": video_after,
+    }
+    write_json(ROOT / "state/camera-telemetry-acceptance.json", evidence)
+    return evidence
 
 
 def security_rollout():
@@ -852,7 +1029,7 @@ def measure(duration=600, interval=15):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preflight", "deploy", "upgrade", "status", "acceptance", "measure", "summarize", "security-rollout", "stop", "rollback"))
+    parser.add_argument("action", choices=("preflight", "deploy", "upgrade", "status", "acceptance", "measure", "summarize", "security-rollout", "camera-telemetry-baseline", "camera-telemetry-acceptance", "stop", "rollback"))
     args = parser.parse_args()
     try:
         if args.action == "preflight":
@@ -865,6 +1042,10 @@ def main():
             result = acceptance()
         elif args.action == "security-rollout":
             result = security_rollout()
+        elif args.action == "camera-telemetry-baseline":
+            result = camera_telemetry_baseline()
+        elif args.action == "camera-telemetry-acceptance":
+            result = camera_telemetry_acceptance()
         elif args.action == "measure":
             result = measure()
         elif args.action == "summarize":

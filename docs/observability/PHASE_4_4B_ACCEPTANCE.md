@@ -526,4 +526,41 @@ The first attempt stopped before acceptance because Compose detected that the ex
 Sanitized detailed evidence is stored at `/opt/streaming-monitoring/state/docker-api-security-rollout.json` on iMac. No credential values or API response bodies are in the evidence. The rollout did not repeat the ten-minute measurement. The previous 602-second measurement remains historical for its earlier topology; measure again after the final configuration is stable if updated resource evidence is needed.
 
 Focused verification for this rollout: **PASS** — 28 tests across the API filter, collector, monitoring lifecycle and dashboards; Python compilation; Ansible syntax check; quiet Compose validation with both default and preserved shared-network modes; `git diff --check`. The initial runtime attempt was **BLOCKED** by the shared-network mode mismatch, then resolved without recreating that network. Full application exporter/alerting acceptance remains **NOT PASSED**; Alertmanager and application-specific exporters are still pending.
+
+## Phase 4.4C.1 — MediaMTX camera telemetry (2026-12-18)
+
+### Observed metrics and path ownership
+
+The existing authenticated Prometheus `mediamtx` target is UP on iMac18-2. Read-only queries confirmed one ready path and non-zero per-path counters `paths_bytes_received` and `paths_bytes_sent`, each with a `name` label and a `state` label. `paths` reports path readiness. `hls_muxers_bytes_sent` is also present, but measures HLS muxer output and is not used as delivered-to-client or billable traffic. The active path label had the canonical two-UUID shape; its components were checked in memory against the existing `cameras(id, tenant_id)` table using a read-only PostgreSQL query. One active path matched one camera owner record. Raw path values and IDs were omitted from acceptance evidence.
+
+The Stream Service `MediaPath` implementation defines canonical paths as `<persisted tenant UUID>/<camera UUID>` and supports a legacy `<camera UUID>` alias. The dashboard selector extracts and shows only the camera UUID; PromQL aggregates by that derived label and does not display the tenant UUID or raw MediaMTX path. MediaMTX itself does not expose a separate tenant label, so ownership resolution comes from the existing persisted camera record, not an inferred tenant label.
+
+The live MediaMTX exporter does **not** provide `paths_readers`. `rtsp_sessions` was present but had no `path` label, so sessions cannot be attributed to a camera. Per-camera active readers are therefore explicitly unavailable; global session totals are not used as a substitute.
+
+### Dashboard and deployment
+
+Added the provisioned **Camera Telemetry** dashboard under the existing Infrastructure dashboard provider. The selector exposes camera UUID only. Panels show ready/unavailable path state, incoming and outgoing MediaMTX bitrate, bytes received/sent over the dashboard range, rolling 24-hour RX/TX, and historical traffic. Byte counters use Prometheus `rate()`/`increase()` so resets are handled; missing samples remain No data instead of being converted to zero. RX and TX are separate.
+
+All panels describe the MediaMTX path boundary. Incoming bytes are received by MediaMTX; outgoing bytes aggregate MediaMTX readers and may include internal probes, recording or analytics. They are distinct from physical interface counters and do not establish customer-billable usage or client receipt. No RTSP URL, credentials, tenant UUID, raw path or remote address is shown by the dashboard. No MediaMTX, Agent or Streaming application configuration/container was modified.
+
+Ansible action `camera-telemetry` installed only the monitoring helper and dashboard JSON. It recorded an application/stream baseline, waited for Grafana provisioning, and ran read-only Prometheus/Grafana/database checks. No container was restarted or recreated.
+
+| Acceptance check | Status | Result |
+|---|---|---|
+| Prometheus authentication and MediaMTX target | **PASS** | Unauthenticated API HTTP 401; authenticated API HTTP 200; `mediamtx` target UP. |
+| Path/camera/tenant relationship | **PASS** | One active canonical path; UUID components matched one persisted camera row and its tenant owner. Evidence contains only counts. |
+| Ingress/egress counters | **PASS** | `paths_bytes_received` and `paths_bytes_sent` each returned HTTP 200 and matched the active ready path. |
+| Dashboard rate/range/daily queries | **PASS** | Exact camera-filtered `rate` (5m), `increase` (15m) and `increase` (1d) queries for both directions returned HTTP 200 and one series each. Availability query also returned one series. |
+| Grafana provisioning and datasource | **PASS** | Dashboard API HTTP 200, `provisioned=true`; Prometheus datasource health HTTP 200/OK. |
+| Application and active stream preservation | **PASS** | Application IDs, restart counts, states and health matched the pre-copy snapshot; one ready path and two RTSP sessions remained before/after. |
+| Per-camera readers | **UNSUPPORTED** | `paths_readers` returned zero series; `rtsp_sessions` had no path label. Dashboard clearly states this gap. |
+| Billable usage | **NOT IN SCOPE / NOT SUPPORTED** | MediaMTX path counters do not distinguish end customers or reader classes and are not billing evidence. |
+
+Sanitized runtime evidence: `/opt/streaming-monitoring/state/camera-telemetry-acceptance.json`. Focused checks: **PASS** — 16 Python tests (5 Camera Telemetry dashboard tests plus 11 existing filter/collector tests), Python compilation, JSON parsing, Ansible syntax, quiet Compose config and `git diff --check`. The first exact-query acceptance attempt exposed and corrected a helper-only Python formatting bug; the final file-only acceptance passed. No resource measurement was repeated.
+
+### Phase 4.4C.2 recommendations
+
+- Add a low-cardinality, explicitly documented per-camera reader metric only if MediaMTX or an authorized collector can associate readers with a path without exposing remote addresses or credentials.
+- For customer usage, record an authorized usage event at the correct delivery boundary (for example, successful edge response bytes or authenticated viewer session accounting) and define retries, caching, partial responses and internal consumers. Do not derive invoices from MediaMTX path egress.
+- Keep tenant ownership in an access-controlled application join or controlled aggregation; do not add tenant IDs or raw RTSP paths to high-rate metrics by default.
 - **NOT PASSED — full Streaming integration:** Alertmanager and application-specific Kafka, PostgreSQL, Redis, Agent and OIDC exporters remain pending authorized configuration.

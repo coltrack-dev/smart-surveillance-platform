@@ -6,7 +6,7 @@
   vars:
     monitoring_root: /opt/streaming-monitoring
     monitoring_action: deploy
-    monitoring_supported_actions: [preflight, deploy, upgrade, status, acceptance, measure, summarize, security-rollout, stop, rollback]
+    monitoring_supported_actions: [preflight, deploy, upgrade, status, acceptance, measure, summarize, security-rollout, camera-telemetry, stop, rollback]
   tasks:
     - name: Validate requested monitoring action
       ansible.builtin.assert:
@@ -149,6 +149,38 @@
         argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", security-rollout]
       register: monitoring_security_rollout
       when: monitoring_action == 'security-rollout'
+
+    - name: Install the camera telemetry acceptance helper only
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/streaming-monitoring.py"
+        dest: "{{ monitoring_root }}/streaming-monitoring.py"
+        owner: root
+        group: root
+        mode: "0750"
+      when: monitoring_action == 'camera-telemetry'
+
+    - name: Capture application and active video baseline before dashboard install
+      ansible.builtin.command:
+        argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", camera-telemetry-baseline]
+      register: camera_telemetry_baseline
+      changed_when: false
+      when: monitoring_action == 'camera-telemetry'
+
+    - name: Install only the provisioned Camera Telemetry dashboard
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../deploy/monitoring/grafana/dashboards/infrastructure/streaming-camera-telemetry.json"
+        dest: "{{ monitoring_root }}/grafana/dashboards/infrastructure/streaming-camera-telemetry.json"
+        owner: root
+        group: root
+        mode: "0644"
+      when: monitoring_action == 'camera-telemetry'
+
+    - name: Verify MediaMTX telemetry, provisioning and application preservation
+      ansible.builtin.command:
+        argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", camera-telemetry-acceptance]
+      register: camera_telemetry_acceptance
+      changed_when: false
+      when: monitoring_action == 'camera-telemetry'
 
     - name: Deploy or upgrade only the monitoring project services
       ansible.builtin.command:
