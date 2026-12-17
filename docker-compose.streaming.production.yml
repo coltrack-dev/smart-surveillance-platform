@@ -509,6 +509,10 @@ services:
     cap_drop: ["ALL"]
     volumes:
       - /:/host:ro,rslave
+      # /proc/net resolves to the reader's current network namespace. Bind the
+      # host PID 1 network view explicitly while keeping Node Exporter bridged
+      # and unpublished, so host interfaces are measured without host networking.
+      - /proc/1/net:/host/proc/net:ro
       - ${STREAMING_NODE_EXPORTER_TEXTFILE_DIRECTORY:?Set an existing host-owned Node Exporter textfile directory}:/textfile:ro
     expose: ["9100"]
     restart: unless-stopped

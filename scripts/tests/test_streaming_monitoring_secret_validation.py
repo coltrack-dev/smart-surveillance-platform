@@ -1,16 +1,25 @@
+import contextlib
 import base64
 import hashlib
+import io
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+import importlib.util
+from types import SimpleNamespace
 from pathlib import Path
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
 VALIDATOR = ROOT / "scripts/validate-streaming-production-secrets.py"
+VALIDATOR_SPEC = importlib.util.spec_from_file_location("streaming_secret_validator", VALIDATOR)
+VALIDATOR_MODULE = importlib.util.module_from_spec(VALIDATOR_SPEC)
+VALIDATOR_SPEC.loader.exec_module(VALIDATOR_MODULE)
 REQUIRED = {
     "STREAMING_DB_ADMIN_PASSWORD", "STREAMING_IDENTITY_RUNTIME_PASSWORD",
     "STREAMING_IDENTITY_MIGRATOR_PASSWORD", "STREAMING_CAMERA_RUNTIME_PASSWORD",
@@ -110,6 +119,9 @@ class StreamingMonitoringSecretValidationTest(unittest.TestCase):
         for key, target in self.configs.items():
             target.chmod(0o600)
             self.values[key] = str(target)
+        # Simulate the compatible private-directory fallback for a synthetic
+        # web-auth config; separate tests cover the preferred UID/GID mode.
+        self.configs["STREAMING_PROMETHEUS_WEB_CONFIG_FILE"].chmod(0o444)
 
         self.monitoring_admin = self.directory / "grafana-admin-password"
         self.monitoring_admin.write_text(token(900) + "\n", encoding="utf-8")
@@ -137,6 +149,36 @@ class StreamingMonitoringSecretValidationTest(unittest.TestCase):
         environment.update(extra_env or {})
         return subprocess.run(command, check=False, capture_output=True, text=True, env=environment)
 
+    def validate_with_service_group_permissions(self):
+        overrides = {
+            str(self.secrets["STREAMING_PROMETHEUS_HEALTH_PASSWORD_FILE"]): (65534, 0o440),
+            str(self.configs["STREAMING_PROMETHEUS_WEB_CONFIG_FILE"]): (65534, 0o440),
+            str(self.monitoring_admin): (472, 0o440),
+        }
+        original_lstat = Path.lstat
+
+        def synthetic_lstat(path):
+            info = original_lstat(path)
+            override = overrides.get(str(path))
+            if override is None:
+                return info
+            gid, mode = override
+            values = list(info)
+            values[0] = stat.S_IFREG | mode
+            values[5] = gid
+            return os.stat_result(values)
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        code = 0
+        with mock.patch.object(Path, "lstat", new=synthetic_lstat), \
+                mock.patch.object(sys, "argv", [str(VALIDATOR), str(self.env), "--monitoring"]), \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            try:
+                VALIDATOR_MODULE.main()
+            except SystemExit as error:
+                code = error.code or 0
+        return SimpleNamespace(returncode=code, stdout=stdout.getvalue(), stderr=stderr.getvalue())
+
     def test_val01_monitoring_disabled_needs_no_grafana_inputs(self):
         self.values.pop("STREAMING_GRAFANA_ADMIN_PASSWORD_FILE")
         self.values.pop("STREAMING_PRODUCTION_GRAFANA_IMAGE")
@@ -146,9 +188,7 @@ class StreamingMonitoringSecretValidationTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_val02_monitoring_accepts_valid_credentials_and_digest_images(self):
-        health_file = self.secrets["STREAMING_PROMETHEUS_HEALTH_PASSWORD_FILE"]
-        health_file.chmod(0o444)
-        result = self.validate(monitoring=True)
+        result = self.validate_with_service_group_permissions()
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_val03_missing_grafana_password_file_is_rejected(self):
@@ -217,6 +257,23 @@ class StreamingMonitoringSecretValidationTest(unittest.TestCase):
         self.write_env()
         result = self.validate()
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_prometheus_group_read_mode_is_narrow_and_exact(self):
+        def info(mode, uid=1000, gid=65534):
+            return os.stat_result((stat.S_IFREG | mode, 1, 0, 1, uid, gid, 32, 0, 0, 0))
+
+        self.assertTrue(VALIDATOR_MODULE.is_group_read_only(info(0o440), 65534))
+        self.assertFalse(VALIDATOR_MODULE.is_group_read_only(info(0o640), 65534))
+        self.assertFalse(VALIDATOR_MODULE.is_group_read_only(info(0o440, gid=1000), 65534))
+
+    def test_grafana_admin_owner_or_group_read_is_restricted(self):
+        def info(mode, uid=1000, gid=1000):
+            return os.stat_result((stat.S_IFREG | mode, 1, 0, 1, uid, gid, 32, 0, 0, 0))
+
+        self.assertTrue(VALIDATOR_MODULE.is_grafana_owner_only(info(0o400, uid=472)))
+        self.assertTrue(VALIDATOR_MODULE.is_grafana_owner_only(info(0o600, uid=472)))
+        self.assertTrue(VALIDATOR_MODULE.is_group_read_only(info(0o440, gid=472), 472))
+        self.assertFalse(VALIDATOR_MODULE.is_group_read_only(info(0o640, gid=472), 472))
 
 
 if __name__ == "__main__":

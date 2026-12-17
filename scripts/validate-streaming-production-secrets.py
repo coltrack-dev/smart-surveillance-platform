@@ -87,6 +87,7 @@ GRAFANA_CREDENTIAL_FILES = {
     "STREAMING_PROMETHEUS_HEALTH_PASSWORD_FILE",
 }
 GRAFANA_UID = 472
+PROMETHEUS_UID = 65534
 
 
 def fail(message: str) -> None:
@@ -94,14 +95,31 @@ def fail(message: str) -> None:
     raise SystemExit(1)
 
 
-def check_private_mount_file(key: str, path: Path, info: os.stat_result, *, allow_grafana_group: bool = False) -> None:
+def is_group_read_only(info: os.stat_result, group_uid: int) -> bool:
+    return info.st_gid == group_uid and stat.S_IMODE(info.st_mode) == 0o440
+
+
+def is_grafana_owner_only(info: os.stat_result) -> bool:
+    return info.st_uid == GRAFANA_UID and stat.S_IMODE(info.st_mode) in {0o400, 0o600}
+
+
+def check_private_mount_file(
+    key: str,
+    path: Path,
+    info: os.stat_result,
+    *,
+    allow_grafana_group: bool = False,
+    allow_prometheus_group: bool = False,
+) -> None:
     mode = stat.S_IMODE(info.st_mode)
-    if mode == 0o600:
+    if mode in {0o400, 0o600}:
         return
     if allow_grafana_group and mode == 0o440 and info.st_gid == GRAFANA_UID:
         return
+    if allow_prometheus_group and is_group_read_only(info, PROMETHEUS_UID):
+        return
     if mode != 0o444:
-        fail(f"{key} must have mode 0600, or mode 0444 inside a private mode-0700 directory for non-root container readers")
+        fail(f"{key} must have mode 0400/0600, an approved 0440 service group, or mode 0444 inside a private mode-0700 directory")
     try:
         parent = path.parent.lstat()
     except OSError:
@@ -194,8 +212,13 @@ def main() -> None:
             allowed_owners.add(GRAFANA_UID)
         if secret_info.st_uid not in allowed_owners:
             fail(f"{key} target must be owned by root or the deployment user")
-        check_private_mount_file(key, secret_path, secret_info,
-                                 allow_grafana_group=monitoring and key in GRAFANA_CREDENTIAL_FILES)
+        check_private_mount_file(
+            key,
+            secret_path,
+            secret_info,
+            allow_grafana_group=monitoring and key in GRAFANA_CREDENTIAL_FILES,
+            allow_prometheus_group=monitoring and key in GRAFANA_CREDENTIAL_FILES,
+        )
         try:
             file_value = secret_path.read_text(encoding="utf-8").removesuffix("\n")
         except (OSError, UnicodeError):
@@ -236,22 +259,26 @@ def main() -> None:
             readable_by_grafana = (
                 (credential_info.st_uid == GRAFANA_UID and bool(mode & stat.S_IRUSR))
                 or (credential_info.st_gid == GRAFANA_UID and bool(mode & stat.S_IRGRP))
-                or (bool(mode & stat.S_IROTH) and mode == 0o444)
+                # Grafana receives Prometheus' private group as a supplemental group.
+                or is_group_read_only(credential_info, PROMETHEUS_UID)
             )
             if not readable_by_grafana:
                 fail(f"{key} must be readable by Grafana UID 472 without public access")
-            if mode == 0o444:
-                check_private_mount_file(key, credential_path, credential_info)
+            if not is_group_read_only(credential_info, PROMETHEUS_UID):
+                fail(f"{key} must use mode 0440 and group GID 65534 for Prometheus and Grafana readers")
         admin_mode = stat.S_IMODE(admin_info.st_mode)
         admin_readable = (
-            (admin_info.st_uid == GRAFANA_UID and bool(admin_mode & stat.S_IRUSR))
-            or (admin_info.st_gid == GRAFANA_UID and bool(admin_mode & stat.S_IRGRP))
-            or (bool(admin_mode & stat.S_IROTH) and admin_mode == 0o444)
+            is_grafana_owner_only(admin_info)
+            or is_group_read_only(admin_info, GRAFANA_UID)
         )
         if not admin_readable:
             fail("STREAMING_GRAFANA_ADMIN_PASSWORD_FILE must be readable by Grafana UID 472 without public access")
-        if admin_mode == 0o444:
-            check_private_mount_file("STREAMING_GRAFANA_ADMIN_PASSWORD_FILE", admin_path, admin_info)
+        if admin_mode not in {0o400, 0o440, 0o600}:
+            fail("STREAMING_GRAFANA_ADMIN_PASSWORD_FILE must use owner-only or approved group-only read permissions")
+        if admin_mode in {0o400, 0o600} and not is_grafana_owner_only(admin_info):
+            fail("owner-only STREAMING_GRAFANA_ADMIN_PASSWORD_FILE requires owner UID 472")
+        if admin_mode == 0o440 and admin_info.st_gid != GRAFANA_UID:
+            fail("mode 0440 for STREAMING_GRAFANA_ADMIN_PASSWORD_FILE requires group GID 472")
 
     if protected_file_values["STREAMING_AGENT_METRICS_TOKEN_FILE"] != values["VIDEO_INGEST_AGENT_TOKEN"]:
         fail("Agent metrics token file must match the configured Agent API token")
@@ -281,7 +308,15 @@ def main() -> None:
             fail(f"{key} must refer to a regular, non-symlink file")
         if config_info.st_uid not in {0, os.getuid()}:
             fail(f"{key} must be owned by root or the deployment user")
-        check_private_mount_file(key, config_path, config_info)
+        check_private_mount_file(
+            key,
+            config_path,
+            config_info,
+            allow_prometheus_group=monitoring and key == "STREAMING_PROMETHEUS_WEB_CONFIG_FILE",
+        )
+        if monitoring and key == "STREAMING_PROMETHEUS_WEB_CONFIG_FILE":
+            if not is_group_read_only(config_info, PROMETHEUS_UID):
+                fail("STREAMING_PROMETHEUS_WEB_CONFIG_FILE must use mode 0440 and group GID 65534 for Prometheus")
 
     try:
         redis_acl = Path(values["STREAMING_REDIS_ACL_FILE"]).read_text(encoding="utf-8")

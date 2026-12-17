@@ -1,0 +1,106 @@
+import json
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+DASHBOARD = ROOT / "deploy/monitoring/grafana/dashboards/infrastructure/streaming-infrastructure.json"
+OVERVIEW = ROOT / "deploy/monitoring/grafana/dashboards/overview/platform-overview.json"
+CONTAINERS = ROOT / "deploy/monitoring/grafana/dashboards/containers/streaming-containers.json"
+MONITORING_COMPOSE = ROOT / "docker-compose.streaming.monitoring.yml"
+PRODUCTION_COMPOSE = ROOT / "docker-compose.streaming.production.yml"
+
+
+class StreamingMonitoringDashboardTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dashboard = json.loads(DASHBOARD.read_text(encoding="utf-8"))
+        cls.panels = {panel["title"]: panel for panel in cls.dashboard["panels"]}
+
+    def test_dashboard_separates_host_and_container_series(self):
+        self.assertIn("Host: CPU utilization", self.panels)
+        self.assertIn("Host: Network throughput RX / TX", self.panels)
+        self.assertTrue(all(panel["title"].startswith(("Host:", "Monitoring:")) for panel in self.dashboard["panels"]))
+        containers = json.loads(CONTAINERS.read_text(encoding="utf-8"))
+        self.assertTrue(all(panel["title"].startswith("Container") or panel["title"].startswith("Top ") or panel["title"].startswith("Restart ")
+                            for panel in containers["panels"]))
+        self.assertIn("container", {item["name"] for item in containers["templating"]["list"]})
+
+    def test_resource_panels_show_current_mean_and_max_with_human_units(self):
+        containers = json.loads(CONTAINERS.read_text(encoding="utf-8"))
+        container_panels = {panel["title"]: panel for panel in containers["panels"]}
+        for panel in (self.panels["Host: CPU utilization"], self.panels["Host: Available memory"],
+                      self.panels["Host: Filesystem used"], container_panels["Container CPU cores"],
+                      container_panels["Container memory working set"]):
+            self.assertEqual(panel["options"]["legend"]["calcs"], ["lastNotNull", "mean", "max"])
+        self.assertEqual(self.panels["Host: Available memory"]["fieldConfig"]["defaults"]["unit"], "bytes")
+        self.assertEqual(self.panels["Host: Disk capacity"]["fieldConfig"]["defaults"]["unit"], "bytes")
+
+    def test_network_panels_are_bits_per_second_with_explicit_directions(self):
+        containers = json.loads(CONTAINERS.read_text(encoding="utf-8"))
+        container_panels = {panel["title"]: panel for panel in containers["panels"]}
+        for panel in (self.panels["Host: Network throughput RX / TX"], container_panels["Container network RX / TX"]):
+            self.assertEqual(panel["fieldConfig"]["defaults"]["unit"], "bps")
+            expressions = " ".join(target["expr"] for target in panel["targets"])
+            self.assertIn("receive_bytes_total", expressions)
+            self.assertIn("transmit_bytes_total", expressions)
+            legends = " ".join(target["legendFormat"] for target in panel["targets"])
+            self.assertIn("RX", legends)
+            self.assertIn("TX", legends)
+
+    def test_container_panels_retain_name_and_id_identity(self):
+        containers = json.loads(CONTAINERS.read_text(encoding="utf-8"))
+        panel_map = {panel["title"]: panel for panel in containers["panels"]}
+        for title in ("Container CPU cores", "Container memory working set",
+                      "Container network RX / TX", "Container disk read / write"):
+            legends = " ".join(target["legendFormat"] for target in panel_map[title]["targets"])
+            self.assertIn("{{name}}", legends)
+            self.assertIn("{{id}}", legends)
+
+    def test_node_exporter_reads_host_network_proc_without_host_network_mode(self):
+        compose = PRODUCTION_COMPOSE.read_text(encoding="utf-8")
+        self.assertIn("/proc/1/net:/host/proc/net:ro", compose)
+        node_exporter = compose.split("  node-exporter:", 1)[1].split("\nvolumes:", 1)[0]
+        self.assertNotIn("network_mode: host", node_exporter)
+        self.assertIn('expose: ["9100"]', node_exporter)
+
+    def test_grafana_disables_plugin_installs_updates_and_reporting(self):
+        compose = MONITORING_COMPOSE.read_text(encoding="utf-8")
+        for setting in (
+            'GF_PLUGINS_PREINSTALL_DISABLED: "true"',
+            'GF_PLUGINS_PLUGIN_ADMIN_ENABLED: "false"',
+            'GF_ANALYTICS_REPORTING_ENABLED: "false"',
+            'GF_ANALYTICS_CHECK_FOR_UPDATES: "false"',
+            'GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"',
+            'GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/overview/platform-overview.json',
+            'group_add: ["65534"]',
+        ):
+            self.assertIn(setting, compose)
+
+    def test_provisioned_dashboards_have_stable_uids_and_last_15m_range(self):
+        for path, uid in ((OVERVIEW, "streaming-platform-overview"),
+                          (DASHBOARD, "streaming-infra"),
+                          (CONTAINERS, "streaming-containers")):
+            dashboard = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(dashboard["uid"], uid)
+            self.assertEqual(dashboard["time"], {"from": "now-15m", "to": "now"})
+            self.assertEqual(dashboard["refresh"], "30s")
+
+    def test_dashboard_providers_create_stable_folders(self):
+        providers = (ROOT / "deploy/monitoring/grafana/provisioning/dashboards/default.yml").read_text()
+        for folder in ("platform-overview", "streaming-infrastructure", "streaming-containers"):
+            self.assertIn(f"folderUid: {folder}", providers)
+
+    def test_infrastructure_dashboard_panels_match_their_metric_families(self):
+        for panel in self.dashboard["panels"]:
+            title = panel["title"]
+            expressions = " ".join(target["expr"] for target in panel.get("targets", []))
+            if title.startswith("Host:"):
+                self.assertNotIn("container_", expressions, title)
+            if title.startswith("Monitoring:"):
+                self.assertIn("up{", expressions, title)
+        self.assertEqual(len(self.panels), len(self.dashboard["panels"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
