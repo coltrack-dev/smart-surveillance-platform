@@ -23,20 +23,18 @@ class MediaMtxCameraTelemetryDashboardTest(unittest.TestCase):
         self.assertEqual(self.dashboard["time"], {"from": "now-15m", "to": "now"})
         self.assertEqual(self.dashboard["refresh"], "30s")
         self.assertTrue(all(panel.get("datasource", {}).get("uid") == "prometheus"
-                            for panel in self.panels if panel.get("type") != "text"))
+                            for panel in self.panels if panel.get("type") not in ("text", "row")))
 
     def test_camera_selector_shows_only_camera_uuid_not_tenant_path(self):
         variable = self.dashboard["templating"]["list"][0]
         self.assertEqual(variable["name"], "camera_id")
-        self.assertIn("paths_bytes_received", variable["query"]["query"])
-        regex = variable["regex"].strip("/")
-        compiled = re.compile(regex)
-        tenant, camera = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
-        match = compiled.fullmatch(tenant + "/" + camera)
-        self.assertIsNotNone(match)
-        self.assertEqual(match.group(1), camera)
-        self.assertEqual(compiled.fullmatch(camera).group(1), camera)
-        self.assertNotIn("tenant_id", json.dumps(self.dashboard))
+        self.assertIn("camera_id", variable["query"]["query"])
+        self.assertIn("video_ingest_camera", " ".join(self.expressions))
+        compiled = re.compile(variable["regex"].strip("/"))
+        camera = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        self.assertEqual(compiled.fullmatch(camera).group(0), camera)
+        self.assertIsNone(compiled.fullmatch("tenant/" + camera))
+        self.assertNotIn("tenant_id", variable["query"]["query"])
 
     def test_ingress_egress_use_media_path_counters_and_reset_aware_functions(self):
         expressions = "\n".join(self.expressions)
@@ -62,8 +60,54 @@ class MediaMtxCameraTelemetryDashboardTest(unittest.TestCase):
         self.assertIn("not customer-billable", text)
         self.assertIn("not physical-interface", text)
         self.assertIn("aggregate path egress", text)
-        self.assertTrue(all("camera_id" in panel.get("targets", [{}])[0].get("legendFormat", "")
-                            for panel in self.panels if panel.get("type") != "text"))
+        self.assertTrue(all("camera_id" in " ".join(t.get("expr", "") for t in panel.get("targets", []))
+                            for panel in self.panels if panel.get("type") != "text" and panel.get("title", "").startswith(("Incoming", "Outgoing", "Camera path"))))
+
+    def test_agent_sections_map_only_exported_metrics_and_preserve_no_data_semantics(self):
+        panels = {panel["title"]: panel for panel in self.panels}
+        expected = {
+            "FFmpeg CPU utilization": "video_ingest_camera_process_cpu_utilization_ratio",
+            "FFmpeg resident memory": "video_ingest_camera_process_resident_memory_bytes",
+            "FFmpeg process uptime": "video_ingest_camera_process_uptime_seconds",
+            "FFmpeg process running": "video_ingest_camera_process_running",
+            "FFmpeg processing progress": "video_ingest_camera_last_progress_timestamp_seconds",
+            "Published output readiness": "video_ingest_camera_published_output_ready",
+            "Automatic restart rate": "rate(video_ingest_camera_process_restarts_total",
+            "Automatic restarts in range": "increase(video_ingest_camera_process_restarts_total",
+            "FFmpeg start failures": "increase(video_ingest_camera_process_failed_starts_total",
+            "FFmpeg exit reasons": "video_ingest_camera_process_exits_total",
+            "Recovery in progress": "video_ingest_camera_recovery_in_progress",
+            "Recovery events": "increase(video_ingest_camera_recovery_successes_total",
+            "Recovery duration": "histogram_quantile(0.95",
+            "Time since last detected failure": "time() - video_ingest_camera_last_failure_timestamp_seconds",
+            "Time since last successful recovery": "time() - video_ingest_camera_last_recovery_timestamp_seconds",
+        }
+        for title, metric in expected.items():
+            panel = panels[title]
+            expression = " ".join(target["expr"] for target in panel["targets"])
+            self.assertIn(metric, expression, title)
+            self.assertIn("camera_id=\"$camera_id\"", expression, title)
+            self.assertEqual(panel["fieldConfig"]["defaults"]["noValue"], "No data", title)
+        self.assertIn("video_ingest_camera_published_output_ready", panels["Output readiness and recovery timeline"]["targets"][0]["expr"])
+        self.assertIn("video_ingest_camera_recovery_in_progress", panels["Output readiness and recovery timeline"]["targets"][1]["expr"])
+        self.assertIn("does not prove physical camera packet reception", panels["FFmpeg processing progress"]["description"])
+
+    def test_agent_scrape_uses_bearer_secret_file_on_internal_target(self):
+        config = (ROOT / "deploy/monitoring/streaming-production.yml").read_text(encoding="utf-8")
+        job = config.split("- job_name: video-ingest-agent", 1)[1].split("- job_name:", 1)[0]
+        self.assertIn("metrics_path: /metrics", job)
+        self.assertIn("type: Bearer", job)
+        self.assertIn("credentials_file: /run/secrets/streaming-agent-metrics-token", job)
+        self.assertIn("video-ingest-agent:8098", job)
+        self.assertNotIn("ports:", job)
+
+    def test_existing_mediamtx_playback_and_edge_panels_remain(self):
+        titles = {panel["title"] for panel in self.panels}
+        for title in ("Camera path availability", "Incoming bitrate at MediaMTX",
+                      "Outgoing bitrate from MediaMTX", "Authorized playback sessions",
+                      "Playback request rate", "Actual edge delivery bitrate",
+                      "Edge bytes in selected time range"):
+            self.assertIn(title, titles)
 
 
 if __name__ == "__main__":

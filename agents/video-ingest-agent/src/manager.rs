@@ -83,7 +83,6 @@ impl PipelineManager {
     ) -> Result<PipelineStatus, ManagerError> {
         // Проверяем схему URL до захвата ресурсов и запуска фоновой задачи.
         validate_request(&request).map_err(|e| ManagerError::Invalid(e.to_string()))?;
-
         // `mut` требуется, потому что ниже вызывается HashMap::insert.
         // Write guard автоматически освободит lock при выходе из scope/drop.
         let mut pipelines = self.pipelines.write().await;
@@ -138,6 +137,8 @@ impl PipelineManager {
             cleanup_dir,
         });
         pipelines.insert(request.camera_id, control.clone());
+        // Telemetry is best-effort: exceeding its series budget never blocks ingestion.
+        let _telemetry_tracked = self.metrics.track_camera(&request.camera_id.to_string());
         self.metrics.active_pipelines.inc();
         // Освобождаем write lock до tokio::spawn и дальнейших await. Явный drop
         // сокращает критическую секцию и позволяет другим HTTP-запросам работать.
@@ -211,6 +212,7 @@ impl PipelineManager {
         };
         if removed {
             self.metrics.active_pipelines.dec();
+            self.metrics.remove_camera(&camera_id.to_string());
         }
         Ok(final_status)
     }

@@ -92,6 +92,7 @@ pub(crate) async fn supervise(
     mut stop_rx: watch::Receiver<bool>,
     probe_slots: Arc<Semaphore>,
 ) {
+    let camera_metric_id = request.camera_id.to_string();
     // Ошибка probe не запрещает запуск: некоторые NVR нестабильно отвечают
     // ffprobe, хотя последующий длительный FFmpeg успешно подключается.
     let detected_codec = match probe_input(&config, &request, &probe_slots).await {
@@ -142,6 +143,7 @@ pub(crate) async fn supervise(
 
     // mutable backoff увеличивается после каждой неудачи: 1, 2, 4...30 секунд.
     let mut backoff = Duration::from_secs(1);
+    let mut published_output_has_been_ready = false;
     loop {
         // borrow читает текущее значение watch-канала без ожидания изменения.
         if *stop_rx.borrow() {
@@ -172,6 +174,8 @@ pub(crate) async fn supervise(
             Ok(child) => child,
             Err(error) => {
                 metrics.process_failures.inc();
+                metrics.failed_start(&camera_metric_id);
+                metrics.exit_camera(&camera_metric_id, "spawn");
                 let message = format!("failed to spawn FFmpeg: {error}");
                 if !request.reconnect {
                     fail_status(&status, message).await;
@@ -182,6 +186,8 @@ pub(crate) async fn supervise(
                     stopped_status(&status).await;
                     return;
                 }
+                metrics.reconnects.inc();
+                metrics.restart_camera(&camera_metric_id);
                 backoff = next_backoff(backoff);
                 // `continue` немедленно начинает следующую итерацию loop.
                 continue;
@@ -195,7 +201,12 @@ pub(crate) async fn supervise(
         let mut child_stdin = child.stdin.take();
 
         metrics.process_starts.inc();
+        metrics.set_running(&camera_metric_id, 1);
+        metrics.set_output_ready(&camera_metric_id, 0);
+        metrics.clear_process_stats(&camera_metric_id);
         let pid = child.id();
+        let process_identity = pid.and_then(|pid| crate::process_stats::read(pid).ok()).map(|sample| sample.identity_start_ticks);
+        let mut previous_cpu_sample: Option<(f64, tokio::time::Instant)> = None;
         {
             let mut current = status.write().await;
             // Наличие PID ещё не доказывает, что FFmpeg открыл output. Поэтому
@@ -297,10 +308,16 @@ pub(crate) async fn supervise(
                             match result {
                                 Ok(()) => {
                                     metrics.output_readiness_successes.inc();
+                                    metrics.set_output_ready(&camera_metric_id, 1);
+                                    if published_output_has_been_ready {
+                                        metrics.complete_recovery(&camera_metric_id);
+                                    }
+                                    published_output_has_been_ready = true;
                                     StartupOutcome::Ready(first_progress)
                                 }
                                 Err(error) => {
                                     metrics.output_readiness_failures.inc();
+                                    metrics.set_output_ready(&camera_metric_id, 0);
                                     if let Err(kill_error) = terminate_child(&mut child, &mut child_stdin).await {
                                         warn!(camera_id = %request.camera_id, error = %kill_error, "failed to terminate FFmpeg with unavailable output");
                                     }
@@ -335,6 +352,7 @@ pub(crate) async fn supervise(
                     current.record_progress(first_progress.output_time_ms);
                 }
                 metrics.record_progress();
+                metrics.progress_camera(&camera_metric_id);
                 // После успешного запуска следующая авария снова начинает
                 // reconnect с одной секунды, а не с накопленных 30 секунд.
                 backoff = Duration::from_secs(1);
@@ -374,6 +392,9 @@ pub(crate) async fn supervise(
                 };
                 let mut output_health_open = output_health_task.is_some();
                 let mut consecutive_output_health_failures = 0u8;
+                let sample_seconds = std::env::var("AGENT_PROCESS_METRICS_INTERVAL_SECONDS").ok().and_then(|value| value.parse::<u64>().ok()).filter(|value| *value > 0).unwrap_or(10);
+                let mut resource_sampler = tokio::time::interval(Duration::from_secs(sample_seconds));
+                resource_sampler.tick().await;
 
                 let running = loop {
                     tokio::select! {
@@ -388,6 +409,18 @@ pub(crate) async fn supervise(
                         result = child.wait() => {
                             break RunningOutcome::Exited(result.ok());
                         }
+                        _ = resource_sampler.tick() => {
+                            if let (Some(pid), Some(identity)) = (pid, process_identity) {
+                                if let Ok(sample) = crate::process_stats::read(pid) {
+                                    if crate::process_stats::identity_matches(identity, sample.identity_start_ticks) {
+                                        let now = tokio::time::Instant::now();
+                                        let utilization = previous_cpu_sample.and_then(|(cpu, at)| crate::process_stats::cpu_utilization(cpu, sample.cpu_seconds, now.duration_since(at).as_secs_f64()));
+                                        metrics.set_process_stats(&camera_metric_id, sample.cpu_seconds, utilization, i64::try_from(sample.rss_bytes).unwrap_or(i64::MAX), sample.uptime_seconds);
+                                        previous_cpu_sample = Some((sample.cpu_seconds, now));
+                                    } else { metrics.clear_process_stats(&camera_metric_id); }
+                                } else { metrics.clear_process_stats(&camera_metric_id); }
+                            }
+                        }
                         progress = progress_rx.recv(), if progress_open => {
                             if let Some(progress) = progress {
                                 {
@@ -395,6 +428,7 @@ pub(crate) async fn supervise(
                                     current.record_progress(progress.output_time_ms);
                                 }
                                 metrics.record_progress();
+                                metrics.progress_camera(&camera_metric_id);
 
                                 // Сам факт строки progress недостаточен: зависший
                                 // muxer может повторять прежнюю временную позицию.
@@ -494,11 +528,22 @@ pub(crate) async fn supervise(
         }
 
         if stop_received || *stop_rx.borrow() {
+            metrics.set_running(&camera_metric_id, 0);
+            metrics.set_output_ready(&camera_metric_id, 0);
             stopped_status(&status).await;
             return;
         }
 
+        metrics.set_running(&camera_metric_id, 0);
+        metrics.set_output_ready(&camera_metric_id, 0);
+        metrics.clear_process_stats(&camera_metric_id);
         metrics.process_failures.inc();
+        let reason = if startup_error.is_some() { "timeout" } else if exit_result.is_some() { "nonzero" } else { "unknown" };
+        metrics.exit_camera(&camera_metric_id, reason);
+        if published_output_has_been_ready && request.reconnect {
+            let failure_category = if startup_error.as_deref().is_some_and(|error| error.contains("output")) { "output_unavailable" } else if exit_result.is_some() { "process_exit" } else { "processing_stalled" };
+            metrics.begin_recovery(&camera_metric_id, failure_category);
+        }
         let mut message = match startup_error {
             Some(error) => error,
             None => match exit_result {
@@ -528,6 +573,8 @@ pub(crate) async fn supervise(
             stopped_status(&status).await;
             return;
         }
+        // One restart is counted when the supervisor commits to another spawn attempt.
+        metrics.restart_camera(&camera_metric_id);
         backoff = next_backoff(backoff);
     }
 }

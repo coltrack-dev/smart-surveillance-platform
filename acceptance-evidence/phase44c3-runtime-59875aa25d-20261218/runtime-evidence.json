@@ -1,0 +1,297 @@
+{
+  "project": "phase44c3-runtime-59875aa25d",
+  "image": "surveillance/video-ingest-agent:phase44c3-20261218",
+  "checks": {
+    "unauthorized_metrics": "PASS",
+    "authenticated_metrics": "PASS",
+    "two_camera_lifecycle": "PASS",
+    "two_camera_metric_families": "PASS",
+    "authenticated_prometheus_target_before_outage": "PASS",
+    "resource_metrics_vs_proc": "PASS",
+    "camera_selection_during_output_loss": "PASS",
+    "multi_attempt_outage_recovery": "PASS",
+    "prometheus_authenticated_scrape": "PASS",
+    "grafana_dashboard": "PASS",
+    "all_dashboard_promql": "PASS",
+    "missing_measurement_no_data": "PASS",
+    "explicit_stop_metric_cleanup": "PASS",
+    "cardinality_overflow": "REUSED focused Rust test metrics::tests::camera_series_are_isolated_and_cardinality_overflow_is_fail_open; no mass FFmpeg launch"
+  },
+  "measurements": {
+    "per_camera_resource_comparison": {
+      "c4e2d917-049b-43d0-963f-57da598d356d": {
+        "metric_cpu_seconds": 0.06,
+        "proc_cpu_seconds": 0.06,
+        "metric_rss_bytes": 52015104,
+        "proc_rss_bytes": 52015104,
+        "metric_uptime_seconds": 9.35,
+        "pid": 27
+      },
+      "c9ad628a-26cb-45d2-80a5-7b1f5280fc30": {
+        "metric_cpu_seconds": 0.08,
+        "proc_cpu_seconds": 0.08,
+        "metric_rss_bytes": 52506624,
+        "proc_rss_bytes": 52506624,
+        "metric_uptime_seconds": 9.420000000009313,
+        "pid": 26
+      }
+    },
+    "recovery": {
+      "failure_timestamp": 1797589502.0,
+      "recovery_timestamp": 1797589578.0,
+      "duration_sum_seconds": 76.444025397,
+      "duration_observations": 1.0,
+      "successful_recoveries": 1.0,
+      "restart_count_before": 2.0,
+      "restart_count_during_outage": 6.0,
+      "restart_count_after": 8.0
+    },
+    "dashboard_query_results": [
+      {
+        "panel": "FFmpeg CPU utilization",
+        "status": "PASS",
+        "has_frames": true
+      },
+      {
+        "panel": "FFmpeg resident memory",
+        "status": "PASS",
+        "has_frames": true
+      },
+      {
+        "panel": "FFmpeg process uptime",
+        "status": "PASS",
+        "has_frames": true
+      },
+      {
+        "panel": "FFmpeg process running",
+        "status": "PASS",
+        "has_frames": true
+      },
+      {
+        "panel": "FFmpeg processing progress",
+        "status": "PASS",
+        "has_frames": true
+      },
+      {
+        "panel": "Published output readiness",
+        "status": "PASS",
+        "has_frames": true
+      },
+      {
+        "panel": "Automatic restart rate",
+        "status": "PASS",
+        "has_frames": true
+      },
+      {
+        "panel": "Automatic restarts in range",
+        "status": "PASS",
+        "has_frames": true
+      },
+      {
+        "panel": "FFmpeg start failures",
+        "status": "PASS",
+        "has_frames": true
+      },
+      {
+        "panel": "FFmpeg exit reasons",
+        "status": "PASS",
+        "has_frames": true
+      },
+      {
+        "panel": "Recovery in progress",
+        "status": "PASS",
+        "has_frames": true
+      },
+      {
+        "panel": "Recovery events",
+        "status": "PASS",
+        "has_frames": true
+      },
+      {
+        "panel": "Recovery duration",
+        "status": "PASS",
+        "has_frames": true
+      },
+      {
+        "panel": "Time since last detected failure",
+        "status": "PASS",
+        "has_frames": true
+      },
+      {
+        "panel": "Time since last successful recovery",
+        "status": "PASS",
+        "has_frames": true
+      },
+      {
+        "panel": "Output readiness and recovery timeline",
+        "status": "PASS",
+        "has_frames": true
+      },
+      {
+        "panel": "Output readiness and recovery timeline",
+        "status": "PASS",
+        "has_frames": true
+      }
+    ],
+    "missing_series_grafana_response": {
+      "http_status": 200,
+      "query_status": 200,
+      "frame_count": 1,
+      "has_numeric_samples": false
+    },
+    "agent_container_absolute_usage": {
+      "cpu_percent": "1.23%",
+      "memory_usage": "39.54MiB / 25.38GiB",
+      "memory_percent": "0.15%",
+      "active_streams": 2
+    },
+    "incremental_telemetry_overhead": "NOT MEASURED: no comparable non-telemetry baseline image/configuration"
+  },
+  "started_at": "2026-12-18T10:24:20Z",
+  "metric_comparison": {
+    "expected_families_by_lifecycle": {
+      "immediate": [
+        "video_ingest_camera_process_running",
+        "video_ingest_camera_published_output_ready"
+      ],
+      "after_processing": [
+        "video_ingest_camera_last_progress_timestamp_seconds"
+      ],
+      "sampled": [
+        "video_ingest_camera_process_cpu_seconds_total",
+        "video_ingest_camera_process_cpu_utilization_ratio",
+        "video_ingest_camera_process_resident_memory_bytes",
+        "video_ingest_camera_process_uptime_seconds"
+      ],
+      "failure_restart": [
+        "video_ingest_camera_process_restarts_total",
+        "video_ingest_camera_process_exits_total"
+      ],
+      "recovery": [
+        "video_ingest_camera_recovery_in_progress",
+        "video_ingest_camera_recovery_successes_total",
+        "video_ingest_camera_recovery_duration_seconds_bucket",
+        "video_ingest_camera_recovery_duration_seconds_sum",
+        "video_ingest_camera_recovery_duration_seconds_count"
+      ]
+    },
+    "actual_families": [
+      "video_ingest_active_pipelines",
+      "video_ingest_camera_last_progress_timestamp_seconds",
+      "video_ingest_camera_process_cpu_seconds_total",
+      "video_ingest_camera_process_cpu_utilization_ratio",
+      "video_ingest_camera_process_exits_total",
+      "video_ingest_camera_process_resident_memory_bytes",
+      "video_ingest_camera_process_restarts_total",
+      "video_ingest_camera_process_running",
+      "video_ingest_camera_process_uptime_seconds",
+      "video_ingest_camera_published_output_ready",
+      "video_ingest_last_progress_timestamp_seconds",
+      "video_ingest_output_health_failures_total",
+      "video_ingest_output_health_successes_total",
+      "video_ingest_output_readiness_failures_total",
+      "video_ingest_output_readiness_successes_total",
+      "video_ingest_output_stalls_total",
+      "video_ingest_process_failures_total",
+      "video_ingest_process_starts_total",
+      "video_ingest_progress_updates_total",
+      "video_ingest_reconnects_total"
+    ],
+    "actual_family_types": {
+      "video_ingest_active_pipelines": "gauge",
+      "video_ingest_camera_last_progress_timestamp_seconds": "gauge",
+      "video_ingest_camera_process_cpu_seconds_total": "gauge",
+      "video_ingest_camera_process_cpu_utilization_ratio": "gauge",
+      "video_ingest_camera_process_exits_total": "counter",
+      "video_ingest_camera_process_resident_memory_bytes": "gauge",
+      "video_ingest_camera_process_restarts_total": "counter",
+      "video_ingest_camera_process_running": "gauge",
+      "video_ingest_camera_process_uptime_seconds": "gauge",
+      "video_ingest_camera_published_output_ready": "gauge",
+      "video_ingest_last_progress_timestamp_seconds": "gauge",
+      "video_ingest_output_health_failures_total": "counter",
+      "video_ingest_output_health_successes_total": "counter",
+      "video_ingest_output_readiness_failures_total": "counter",
+      "video_ingest_output_readiness_successes_total": "counter",
+      "video_ingest_output_stalls_total": "counter",
+      "video_ingest_process_failures_total": "counter",
+      "video_ingest_process_starts_total": "counter",
+      "video_ingest_progress_updates_total": "counter",
+      "video_ingest_reconnects_total": "counter"
+    },
+    "expected_camera_ids": [
+      "c4e2d917-049b-43d0-963f-57da598d356d",
+      "c9ad628a-26cb-45d2-80a5-7b1f5280fc30"
+    ],
+    "actual_camera_ids": [
+      "c4e2d917-049b-43d0-963f-57da598d356d",
+      "c9ad628a-26cb-45d2-80a5-7b1f5280fc30"
+    ],
+    "actual_series_by_camera": {
+      "c4e2d917-049b-43d0-963f-57da598d356d": [
+        "video_ingest_camera_last_progress_timestamp_seconds",
+        "video_ingest_camera_process_cpu_seconds_total",
+        "video_ingest_camera_process_cpu_utilization_ratio",
+        "video_ingest_camera_process_exits_total",
+        "video_ingest_camera_process_resident_memory_bytes",
+        "video_ingest_camera_process_restarts_total",
+        "video_ingest_camera_process_running",
+        "video_ingest_camera_process_uptime_seconds",
+        "video_ingest_camera_published_output_ready"
+      ],
+      "c9ad628a-26cb-45d2-80a5-7b1f5280fc30": [
+        "video_ingest_camera_last_progress_timestamp_seconds",
+        "video_ingest_camera_process_cpu_seconds_total",
+        "video_ingest_camera_process_cpu_utilization_ratio",
+        "video_ingest_camera_process_exits_total",
+        "video_ingest_camera_process_resident_memory_bytes",
+        "video_ingest_camera_process_restarts_total",
+        "video_ingest_camera_process_running",
+        "video_ingest_camera_process_uptime_seconds",
+        "video_ingest_camera_published_output_ready"
+      ]
+    },
+    "missing_required_series_by_camera": {
+      "c4e2d917-049b-43d0-963f-57da598d356d": [],
+      "c9ad628a-26cb-45d2-80a5-7b1f5280fc30": []
+    },
+    "missing_families_by_phase": {
+      "immediate": [],
+      "after_processing": [],
+      "sampled": [],
+      "failure_restart": [],
+      "recovery": [
+        "video_ingest_camera_recovery_duration_seconds_bucket",
+        "video_ingest_camera_recovery_duration_seconds_count",
+        "video_ingest_camera_recovery_duration_seconds_sum",
+        "video_ingest_camera_recovery_in_progress",
+        "video_ingest_camera_recovery_successes_total"
+      ]
+    }
+  },
+  "pipeline_states": [
+    {
+      "camera_id": "c4e2d917-049b-43d0-963f-57da598d356d",
+      "state": "RUNNING",
+      "pid_present": true,
+      "last_progress_present": true
+    },
+    {
+      "camera_id": "c9ad628a-26cb-45d2-80a5-7b1f5280fc30",
+      "state": "RUNNING",
+      "pid_present": true,
+      "last_progress_present": true
+    }
+  ],
+  "mediamtx_paths": {
+    "c4e2d917-049b-43d0-963f-57da598d356d": true,
+    "c9ad628a-26cb-45d2-80a5-7b1f5280fc30": true
+  },
+  "missing_gate_families": [],
+  "camera_ids": [
+    "c4e2d917-049b-43d0-963f-57da598d356d",
+    "c9ad628a-26cb-45d2-80a5-7b1f5280fc30"
+  ],
+  "status": "PASS",
+  "finished_at": "2026-12-18T10:26:23Z"
+}

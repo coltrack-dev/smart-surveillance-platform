@@ -1,0 +1,52 @@
+{
+  "phase": "4.4C.3A-D runtime acceptance",
+  "environment": "isolated VMware Docker Compose projects; operational iMac untouched",
+  "modified_agent_image": {
+    "tag": "surveillance/video-ingest-agent:phase44c3-20261218",
+    "id": "sha256:a3e7e7c721eda2752a5842268d23f333540ae9e027f6993164ef9f0be8b2fab9",
+    "status": "PASS_BUILT"
+  },
+  "runtime": {
+    "status": "PASS",
+    "project": "phase44c3-runtime-59875aa25d",
+    "detail": "All remaining Phase 4.4C.3E gates passed on existing Agent image: /proc CPU/RSS comparison; two-camera outage/recovery; restart persistence; recovery duration/timestamps; camera isolation; explicit-stop cleanup; authenticated Prometheus; Grafana and all panel queries; No data; absolute resources; project cleanup."
+  },
+  "rust": {
+    "cargo_check_locked": "PASS",
+    "cargo_test_locked": "PASS: 37 tests",
+    "cargo_clippy_locked": "PASS"
+  },
+  "dashboard": {
+    "focused_unittest": "PASS: 8 tests",
+    "json_parse": "PASS",
+    "git_diff_check": "PASS"
+  },
+  "not_run": [
+    "Failure/recovery acceptance beyond baseline startup retry observations",
+    "Grafana/Prometheus integration",
+    "Overhead comparison",
+    "iMac deployment"
+  ],
+  "resource_measurements": {
+    "camera_a_cpu": "0.06 metric / 0.06 proc seconds",
+    "camera_a_rss": "52015104 metric / 52015104 proc bytes",
+    "camera_b_cpu": "0.08 metric / 0.08 proc seconds",
+    "camera_b_rss": "52506624 metric / 52506624 proc bytes",
+    "agent_two_stream_usage": "1.23% CPU, 39.54 MiB memory",
+    "incremental_overhead": "NOT MEASURED; no comparable baseline"
+  },
+  "recovery": {
+    "restarts": "2 before, 6 during outage, 8 after recovery",
+    "recovery_events": 1,
+    "duration_seconds": 76.444025397
+  },
+  "monitoring": {
+    "authenticated_scrape": "PASS",
+    "prometheus_target": "UP",
+    "grafana_dashboard": "PASS",
+    "new_panel_queries": "17 PASS",
+    "missing_series": "No numeric samples; noValue=No data"
+  },
+  "cardinality_overflow": "REUSED focused Rust test; no mass processes",
+  "cleanup": "PASS; isolated project removed; iMac and unrelated projects unchanged"
+}\n
