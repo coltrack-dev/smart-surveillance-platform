@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-18",
+  "status": "BLOCKED",
+  "deployableReleaseProduced": false,
+  "candidateSourceRevision": "895b5382c5f4cc37a0d31567765b0a3f836e5487",
+  "installedRollbackRelease": {
+    "version": "v4.2.6-demo.1",
+    "sourceRevision": "3d307707b4165a5862102e20f9b8ae35e503f990",
+    "checksumInventory": "PASS",
+    "localImageIds": "PASS",
+    "imageCount": 10,
+    "fullManifestValidation": "BLOCKED: original player build configuration fingerprint inputs unavailable"
+  },
+  "resourcesAtInspection": {
+    "workspaceFilesystemFreeGiB": 66,
+    "dockerStorageFreeGiB": 66,
+    "memoryAvailableGiB": 20
+  },
+  "newReleaseArtifact": {
+    "status": "NOT PRODUCED",
+    "reason": "Java and Python release regression gates failed; independent iMac Agent/Stream Service scrape integration is absent",
+    "imageReferences": [],
+    "sha256Checksums": []
+  },
+  "verification": {
+    "rust": {"status": "PASS", "testsExecuted": 37, "testsPassed": 37, "testsFailed": 0, "clippy": "PASS"},
+    "cameraGatewayJava": {"status": "PASS after synthetic test configuration", "testsExecuted": 17, "testsPassed": 16, "testsSkipped": 1, "testsFailed": 0},
+    "streamServiceJava": {"status": "FAIL", "testsExecuted": 170, "testsPassed": 158, "testsFailed": 5, "testsSkipped": 7},
+    "pythonDeployment": {"status": "FAIL", "testsExecuted": 97, "testsPassed": 96, "testsFailed": 1},
+    "releaseAndAclFocusedPython": {"status": "PASS", "testsExecuted": 12},
+    "releaseLifecyclePython": {"status": "PASS", "testsExecuted": 51},
+    "dashboardPython": {"status": "PASS", "testsExecuted": 19},
+    "ansibleSyntax": {"status": "PASS", "playbooks": 4},
+    "composeMonitoringDisabled": "PASS",
+    "composeMonitoringEnabled": "PASS",
+    "upgradeRollbackRuntime": "BLOCKED / NOT RUN",
+    "freshRedisAclRuntime": "NOT RUN"
+  },
+  "operationalNotes": {
+    "imacIndependentPrometheusScrapesAgent": false,
+    "imacIndependentPrometheusScrapesStreamService": false,
+    "publicExternalGatewayEdgeAccounting": "PENDING separate collector deployment and private scrape acceptance",
+    "imacOrPublicVpsModified": false,
+    "existingDockerProjectsOrVolumesRemoved": false
+  },
+  "report": "docs/observability/PHASE_4_4_RELEASE_READINESS.md"
+}
