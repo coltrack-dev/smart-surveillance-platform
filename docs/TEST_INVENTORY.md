@@ -1550,6 +1550,8 @@ Detailed gate matrix: [`external-gateway/ACCEPTANCE_PLAN.md`](external-gateway/A
 
 ### Phase 4.4C.2C — public HTTP edge delivery traffic telemetry
 
+The focused and runtime records below predate the integrated release candidate and are retained as historical evidence. They do not establish the state of this candidate. Final candidate verification is recorded after those historical entries.
+
 - **Focused Python:** `scripts.tests.test_streaming_edge_delivery_collector` covers trusted UUID attribution, media categories, retries, range/partial body accounting, HEAD zero-body handling, unattributed errors, malformed input secrecy, entity cap, browser-header hiding and one final boundary per direct topology.
 - **Focused Grafana regression:** `scripts.tests.test_streaming_monitoring_dashboard` verifies edge response-byte panels remain separate from Stream Service application-byte panels and use the edge metric family.
 - **Focused Java:** `BroadcastPlaybackDeliveryTelemetryTest` verifies trusted response attribution is derived from persisted Broadcast tenant/camera even when request attribution headers are spoofed.
@@ -1563,6 +1565,15 @@ Detailed gate matrix: [`external-gateway/ACCEPTANCE_PLAN.md`](external-gateway/A
 - **PASS — original full-chain run plus targeted follow-up:** 30 checks passed before the disconnect assertion. The original assertion failed because its `body_bytes_sent > 65536` matcher excluded an already-written HTTP 200 event of 65,177 bytes. A later targeted RST disconnect returned 200, read 1,024 client bytes and recorded 91,801 of 4,194,304 response bytes. The successful attributed Nginx body-byte sum (353,950) exactly matched the Prometheus edge counter. Separately, playback remained HTTP 200 / 65,536 bytes while the project collector was stopped. After restart, collector `/healthz` returned 200, Docker health became healthy with a 10-second acceptance timeout, and Prometheus scrape target was UP. The 30 checks were not repeated. Evidence: `acceptance-evidence/phase44c2c-runtime-20261218/phase44c2c-full-chain.json`; details: `docs/observability/PHASE_4_4C_2C_ACCEPTANCE.md`.
 - **PENDING — customer-ingress runtime integration:** collector installation, TLS ingress delivery accounting and scrape validation remain outstanding.
 - **PENDING — public External Gateway runtime integration:** collector installation, public browser delivery accounting and scrape validation remain outstanding.
+
+#### Integrated release candidate — 2026-12-18
+
+- **PASS — Stream Service full regression:** 171 executions, 7 skipped, 0 failures/errors. `MediaMtxRuntimeCredentialFixtureTest` executed once in the full run against isolated PostgreSQL 16.13 and the real Camera Service ownership API using synthetic tenant/camera identities.
+- **PASS — playback identity fixture correction:** `MediaMtxAuthHttpSecurityTest`, rerun after replacing legacy all-zero IDs with valid UUID v4 tenant/camera fixtures: 3 executions, 0 skipped, 0 failures/errors. `BroadcastPlaybackDeliveryTelemetryTest` covers missing persisted tenant attribution, trusted persisted attribution despite spoofed request headers, and successful playback without attribution headers.
+- **PASS — Python deployment/release suite:** 107 tests, 0 failures/errors, including the edge collector and monitoring dashboard regressions.
+- **PASS — Ansible and Compose:** `deploy-streaming.yml` syntax check and `docker compose -f docker-compose.demo.yml config -q`; the full-chain harness also validated its generated Compose configuration.
+- **PASS — full-chain edge harness:** ran once from the integrated release worktree based on `895b538`; 40 checks passed against two Stream Service replicas and isolated synthetic dependencies. The final candidate image ID is `sha256:ae05fab88c36e0a727282a379e7d78f0d3135ca48d360265c2d81135fb9231b7`. Project-scoped container/network cleanup passed; no volume was deleted.
+- **PENDING — customer ingress and External Gateway:** activation, collector installation and runtime acceptance remain out of this release. No operational iMac or public VPS was changed.
 
 ### Phase 4.4C.1 — MediaMTX Camera Telemetry (2026-12-18)
 

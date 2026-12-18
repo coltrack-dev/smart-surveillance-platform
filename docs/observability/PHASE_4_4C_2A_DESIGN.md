@@ -78,6 +78,38 @@ Customer dashboards must not query the administrative Prometheus or Grafana dire
 | Camera/Broadcast deletion | Entity meters and shared activity are removed; idle entities are subsequently cleaned after retention. |
 | Counter/process reset | Prometheus `rate()`/`increase()` handles observed resets; gaps are not interpreted as durable zero usage. |
 
+## Phase 4.4C.2C — public HTTP edge delivery accounting
+
+Each supported topology selects one final HTTP response boundary:
+
+| Topology | Sole accounting boundary | Intermediate boundary excluded | Collection status |
+|---|---|---|---|
+| Single-host Streaming | `deploy/nginx/streaming-edge.conf.j2` TLS server | Camera Gateway and Stream Service | Collector is installed on the Streaming host and scraped over the private application bridge when monitoring is enabled. |
+| Customer ingress direct TLS | Planned: `deploy/customer-gateway/local-ingress.conf.j2` port 8443 | port 8080 and upstream Camera Gateway/Stream Service | **Pending.** Collector installation and TLS edge instrumentation are not included in this release. |
+| External Gateway browser topology | Planned: browser-facing TLS server on the External Gateway | encrypted TCP tunnel and internal application hops | **Pending.** Collector installation, edge instrumentation and private scrape transport are not included in this release. |
+
+The Nginx event uses `$body_bytes_sent`, which counts HTTP response body bytes sent by the selected edge. It excludes HTTP headers and TCP/TLS framing, and it does not prove browser receipt, media decoding, or billable use. Only status 200 and 206 contribute to `streaming_playback_delivery_bytes_total`; 206 range responses count the actual partial body, retries count each response, and client disconnects count whatever body bytes Nginx reports as sent. HEAD contributes a request but zero bytes. 4xx/5xx contribute to an unattributed error counter and never to attributed bytes. Other 2xx/3xx are request observations but not media-byte samples. Playlist, recognized segment extensions, and other `/broadcast-play/` objects have fixed `media_kind` values.
+
+Stream Service adds tenant/camera response headers only after a valid grant has resolved to a persisted Broadcast. Nginx reads only the upstream **response** headers; caller-supplied request headers are ignored, and the final edge hides both internal headers from the browser. Invalid or unauthorized requests have no trusted pair and remain `unattributed`. The JSONL event contains only trusted UUIDs, fixed media/method/status values, byte count, and request-completion state. It omits URI, query string, token, client address, user-agent, and credentials. The collector accepts only canonical UUIDs and a fixed label vocabulary.
+
+The collector uses a 4,096-entry queue, a 4 KiB event limit, and at most 512 tenant/camera pairs per process; excess or malformed events are dropped with fixed-reason counters while video delivery continues. It follows Nginx rename rotation, starts at end-of-file after its own restart (so it does not replay old events), and skips old data after copy-truncate. Logrotate checks daily and when the file exceeds 128 MiB, keeping 14 compressed generations. A collector restart or queue overflow can lose observations; an Nginx log record does not carry a durable idempotency key, so there is no cross-restart deduplication ledger. Counters reset on collector restart. These metrics are operational estimates, not durable billing records.
+
+The Prometheus families are `streaming_playback_delivery_bytes_total{tenant_id,camera_id,media_kind}`, `streaming_playback_edge_requests_total{tenant_id,camera_id,media_kind,method,status_class}`, `streaming_playback_edge_errors_total{tenant_id,camera_id,media_kind,status_class}`, plus `streaming_edge_delivery_collector_up`, `streaming_edge_delivery_collector_dropped_events_total{reason}`, and `streaming_edge_delivery_collector_entities`. Edge bytes remain separate from `streaming_playback_application_served_bytes_total` and MediaMTX counters. Customer access to administrative Grafana remains prohibited.
+
+### C.2C acceptance matrix
+
+| Scenario | Expected edge result |
+|---|---|
+| Known-size authorized media response | Edge bytes equal the response body bytes observed at the final Nginx boundary. |
+| Multiple viewers/cameras/tenants | Each response uses the trusted persisted Broadcast UUID pair; per-tenant and per-camera Prometheus rollups remain separate. |
+| Retry | Each final response contributes its own body and request count; this is delivery traffic, not unique content bytes. |
+| 206 range response | Count only the partial response body reported by the final edge. |
+| Client disconnect | Count only the body bytes reported sent; no claim of full browser receipt. |
+| HEAD | Count the request, zero body bytes. |
+| Invalid/cross-tenant grant or spoofed request headers | No attributed bytes; any error is `unattributed`; internal headers never reach the browser. |
+| Intermediate proxy chain | Exactly the outermost HTTP TLS terminator emits events; internal port 8080, Camera Gateway, Stream Service and MediaMTX do not emit edge-byte events. |
+| Collector unavailable/queue full/restart | Playback continues; drop/health signals report observable failures where available; events during the outage may be lost. |
+
 ## Implementation and acceptance status
 
-FIX-04C.2B implements Stream Service session/request/application-byte metrics, bounded entity meters, shared Redis recent-delivery state, and Camera Telemetry dashboard panels. Public-edge HTTP accounting remains an explicitly separate future change. Unit and static results are recorded in `PHASE_4_4B_ACCEPTANCE.md`; isolated VMware application integration and runtime metrics are not implied by source tests.
+FIX-04C.2B implements Stream Service session/request/application-byte metrics, bounded entity meters, shared Redis recent-delivery state, and Camera Telemetry dashboard panels. FIX-04C.2C adds final-edge event accounting for the single-host Streaming Nginx boundary, a bounded local collector, and separate Camera Telemetry panels. Customer-ingress and External Gateway activation remain pending. Runtime status and topology limitations are recorded in `PHASE_4_4B_ACCEPTANCE.md`; source-level tests alone do not establish edge runtime acceptance.

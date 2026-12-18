@@ -47,6 +47,8 @@ import java.util.regex.Pattern;
 
 @RestController
 public class BroadcastPlaybackController {
+    public static final String DELIVERY_TENANT_HEADER = "X-Streaming-Tenant-ID";
+    public static final String DELIVERY_CAMERA_HEADER = "X-Streaming-Camera-ID";
     private static final Pattern URI_ATTRIBUTE = Pattern.compile("(?i)(?<![A-Za-z0-9_-])URI\\s*=\\s*\"([^\"]*)\"");
     private static final Pattern URI_ATTRIBUTE_MARKER = Pattern.compile("(?i)(?<![A-Za-z0-9_-])URI\\s*=");
     private static final Pattern SAFE_REFERENCE = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9._-]{0,179}");
@@ -222,12 +224,19 @@ public class BroadcastPlaybackController {
             if ("segment".equals(mediaKind) && body.length > 0
                     && authorization.sessionId() != null && deliveryTracker != null)
                 safelyRecordSegment(authorization.sessionId(), broadcast.tenantId(), broadcast.cameraId());
-            return ResponseEntity.ok()
+            ResponseEntity.BodyBuilder response = ResponseEntity.ok()
                     .contentType(contentType)
                     .cacheControl(CacheControl.noStore())
                     .header("X-Content-Type-Options", "nosniff")
-                    .header("Referrer-Policy", "no-referrer")
-                    .body(body);
+                    .header("Referrer-Policy", "no-referrer");
+            // Only emit trusted attribution when the persisted Broadcast has a complete identity.
+            // Legacy Surveillance playback may be authorized without tenant attribution; missing
+            // telemetry metadata must not turn that successful response into a NullPointerException.
+            if (broadcast.tenantId() != null && broadcast.cameraId() != null) {
+                response.header(DELIVERY_TENANT_HEADER, broadcast.tenantId().toString());
+                response.header(DELIVERY_CAMERA_HEADER, broadcast.cameraId().toString());
+            }
+            return response.body(body);
         } catch (RuntimeException failure) {
             String outcome = requestOutcome(failure);
             UUID tenantId = authorization == null ? null : authorization.broadcast().tenantId();

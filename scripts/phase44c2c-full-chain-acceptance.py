@@ -22,8 +22,8 @@ from pathlib import Path
 from threading import Thread
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-ROOT = Path('/home/tatarino/projects3/smart-surveillance-platform')
-IMAGE = 'phase44c2c/stream-service:edge-acceptance'
+ROOT = Path(__file__).resolve().parents[1]
+IMAGE = os.environ.get('PHASE44C2C_STREAM_SERVICE_IMAGE', 'phase44c2c/stream-service:edge-acceptance')
 PROJECT = 'phase44c2c-full-chain-' + str(os.getpid())
 SUBNET = '10.254.65.0/24'
 GATEWAY = '10.254.65.1'

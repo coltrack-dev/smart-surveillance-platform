@@ -956,12 +956,104 @@
       changed_when: false
       when: not streaming_local_release | bool
 
+    - name: Create the restricted final-edge event log before enabling access logging
+      ansible.builtin.file:
+        path: /var/log/nginx/streaming-delivery.jsonl
+        state: touch
+        owner: root
+        group: adm
+        mode: "0640"
+        access_time: preserve
+        modification_time: preserve
+      when: streaming_monitoring_enabled | bool and not streaming_local_release | bool
+
     - name: Enable Nginx only after application readiness
       ansible.builtin.service:
         name: nginx
         enabled: true
         state: reloaded
       when: not streaming_local_release | bool
+
+    - name: Install the bounded final-edge delivery collector
+      ansible.builtin.copy:
+        src: "{{ streaming_release_source }}/deploy/monitoring/streaming-edge-delivery-collector.py"
+        dest: /usr/local/libexec/streaming-edge-delivery-collector.py
+        owner: root
+        group: root
+        mode: "0755"
+      when: not streaming_local_release | bool
+
+    - name: Install bounded edge delivery log rotation
+      ansible.builtin.copy:
+        src: "{{ streaming_release_source }}/deploy/monitoring/streaming-edge-delivery.logrotate"
+        dest: /etc/logrotate.d/streaming-edge-delivery
+        owner: root
+        group: root
+        mode: "0644"
+      when: not streaming_local_release | bool
+
+    - name: Read only the private Compose bridge gateway for the collector listener
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - "import ipaddress,pathlib,sys; v=next(x.split('=',1)[1] for x in pathlib.Path(sys.argv[1]).read_text().splitlines() if x.startswith('STREAMING_PRODUCTION_APP_GATEWAY_IP=')); print(ipaddress.IPv4Address(v.strip()))"
+          - "{{ streaming_merged_env_file }}"
+      register: streaming_edge_delivery_gateway
+      changed_when: false
+      when: streaming_monitoring_enabled | bool and not streaming_local_release | bool
+      no_log: true
+
+    - name: Install the edge delivery collector systemd unit when monitoring is enabled
+      ansible.builtin.template:
+        src: "{{ streaming_release_source }}/deploy/monitoring/streaming-edge-delivery-collector.service.j2"
+        dest: /etc/systemd/system/streaming-edge-delivery-collector.service
+        owner: root
+        group: root
+        mode: "0644"
+      vars:
+        streaming_edge_delivery_collector_address: "{{ streaming_edge_delivery_gateway.stdout | trim }}"
+      register: streaming_edge_delivery_unit
+      when: streaming_monitoring_enabled | bool and not streaming_local_release | bool
+
+    - name: Inspect the current edge collector service state
+      ansible.builtin.command: systemctl is-active streaming-edge-delivery-collector.service
+      register: streaming_edge_delivery_active
+      changed_when: false
+      failed_when: false
+      when: streaming_monitoring_enabled | bool and not streaming_local_release | bool
+
+    - name: Require the private collector address and port to be available before first start
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - "import socket,sys; s=socket.socket(); s.bind((sys.argv[1],9127)); s.close()"
+          - "{{ streaming_edge_delivery_gateway.stdout | trim }}"
+      changed_when: false
+      when: streaming_monitoring_enabled | bool and not streaming_local_release | bool and streaming_edge_delivery_active.stdout | default('') != 'active'
+
+    - name: Start the private edge collector only with the monitoring profile
+      ansible.builtin.systemd_service:
+        name: streaming-edge-delivery-collector.service
+        daemon_reload: true
+        enabled: true
+        state: "{{ 'restarted' if streaming_edge_delivery_unit.changed else 'started' }}"
+      when: streaming_monitoring_enabled | bool and not streaming_local_release | bool
+
+    - name: Check whether a previous edge collector unit exists
+      ansible.builtin.stat:
+        path: /etc/systemd/system/streaming-edge-delivery-collector.service
+      register: streaming_edge_delivery_unit_stat
+      when: not streaming_monitoring_enabled | bool and not streaming_local_release | bool
+
+    - name: Stop the edge collector when the monitoring profile is disabled
+      ansible.builtin.systemd_service:
+        name: streaming-edge-delivery-collector.service
+        daemon_reload: true
+        enabled: false
+        state: stopped
+      when: not streaming_monitoring_enabled | bool and not streaming_local_release | bool and streaming_edge_delivery_unit_stat.stat.exists
 
     - name: Refresh the isolated OIDC smoke token immediately before playback acceptance
       ansible.builtin.command:

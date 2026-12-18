@@ -13,6 +13,9 @@ EXPECTED = {
     "camera-gateway": (".", "Dockerfile.service"),
     "video-ingest-agent": ("agents/video-ingest-agent", "agents/video-ingest-agent/Dockerfile"),
     "broadcast-player": ("frontend", "frontend/Dockerfile"),
+    "external-gateway": (".", "gateways/Dockerfile.external-gateway"),
+    "gateway-agent": (".", "gateways/Dockerfile.gateway-agent"),
+    "gateway-admin": (".", "gateways/Dockerfile.gateway-admin"),
 }
 
 
@@ -27,7 +30,7 @@ class StreamingLocalBuildDefinitionsTest(unittest.TestCase):
         self.assertIn('check_local_build_space "$min_free_gib"', source)
         self.assertIn('check_local_build_space 10', source)
 
-    def test_all_seven_dockerfiles_resolve_inside_their_declared_contexts(self):
+    def test_all_ten_dockerfiles_resolve_inside_their_declared_contexts(self):
         source = BUILDER.read_text(encoding="utf-8")
         calls = re.findall(
             r"^build_image\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)",
@@ -61,7 +64,9 @@ class StreamingLocalBuildDefinitionsTest(unittest.TestCase):
             agent_dockerfile,
         )
         validation_at = source.index("validate_build_definition camera-service")
-        image_tag_check_at = source.index("for service in camera-service stream-service identity-service websocket-service camera-gateway video-ingest-agent broadcast-player; do")
+        image_tag_check_at = source.index(
+            'if [[ "$RELEASE_MODE" == local ]]; then\n  for service in "${release_services[@]}"; do'
+        )
         build_call_at = source.index("build_image camera-service")
         self.assertLess(validation_at, image_tag_check_at)
         self.assertLess(validation_at, build_call_at)

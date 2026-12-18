@@ -3,6 +3,9 @@ package com.coltrack.streamservice.controller;
 import com.coltrack.streamservice.media.MediaCredentialConfiguration;
 import com.coltrack.streamservice.security.StreamingResourceSecurityConfiguration;
 import com.coltrack.streamservice.service.MediaCredentialService;
+import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -23,9 +26,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "app.security.oidc.audience=streaming-api",
         "streaming.media-credentials.callback-peer-address=172.30.250.2"
 })
-@Import({StreamingResourceSecurityConfiguration.class, MediaCredentialConfiguration.class})
+@Import({StreamingResourceSecurityConfiguration.class, MediaCredentialConfiguration.class,
+        MediaMtxAuthHttpSecurityTest.KafkaPropertiesTestConfiguration.class})
 class MediaMtxAuthHttpSecurityTest {
-    private static final String ID = "00000000-0000-0000-0000-000000000001";
+    private static final String ID = "11111111-1111-4111-8111-111111111111";
     private static final String SECRET = "synthetic-media-secret-not-valid";
 
     @Autowired
@@ -37,24 +41,28 @@ class MediaMtxAuthHttpSecurityTest {
     @MockitoBean
     JdbcTemplate jdbcTemplate;
 
+    @TestConfiguration(proxyBeanMethods = false)
+    @EnableConfigurationProperties(KafkaProperties.class)
+    static class KafkaPropertiesTestConfiguration {}
+
     @Test
     void trustedMediaPeerCanAuthorizeAndCorrectActionAndPathReachCredentialService() throws Exception {
         when(credentials.authorize(ID, SECRET, com.coltrack.streamservice.media.MediaCredentialAction.PUBLISH,
-                "00000000-0000-0000-0000-000000000002/00000000-0000-0000-0000-000000000003"))
+                "22222222-2222-4222-8222-222222222222/33333333-3333-4333-8333-333333333333"))
                 .thenReturn(true);
 
         mvc.perform(post("/internal/media-auth/authorize")
                         .with(request -> { request.setRemoteAddr("172.30.250.2"); return request; })
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody("publish", "rtsp",
-                                "00000000-0000-0000-0000-000000000002/00000000-0000-0000-0000-000000000003")))
+                                "22222222-2222-4222-8222-222222222222/33333333-3333-4333-8333-333333333333")))
                 .andExpect(status().isNoContent())
                 .andExpect(content().string(""));
 
         verify(credentials).authorize(ID, SECRET, com.coltrack.streamservice.media.MediaCredentialAction.PUBLISH,
-                "00000000-0000-0000-0000-000000000002/00000000-0000-0000-0000-000000000003");
+                "22222222-2222-4222-8222-222222222222/33333333-3333-4333-8333-333333333333");
 
-        String legacyCameraPath = "00000000-0000-0000-0000-000000000003";
+        String legacyCameraPath = "33333333-3333-4333-8333-333333333333";
         when(credentials.authorize(ID, SECRET, com.coltrack.streamservice.media.MediaCredentialAction.READ,
                 legacyCameraPath)).thenReturn(true);
         mvc.perform(post("/internal/media-auth/authorize")
@@ -79,15 +87,15 @@ class MediaMtxAuthHttpSecurityTest {
         when(credentials.authorize(anyString(), anyString(), any(), anyString())).thenReturn(false);
 
         for (String payload : new String[] {
-                requestBody(ID, "wrong-synthetic-secret", "read", "hls", "00000000-0000-0000-0000-000000000002/00000000-0000-0000-0000-000000000003"),
-                requestBody("00000000-0000-0000-0000-000000000099", SECRET, "read", "hls", "00000000-0000-0000-0000-000000000002/00000000-0000-0000-0000-000000000003"),
-                requestBody("read", "hls", "00000000-0000-0000-0000-000000000002/00000000-0000-0000-0000-000000000003"),
-                requestBody("read", "hls", "00000000-0000-0000-0000-000000000099/00000000-0000-0000-0000-000000000003"),
-                requestBody("publish", "rtsp", "00000000-0000-0000-0000-000000000002/00000000-0000-0000-0000-000000000004"),
-                requestBody("read", "hls", "../00000000-0000-0000-0000-000000000003"),
-                requestBody("read", "hls", "00000000-0000-0000-0000-000000000002/00000000-0000-0000-0000-000000000003/extra"),
-                requestBody("api", "rtsp", "00000000-0000-0000-0000-000000000002/00000000-0000-0000-0000-000000000003"),
-                requestBody("publish", "hls", "00000000-0000-0000-0000-000000000002/00000000-0000-0000-0000-000000000003")
+                requestBody(ID, "wrong-synthetic-secret", "read", "hls", "22222222-2222-4222-8222-222222222222/33333333-3333-4333-8333-333333333333"),
+                requestBody("99999999-9999-4999-8999-999999999999", SECRET, "read", "hls", "22222222-2222-4222-8222-222222222222/33333333-3333-4333-8333-333333333333"),
+                requestBody("read", "hls", "22222222-2222-4222-8222-222222222222/33333333-3333-4333-8333-333333333333"),
+                requestBody("read", "hls", "99999999-9999-4999-8999-999999999999/33333333-3333-4333-8333-333333333333"),
+                requestBody("publish", "rtsp", "22222222-2222-4222-8222-222222222222/44444444-4444-4444-8444-444444444444"),
+                requestBody("read", "hls", "../33333333-3333-4333-8333-333333333333"),
+                requestBody("read", "hls", "22222222-2222-4222-8222-222222222222/33333333-3333-4333-8333-333333333333/extra"),
+                requestBody("api", "rtsp", "22222222-2222-4222-8222-222222222222/33333333-3333-4333-8333-333333333333"),
+                requestBody("publish", "hls", "22222222-2222-4222-8222-222222222222/33333333-3333-4333-8333-333333333333")
         }) {
             mvc.perform(post("/internal/media-auth/authorize")
                             .with(request -> { request.setRemoteAddr("172.30.250.2"); return request; })
