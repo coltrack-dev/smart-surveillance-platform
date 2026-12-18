@@ -9,6 +9,7 @@ import json
 import os
 import re
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -54,6 +55,107 @@ def compose(*args, timeout=120, check=False, env=None):
     return run(["docker", "compose", "--project-name", PROJECT,
                 "--env-file", str(ROOT / "monitoring.env"),
                 "--file", str(ROOT / "docker-compose.imac-monitoring.yml"), *args], timeout=timeout, check=check, env=env)
+
+
+APPLICATION_TARGETS = {
+    "stream-service": "stream-service",
+    "video-ingest-agent": "video-ingest-agent",
+    "mediamtx": "mediamtx",
+    "keycloak": "keycloak",
+}
+
+
+def monitoring_settings():
+    settings = {}
+    env_file = ROOT / "monitoring.env"
+    if env_file.exists():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                key, value = line.split("=", 1)
+                settings[key.strip()] = value.strip()
+    return settings
+
+
+def application_scraping_enabled():
+    return monitoring_settings().get("MONITORING_APPLICATION_SCRAPING_ENABLED", "false").lower() == "true"
+
+
+def application_project():
+    return monitoring_settings().get("MONITORING_APPLICATION_PROJECT", APP_PROJECT)
+
+
+def application_network_name():
+    return "streaming-monitoring-application-observe"
+
+
+def application_target_containers():
+    project = application_project()
+    found = {}
+    for service in APPLICATION_TARGETS:
+        result = run(["docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={project}",
+                      "--filter", f"label=com.docker.compose.service={service}"])
+        ids = result.stdout.split() if result.returncode == 0 else []
+        if len(ids) != 1:
+            raise RuntimeError(f"Expected exactly one running {service} container in the configured application project")
+        record = json.loads(run(["docker", "inspect", ids[0]], check=True).stdout)[0]
+        labels = record.get("Config", {}).get("Labels") or {}
+        if (labels.get("com.docker.compose.project") != project
+                or labels.get("com.docker.compose.service") != service
+                or record.get("State", {}).get("Status") != "running"):
+            raise RuntimeError(f"Application target identity or state check failed for {service}")
+        found[service] = ids[0]
+    return found
+
+
+def connect_application_targets():
+    if not application_scraping_enabled():
+        return {"status": "DISABLED"}
+    for name in ("streaming-monitoring-oidc-client-secret", "streaming-agent-metrics-token"):
+        path = ROOT / "secrets" / name
+        if (not path.is_file() or path.stat().st_uid != 0 or path.stat().st_size == 0
+                or stat.S_IMODE(path.stat().st_mode) not in (0o400, 0o440)):
+            raise RuntimeError(f"Protected application scrape credential is missing or has unsafe permissions: {name}")
+    targets = application_target_containers()
+    network = network_members(application_network_name())
+    if network.get("Internal") is not True:
+        raise RuntimeError("Application scrape network must be internal")
+    expected = set(compose_container_ids("prometheus"))
+    members = network.get("Containers") or {}
+    unexpected = set(members) - expected - set(targets.values())
+    if unexpected:
+        raise RuntimeError("Application scrape network contains an unrelated container")
+    for service, container_id in targets.items():
+        current = network_members(application_network_name()).get("Containers") or {}
+        if container_id not in current:
+            run(["docker", "network", "connect", "--alias", APPLICATION_TARGETS[service],
+                 application_network_name(), container_id], check=True)
+        else:
+            aliases = current[container_id].get("Name")
+            inspected = json.loads(run(["docker", "inspect", container_id], check=True).stdout)[0]
+            net_record = inspected.get("NetworkSettings", {}).get("Networks", {}).get(application_network_name(), {})
+            if APPLICATION_TARGETS[service] not in (net_record.get("Aliases") or []):
+                raise RuntimeError(f"Existing application network alias is invalid for {service}")
+    prom_ids = compose_container_ids("prometheus")
+    if len(prom_ids) != 1:
+        raise RuntimeError("Expected exactly one independent Prometheus container")
+    checked = run(["docker", "exec", prom_ids[0], "promtool", "check", "config", "/etc/prometheus/prometheus.yml"])
+    if checked.returncode:
+        raise RuntimeError("Prometheus rejected the application scrape configuration")
+    return {"status": "PASS", "project": application_project(), "network": application_network_name(),
+            "targets": sorted(APPLICATION_TARGETS)}
+
+
+def rollback_application_targets():
+    network = run(["docker", "network", "inspect", application_network_name()])
+    if network.returncode == 0:
+        rows = json.loads(network.stdout)
+        members = rows[0].get("Containers") or {} if len(rows) == 1 else {}
+        for container_id in list(members):
+            inspected = json.loads(run(["docker", "inspect", container_id], check=True).stdout)[0]
+            labels = inspected.get("Config", {}).get("Labels") or {}
+            if labels.get("com.docker.compose.project") == application_project():
+                run(["docker", "network", "disconnect", application_network_name(), container_id], check=True)
+    return {"status": "PASS", "application_network": "detached"}
 
 
 def compose_container_ids(service):
@@ -521,8 +623,11 @@ def preflight(record_baseline=True):
         raise RuntimeError("Quiet Compose validation failed")
     bridge_ip = "10.253.240.1"
     subnet = ipaddress.ip_network("10.253.240.0/24", strict=True)
+    application_subnet = ipaddress.ip_network(
+        monitoring_settings().get("MONITORING_APPLICATION_SUBNET", "10.253.241.0/24"), strict=True)
     networks = run(["docker", "network", "ls", "-q"], check=True).stdout.split()
     own_bridge = None
+    own_application_bridge = None
     if networks:
         all_networks = json.loads(run(["docker", "network", "inspect", *networks], check=True).stdout)
         conflicts = []
@@ -533,10 +638,18 @@ def preflight(record_baseline=True):
                     raise RuntimeError("Existing monitoring network has an unexpected subnet")
                 own_bridge = "br-" + network.get("Id", "")[:12]
                 continue
+            if network.get("Name") == application_network_name():
+                application_ranges = [entry.get("Subnet") for entry in network.get("IPAM", {}).get("Config", []) or []]
+                if str(application_subnet) not in application_ranges or network.get("Internal") is not True:
+                    raise RuntimeError("Existing application monitoring network has unexpected isolation settings")
+                own_application_bridge = "br-" + network.get("Id", "")[:12]
+                continue
             for entry in network.get("IPAM", {}).get("Config", []) or []:
                 value = entry.get("Subnet")
-                if value and ipaddress.ip_network(value, strict=False).overlaps(subnet):
-                    conflicts.append(f"{network.get('Name')}:{value}")
+                if value:
+                    parsed = ipaddress.ip_network(value, strict=False)
+                    if parsed.overlaps(subnet) or parsed.overlaps(application_subnet):
+                        conflicts.append(f"{network.get('Name')}:{value}")
         if conflicts:
             raise RuntimeError("Monitoring subnet overlaps an existing Docker network: " + ", ".join(conflicts))
         if not any(network.get("Name") == "phase426b-imac18-2_default" for network in all_networks):
@@ -551,9 +664,12 @@ def preflight(record_baseline=True):
                 route_network = ipaddress.ip_network(destination, strict=False)
             except ValueError:
                 continue
-            if route_network.overlaps(subnet) and not (
-                    str(route_network) == str(subnet) and own_bridge and item.get("dev") == own_bridge):
-                raise RuntimeError(f"Monitoring subnet overlaps host route {destination}")
+            if route_network.overlaps(subnet) or route_network.overlaps(application_subnet):
+                own_route = ((str(route_network) == str(subnet) and own_bridge and item.get("dev") == own_bridge)
+                             or (str(route_network) == str(application_subnet) and own_application_bridge
+                                 and item.get("dev") == own_application_bridge))
+                if not own_route:
+                    raise RuntimeError(f"Monitoring subnet overlaps host route {destination}")
     for port in (3000, 9090):
         sock = socket.socket()
         try:
@@ -586,7 +702,8 @@ def preflight(record_baseline=True):
             raise RuntimeError("Host listener conflicts with the private Node Exporter port 9100")
     app_snapshot_value = baseline_check(record=record_baseline)
     return {"status": "PASS", "compose_config": "PASS", "app_containers": len(app_snapshot_value["containers"]),
-            "subnet": str(subnet), "loopback_ports": [3000, 9090], "node_exporter_bind": f"{bridge_ip}:9100"}
+            "subnet": str(subnet), "application_subnet": str(application_subnet),
+            "loopback_ports": [3000, 9090], "node_exporter_bind": f"{bridge_ip}:9100"}
 
 
 def image_platforms():
@@ -609,6 +726,7 @@ def deploy():
     run(["docker", "compose", "--project-name", PROJECT, "--env-file", str(ROOT / "monitoring.env"),
          "--file", str(ROOT / "docker-compose.imac-monitoring.yml"), "up", "-d", "--no-deps", "--pull", "never",
          *MONITOR_SERVICES], timeout=600, check=True)
+    application_result = connect_application_targets()
     filter_hash = file_tree_hash(ROOT / "docker-api-filter.py")
     previous_filter_hash = stored_hash("docker-api-filter")
     if previous_filter_hash and previous_filter_hash != filter_hash:
@@ -646,7 +764,8 @@ def deploy():
         time.sleep(5)
     else:
         raise RuntimeError("Docker container stats scrape target did not become UP")
-    return {"status": "PASS", "platforms": platforms, "services": list(MONITOR_SERVICES)}
+    return {"status": "PASS", "platforms": platforms, "services": list(MONITOR_SERVICES),
+            "application_scraping": application_result}
 
 
 def service_status():
@@ -713,8 +832,12 @@ def acceptance():
     active = targets.get("data", {}).get("activeTargets", [])
     jobs = {item.get("labels", {}).get("job"): item.get("health") for item in active}
     evidence["targets"] = jobs
-    evidence["checks"]["scrape_targets"] = "PASS" if all(
-        jobs.get(job) == "up" for job in ("host", "cadvisor", "docker-containers", "prometheus", "mediamtx")) else "FAIL"
+    expected_jobs = ["host", "cadvisor", "docker-containers", "prometheus", "mediamtx"]
+    if application_scraping_enabled():
+        expected_jobs.extend(("stream-service", "video-ingest-agent"))
+    evidence["checks"]["scrape_targets"] = "PASS" if all(jobs.get(job) == "up" for job in expected_jobs) else "FAIL"
+    evidence["application_scraping"] = application_result if "application_result" in locals() else {
+        "status": "ENABLED" if application_scraping_enabled() else "DISABLED"}
     tsdb_status, tsdb = request_json(PROM_URL + "/api/v1/status/tsdb", ("operator", prom_password))
     sample_code, sample_series = prom_query("rate(prometheus_tsdb_head_samples_appended_total[5m])", prom_password)
     samples_per_second = prometheus_sample_rate(sample_series)
@@ -1027,9 +1150,20 @@ def measure(duration=600, interval=15):
                                           for name, data in output["per_service_observations"].items()}}
 
 
+def application_rollback():
+    rollback_application_targets()
+    ids = compose_container_ids("prometheus")
+    if len(ids) == 1:
+        check = run(["docker", "exec", ids[0], "promtool", "check", "config", "/etc/prometheus/prometheus.yml"])
+        if check.returncode:
+            raise RuntimeError("Prometheus rejected the restored baseline configuration")
+        compose("restart", "prometheus", timeout=180, check=True)
+    return {"status": "PASS", "scrape_config": "baseline", "application_network": "detached"}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preflight", "deploy", "upgrade", "status", "acceptance", "measure", "summarize", "security-rollout", "camera-telemetry-baseline", "camera-telemetry-acceptance", "stop", "rollback"))
+    parser.add_argument("action", choices=("preflight", "deploy", "upgrade", "status", "acceptance", "measure", "summarize", "security-rollout", "camera-telemetry-baseline", "camera-telemetry-acceptance", "application-rollback", "stop", "rollback"))
     args = parser.parse_args()
     try:
         if args.action == "preflight":
@@ -1046,6 +1180,8 @@ def main():
             result = camera_telemetry_baseline()
         elif args.action == "camera-telemetry-acceptance":
             result = camera_telemetry_acceptance()
+        elif args.action == "application-rollback":
+            result = application_rollback()
         elif args.action == "measure":
             result = measure()
         elif args.action == "summarize":

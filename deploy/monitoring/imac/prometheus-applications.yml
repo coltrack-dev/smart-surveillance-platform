@@ -1,0 +1,67 @@
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: host
+    static_configs:
+      - targets: [node-exporter-host:9100]
+        labels:
+          host_name: iMac18-2
+          instance: iMac18-2
+
+  - job_name: cadvisor
+    scrape_interval: 30s
+    static_configs:
+      - targets: [cadvisor:8080]
+        labels:
+          host_name: iMac18-2
+          instance: iMac18-2
+
+  - job_name: docker-containers
+    scrape_interval: 30s
+    scrape_timeout: 20s
+    static_configs:
+      - targets: [docker-container-exporter:9400]
+        labels:
+          host_name: iMac18-2
+          instance: iMac18-2
+
+  - job_name: mediamtx
+    static_configs:
+      - targets: [mediamtx:9998]
+        labels:
+          host_name: iMac18-2
+
+  - job_name: stream-service
+    metrics_path: /actuator/prometheus
+    scrape_interval: 15s
+    oauth2:
+      client_id: streaming-prometheus
+      client_secret_file: /run/secrets/streaming-monitoring-oidc-client-secret
+      token_url: http://keycloak:8080/realms/streaming/protocol/openid-connect/token
+    static_configs:
+      - targets: [stream-service:8094]
+        labels:
+          host_name: iMac18-2
+
+  - job_name: video-ingest-agent
+    metrics_path: /metrics
+    scrape_interval: 15s
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/streaming-agent-metrics-token
+    static_configs:
+      - targets: [video-ingest-agent:8098]
+        labels:
+          host_name: iMac18-2
+
+  - job_name: prometheus
+    basic_auth:
+      username: operator
+      password_file: /run/secrets/prometheus-operator-password
+    static_configs:
+      - targets: [prometheus:9090]
+        labels:
+          host_name: iMac18-2
