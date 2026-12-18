@@ -1,0 +1,40 @@
+{
+  "phase": "4.4C.2C",
+  "project": "phase44c2c-full-chain-1236519",
+  "sanitized": true,
+  "full_chain_run": {
+    "result": "30 checks passed before disconnect assertion",
+    "disconnect_assertion": "failed because matcher required body_bytes_sent > 65536; Nginx wrote HTTP 200 with 65177 bytes; request_completion was empty"
+  },
+  "targeted_disconnect": {
+    "result": "PASS",
+    "client_status": 200,
+    "client_prefix_bytes": 1024,
+    "nginx_body_bytes_sent": 91801,
+    "full_response_bytes": 4194304
+  },
+  "edge_counter_reconciliation": {
+    "result": "PASS",
+    "nginx_successful_attributed_body_bytes": 353950,
+    "prometheus_edge_counter_bytes": 353950,
+    "policy": "count successful final-edge response body bytes from Nginx body_bytes_sent; include observed partial disconnect bytes"
+  },
+  "collector_failure": {
+    "result": "PASS",
+    "collector_stopped": true,
+    "playback_status": 200,
+    "playback_body_bytes": 65536,
+    "collector_restarted": true
+  },
+  "collector_recovery": {
+    "health_endpoint": "HTTP 200",
+    "docker_health": "healthy after acceptance healthcheck timeout increased to 10s",
+    "prometheus_scrape": "up"
+  },
+  "scope": {
+    "customer_ingress_runtime": "PENDING",
+    "public_external_gateway_runtime": "PENDING",
+    "production_or_iMac_modified": false,
+    "full_30_checks_repeated": false
+  }
+}
