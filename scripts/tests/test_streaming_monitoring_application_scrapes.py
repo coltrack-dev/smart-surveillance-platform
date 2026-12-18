@@ -48,6 +48,32 @@ class StreamingMonitoringApplicationScrapeTest(unittest.TestCase):
         self.assertIn("application-rollback", playbook)
         self.assertIn("streaming-monitoring.py\", application-rollback", playbook)
 
+    def test_vmware_runtime_actions_are_local_only_parameterized_and_inventory_scoped(self):
+        playbook = (ROOT / "deploy/ansible/deploy-streaming-monitoring.yml").read_text(encoding="utf-8")
+        helper = (ROOT / "scripts/streaming-monitoring.py").read_text(encoding="utf-8")
+        runner = (ROOT / "scripts/phase44c4a2-vmware-combined-acceptance.py").read_text(encoding="utf-8")
+        self.assertIn("runtime-deploy", playbook)
+        self.assertIn("runtime-rollback", playbook)
+        self.assertIn("monitoring_runtime_expected_containers", playbook)
+        self.assertIn("application-attach", helper)
+        self.assertIn("MONITORING_APPLICATION_NETWORK", helper)
+        self.assertIn("MONITORING_APPLICATION_TARGETS", helper)
+        self.assertIn("does not exactly match its configured acceptance inventory", helper)
+        self.assertIn("phase426b-imac18-2", helper)
+        self.assertIn("ansible-playbook", runner)
+        self.assertIn('"-c", "local"', runner)
+        self.assertIn("--pull", runner)
+        self.assertIn("never", runner)
+        self.assertIn('"down", "--remove-orphans"', runner)
+        self.assertNotIn('"-v"', runner)
+
+    def test_application_rollback_recreates_only_prometheus_for_atomic_config_restore(self):
+        helper = (ROOT / "scripts/streaming-monitoring.py").read_text(encoding="utf-8")
+        rollback = helper.split("def application_rollback():", 1)[1].split("\ndef main():", 1)[0]
+        self.assertIn('"--force-recreate"', rollback)
+        self.assertIn('"--pull", "never"', rollback)
+        self.assertIn('"prometheus"', rollback)
+
 
 if __name__ == "__main__":
     unittest.main()

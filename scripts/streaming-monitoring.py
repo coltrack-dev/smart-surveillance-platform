@@ -19,14 +19,13 @@ import urllib.request
 from pathlib import Path
 
 
-ROOT = Path("/opt/streaming-monitoring")
-PROJECT = "streaming-monitoring"
-APP_PROJECT = "phase426b-imac18-2"
+ROOT = Path(os.environ.get("STREAMING_MONITORING_ROOT", "/opt/streaming-monitoring"))
+PROJECT = os.environ.get("STREAMING_MONITORING_PROJECT", "streaming-monitoring")
+APP_PROJECT = os.environ.get("STREAMING_MONITORING_APPLICATION_PROJECT", "phase426b-imac18-2")
 BASELINE = ROOT / "state/application-baseline.json"
 EVIDENCE = ROOT / "state/acceptance-evidence.json"
-PROM_URL = "http://127.0.0.1:9090"
-GRAFANA_URL = "http://127.0.0.1:3000"
-APP_SERVICES = 13
+PROM_URL = os.environ.get("STREAMING_MONITORING_PROMETHEUS_URL", "http://127.0.0.1:9090")
+GRAFANA_URL = os.environ.get("STREAMING_MONITORING_GRAFANA_URL", "http://127.0.0.1:3000")
 MONITOR_SERVICES = ("prometheus", "grafana", "node-exporter", "docker-api-proxy", "docker-api-filter",
                     "docker-container-exporter", "cadvisor")
 IMAGES = (
@@ -54,7 +53,8 @@ def run(args, timeout=60, check=False, env=None, input_text=None):
 def compose(*args, timeout=120, check=False, env=None):
     return run(["docker", "compose", "--project-name", PROJECT,
                 "--env-file", str(ROOT / "monitoring.env"),
-                "--file", str(ROOT / "docker-compose.imac-monitoring.yml"), *args], timeout=timeout, check=check, env=env)
+                "--file", os.environ.get("STREAMING_MONITORING_COMPOSE_FILE", str(ROOT / "docker-compose.imac-monitoring.yml")),
+                *args], timeout=timeout, check=check, env=env)
 
 
 APPLICATION_TARGETS = {
@@ -85,13 +85,56 @@ def application_project():
 
 
 def application_network_name():
-    return "streaming-monitoring-application-observe"
+    return monitoring_settings().get("MONITORING_APPLICATION_NETWORK", "streaming-monitoring-application-observe")
+
+
+def configured_application_targets():
+    configured = monitoring_settings().get("MONITORING_APPLICATION_TARGETS", "")
+    if not configured:
+        return APPLICATION_TARGETS
+    try:
+        targets = json.loads(configured)
+    except json.JSONDecodeError as error:
+        raise RuntimeError("Configured application target map is invalid JSON") from error
+    if (not isinstance(targets, dict) or not targets or any(
+            not isinstance(key, str) or not key or not isinstance(alias, str) or not alias
+            for key, alias in targets.items())):
+        raise RuntimeError("Configured application target map must map service names to network aliases")
+    return targets
+
+
+def configured_application_inventory():
+    configured = monitoring_settings().get("MONITORING_APPLICATION_EXPECTED_CONTAINERS", "")
+    if not configured:
+        return None
+    try:
+        inventory = json.loads(configured)
+    except json.JSONDecodeError as error:
+        raise RuntimeError("Configured application inventory is invalid JSON") from error
+    if (not isinstance(inventory, list) or not inventory or any(
+            not isinstance(item, str) or not item for item in inventory) or len(set(inventory)) != len(inventory)):
+        raise RuntimeError("Configured application inventory must be a unique non-empty service-name list")
+    return set(inventory)
 
 
 def application_target_containers():
     project = application_project()
+    inventory = configured_application_inventory()
+    if inventory is not None and (project.startswith(("phase426b-", "phase43-", "phase37f-", "phase34-"))):
+        raise RuntimeError("Application scrape target project identifies an operational deployment")
+    target_map = configured_application_targets()
+    if inventory is not None:
+        listed = run(["docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={project}"])
+        if listed.returncode:
+            raise RuntimeError("Unable to enumerate the configured application project inventory")
+        ids = listed.stdout.split()
+        records = json.loads(run(["docker", "inspect", *ids], check=True).stdout) if ids else []
+        services = {item.get("Config", {}).get("Labels", {}).get("com.docker.compose.service") for item in records}
+        services.discard(None)
+        if services != inventory or not set(target_map).issubset(inventory):
+            raise RuntimeError("Application project inventory does not exactly match its configured acceptance inventory")
     found = {}
-    for service in APPLICATION_TARGETS:
+    for service in target_map:
         result = run(["docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={project}",
                       "--filter", f"label=com.docker.compose.service={service}"])
         ids = result.stdout.split() if result.returncode == 0 else []
@@ -112,10 +155,15 @@ def connect_application_targets():
         return {"status": "DISABLED"}
     for name in ("streaming-monitoring-oidc-client-secret", "streaming-agent-metrics-token"):
         path = ROOT / "secrets" / name
-        if (not path.is_file() or path.stat().st_uid != 0 or path.stat().st_size == 0
+        try:
+            expected_uid = int(monitoring_settings().get("MONITORING_ACCEPTANCE_CREDENTIAL_OWNER_UID", "0"))
+        except ValueError as error:
+            raise RuntimeError("Configured monitoring credential owner UID is invalid") from error
+        if (not path.is_file() or path.stat().st_uid != expected_uid or path.stat().st_size == 0
                 or stat.S_IMODE(path.stat().st_mode) not in (0o400, 0o440)):
             raise RuntimeError(f"Protected application scrape credential is missing or has unsafe permissions: {name}")
     targets = application_target_containers()
+    target_map = configured_application_targets()
     network = network_members(application_network_name())
     if network.get("Internal") is not True:
         raise RuntimeError("Application scrape network must be internal")
@@ -127,13 +175,13 @@ def connect_application_targets():
     for service, container_id in targets.items():
         current = network_members(application_network_name()).get("Containers") or {}
         if container_id not in current:
-            run(["docker", "network", "connect", "--alias", APPLICATION_TARGETS[service],
+            run(["docker", "network", "connect", "--alias", target_map[service],
                  application_network_name(), container_id], check=True)
         else:
             aliases = current[container_id].get("Name")
             inspected = json.loads(run(["docker", "inspect", container_id], check=True).stdout)[0]
             net_record = inspected.get("NetworkSettings", {}).get("Networks", {}).get(application_network_name(), {})
-            if APPLICATION_TARGETS[service] not in (net_record.get("Aliases") or []):
+            if target_map[service] not in (net_record.get("Aliases") or []):
                 raise RuntimeError(f"Existing application network alias is invalid for {service}")
     prom_ids = compose_container_ids("prometheus")
     if len(prom_ids) != 1:
@@ -142,7 +190,7 @@ def connect_application_targets():
     if checked.returncode:
         raise RuntimeError("Prometheus rejected the application scrape configuration")
     return {"status": "PASS", "project": application_project(), "network": application_network_name(),
-            "targets": sorted(APPLICATION_TARGETS)}
+            "targets": sorted(configured_application_targets())}
 
 
 def rollback_application_targets():
@@ -1154,16 +1202,23 @@ def application_rollback():
     rollback_application_targets()
     ids = compose_container_ids("prometheus")
     if len(ids) == 1:
+        # Atomic host-file replacement does not update a single-file bind mount.
+        # Recreate only Prometheus so it reads the restored configuration while
+        # Compose retains its project-scoped TSDB volume.
+        compose("up", "-d", "--no-deps", "--force-recreate", "--pull", "never", "prometheus",
+                timeout=180, check=True)
+        ids = compose_container_ids("prometheus")
+        if len(ids) != 1:
+            raise RuntimeError("Prometheus container was not recreated for rollback")
         check = run(["docker", "exec", ids[0], "promtool", "check", "config", "/etc/prometheus/prometheus.yml"])
         if check.returncode:
             raise RuntimeError("Prometheus rejected the restored baseline configuration")
-        compose("restart", "prometheus", timeout=180, check=True)
     return {"status": "PASS", "scrape_config": "baseline", "application_network": "detached"}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preflight", "deploy", "upgrade", "status", "acceptance", "measure", "summarize", "security-rollout", "camera-telemetry-baseline", "camera-telemetry-acceptance", "application-rollback", "stop", "rollback"))
+    parser.add_argument("action", choices=("preflight", "deploy", "upgrade", "status", "acceptance", "measure", "summarize", "security-rollout", "camera-telemetry-baseline", "camera-telemetry-acceptance", "application-attach", "application-rollback", "stop", "rollback"))
     args = parser.parse_args()
     try:
         if args.action == "preflight":
@@ -1180,6 +1235,8 @@ def main():
             result = camera_telemetry_baseline()
         elif args.action == "camera-telemetry-acceptance":
             result = camera_telemetry_acceptance()
+        elif args.action == "application-attach":
+            result = connect_application_targets()
         elif args.action == "application-rollback":
             result = application_rollback()
         elif args.action == "measure":
