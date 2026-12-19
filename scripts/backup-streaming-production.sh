@@ -85,11 +85,11 @@ compose=(docker compose "$@")
   trap '\''rm -f "$client"'\'' EXIT
   printf "security.protocol=SASL_PLAINTEXT\nsasl.mechanism=PLAIN\nsasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username=\\\"streaming_admin\\\" password=\\\"%s\\\";\n" \
     "$STREAMING_KAFKA_ADMIN_PASSWORD" > "$client"
-  /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 --command-config "$client" --describe
-  /opt/kafka/bin/kafka-acls.sh --bootstrap-server localhost:29092 --command-config "$client" --list
-  /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:29092 --command-config "$client" --list
+  /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --command-config "$client" --describe
+  /opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:29092 --command-config "$client" --list
+  /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:29092 --command-config "$client" --list
   for topic in camera.events.DLT stream.events.DLT camera.websocket.events.DLT stream.websocket.events.DLT; do
-    /opt/kafka/bin/kafka-configs.sh --bootstrap-server localhost:29092 --command-config "$client" \
+    /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:29092 --command-config "$client" \
       --entity-type topics --entity-name "$topic" --describe
   done
 ' > "$stage/kafka-topics-acls-groups.txt"
