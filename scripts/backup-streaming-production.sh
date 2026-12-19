@@ -13,11 +13,22 @@ umask 077
   exit 2
 }
 BACKUP_LOCAL_MODE="${BACKUP_LOCAL_MODE:-false}"
+BACKUP_INGRESS_MODE="${BACKUP_INGRESS_MODE:-single-host}"
 case "$BACKUP_LOCAL_MODE" in
   true) ;;
   false)
-    : "${NGINX_TLS_DIRECTORY:?Set the production TLS certificate directory}"
-    : "${STREAMING_NGINX_CONFIG_FILE:?Set the active production Nginx configuration file path}"
+    case "$BACKUP_INGRESS_MODE" in
+      single-host)
+        : "${NGINX_TLS_DIRECTORY:?Set the production TLS certificate directory}"
+        : "${STREAMING_NGINX_CONFIG_FILE:?Set the active production Nginx configuration file path}"
+        ;;
+      customer-ingress)
+        : "${CUSTOMER_INGRESS_NGINX_CONFIG:?Set Customer Ingress nginx.conf}"
+        : "${CUSTOMER_INGRESS_ROUTES_CONFIG:?Set Customer Ingress customer-routes.conf}"
+        : "${CUSTOMER_INGRESS_TLS_DIRECTORY:?Set Customer Ingress TLS directory}"
+        ;;
+      *) echo "BACKUP_INGRESS_MODE must be single-host or customer-ingress" >&2; exit 2 ;;
+    esac
     : "${STREAMING_DLT_AUDIT_FILE:?Set the protected DLT replay audit journal path}"
     : "${STREAMING_DLT_OPERATORS_FILE:?Set the protected DLT replay operator allowlist path}"
     ;;
@@ -113,9 +124,13 @@ elif [[ "$BACKUP_LOCAL_MODE" != true ]]; then
   exit 1
 fi
 if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
-  test -d "$NGINX_TLS_DIRECTORY" || { echo "configured TLS certificate directory is unavailable" >&2; exit 1; }
-  test -f "$NGINX_TLS_DIRECTORY/privatekey.pem" || { echo "TLS private key is unavailable" >&2; exit 1; }
-  test -f "$STREAMING_NGINX_CONFIG_FILE" || { echo "active Nginx configuration is unavailable" >&2; exit 1; }
+  if [[ "$BACKUP_INGRESS_MODE" == single-host ]]; then
+    test -d "$NGINX_TLS_DIRECTORY" && test -f "$NGINX_TLS_DIRECTORY/privatekey.pem" && test -f "$STREAMING_NGINX_CONFIG_FILE" || { echo "single-host TLS or Nginx config is unavailable" >&2; exit 1; }
+  else
+    test -f "$CUSTOMER_INGRESS_NGINX_CONFIG" && test -f "$CUSTOMER_INGRESS_ROUTES_CONFIG" && test -d "$CUSTOMER_INGRESS_TLS_DIRECTORY" || { echo "Customer Ingress config or TLS directory is unavailable" >&2; exit 1; }
+    test -f "$CUSTOMER_INGRESS_TLS_DIRECTORY/browser.crt" && test -f "$CUSTOMER_INGRESS_TLS_DIRECTORY/browser.key" || { echo "Customer Ingress browser certificate/key is unavailable" >&2; exit 1; }
+    cmp -s <(openssl x509 -in "$CUSTOMER_INGRESS_TLS_DIRECTORY/browser.crt" -pubkey -noout) <(openssl pkey -in "$CUSTOMER_INGRESS_TLS_DIRECTORY/browser.key" -pubout) || { echo "Customer Ingress certificate and key do not match" >&2; exit 1; }
+  fi
 fi
 test -f "$STREAMING_AGENT_METRICS_TOKEN_FILE" || { echo "Agent metrics token file is unavailable" >&2; exit 1; }
 test -f "$STREAMING_MONITORING_OIDC_CLIENT_SECRET_FILE" || { echo "monitoring client secret file is unavailable" >&2; exit 1; }
@@ -160,7 +175,14 @@ require_private_file "$STREAMING_ALERTMANAGER_CONFIG_FILE" "Alertmanager config"
 require_private_file "$STREAMING_REDIS_ACL_FILE" "Redis ACL file"
 require_private_file "$STREAMING_REDIS_EXPORTER_PASSWORDS_FILE" "Redis exporter password file"
 if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
-  require_private_file "$NGINX_TLS_DIRECTORY/privatekey.pem" "TLS private key"
+  if [[ "$BACKUP_INGRESS_MODE" == single-host ]]; then
+    require_private_file "$NGINX_TLS_DIRECTORY/privatekey.pem" "TLS private key"
+  else
+    require_private_file "$CUSTOMER_INGRESS_NGINX_CONFIG" "Customer Ingress nginx.conf"
+    require_private_file "$CUSTOMER_INGRESS_ROUTES_CONFIG" "Customer Ingress routes config"
+    require_private_file "$CUSTOMER_INGRESS_TLS_DIRECTORY/browser.crt" "Customer Ingress browser certificate"
+    require_private_file "$CUSTOMER_INGRESS_TLS_DIRECTORY/browser.key" "Customer Ingress browser private key"
+  fi
 fi
 if [[ "$realm_import_available" == true ]]; then
   cp "$KEYCLOAK_REALM_IMPORT_FILE" "$stage/keycloak-realm-import.json"
@@ -177,8 +199,16 @@ cp "$STREAMING_ALERTMANAGER_CONFIG_FILE" "$stage/alertmanager.yml"
 cp "$STREAMING_REDIS_ACL_FILE" "$stage/redis-users.acl"
 cp "$STREAMING_REDIS_EXPORTER_PASSWORDS_FILE" "$stage/redis-exporter-passwords.json"
 if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
-  cp "$STREAMING_NGINX_CONFIG_FILE" "$stage/streaming-edge-active.conf"
-  cp -R "$NGINX_TLS_DIRECTORY" "$stage/nginx-tls"
+  if [[ "$BACKUP_INGRESS_MODE" == single-host ]]; then
+    cp "$STREAMING_NGINX_CONFIG_FILE" "$stage/streaming-edge-active.conf"
+    cp -R "$NGINX_TLS_DIRECTORY" "$stage/nginx-tls"
+  else
+    mkdir -m 700 -p "$stage/customer-ingress/tls"
+    cp "$CUSTOMER_INGRESS_NGINX_CONFIG" "$stage/customer-ingress/nginx.conf"
+    cp "$CUSTOMER_INGRESS_ROUTES_CONFIG" "$stage/customer-ingress/customer-routes.conf"
+    cp "$CUSTOMER_INGRESS_TLS_DIRECTORY/browser.crt" "$stage/customer-ingress/tls/browser.crt"
+    cp "$CUSTOMER_INGRESS_TLS_DIRECTORY/browser.key" "$stage/customer-ingress/tls/browser.key"
+  fi
   cp "$STREAMING_DLT_AUDIT_FILE" "$stage/dlt-replay-audit.jsonl"
   cp "$STREAMING_DLT_OPERATORS_FILE" "$stage/dlt-replay-operators.txt"
 elif [[ -n "$local_dlt_audit_file" && -f "$local_dlt_audit_file" ]]; then
