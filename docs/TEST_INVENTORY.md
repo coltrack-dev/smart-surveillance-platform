@@ -1702,3 +1702,9 @@ The preceding “NOT RUN — combined independent target runtime” records the 
 - **PASS — preservation:** 15 application container IDs were unchanged; no application container restarted. No upgrade, image build, volume removal or production access occurred.
 - **DEFERRED:** Alertmanager intentionally stopped. Edge-delivery host collector is not installed in the isolated local VMware topology; no collector work was included.
 - **Evidence:** `acceptance-evidence/phase44c4d-upgrade-rollback-20261219/monitoring-runtime-acceptance.json`.
+# Phase 4.4C.4E.2 — production tooling preparation (2026-12-19)
+
+- **PASS — focused Keycloak provisioner tests:** `python3 -m unittest scripts.tests.test_provision_streaming_prometheus_client`; 5 test methods/cases, 0 failures/errors/skips. Covers required client shape, audience scope, exact Docker Compose project acceptance, rejection of a mismatched project, and requiring explicit target parameters.
+- **PASS — repository hygiene:** `git diff --check` passed for the provisioner, tests and deployment documentation changes.
+- **NOT RUN — production Keycloak provisioning:** the `vmware-staging` SSH alias did not resolve from this controller; no production or VMware Keycloak was contacted by the provisioner.
+- **NOT RUN — backup, service startup, image transfer, and deployment:** blocked on approved GPG recipient, backup/config prerequisites and operator response. No production containers, volumes, credentials or release artifacts were modified.

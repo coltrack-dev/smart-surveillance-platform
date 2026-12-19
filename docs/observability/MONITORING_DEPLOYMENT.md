@@ -36,6 +36,17 @@ Application scraping is an explicit opt-in. Set `monitoring_application_scraping
 
 The endpoints already enforce authentication. Stream Service protects `/actuator/prometheus` through its JWT resource-server chain; the `streaming-prometheus` client uses OAuth2 client credentials at the internal Keycloak token endpoint. The Rust Agent places `/metrics` behind its API bearer-token middleware; missing or invalid `Authorization: Bearer` is rejected, with constant-time token comparison. Do not change either endpoint to anonymous access for scraping.
 
+Provision the monitoring OAuth client only after the target Keycloak realm is confirmed. The supported procedure requires both the exact Compose project label and Keycloak container name, then verifies the container's actual project label before making Admin API requests. It creates the client only when absent; an existing incompatible client or secret mismatch is rejected without overwrite. Example for a project whose Keycloak container is `<project>-keycloak-1`:
+
+```bash
+python3 scripts/provision-streaming-prometheus-client.py \
+  --project-name '<project>' \
+  --keycloak-container '<project>-keycloak-1' \
+  --secret-file /protected/path/streaming-monitoring-oidc-client-secret
+```
+
+The secret file must be the dedicated secret selected for that realm. Never pass the secret as an argument or use synthetic VMware credentials in production.
+
 When enabled, the playbook selects `prometheus-applications.yml`, which retains host, cAdvisor, container, MediaMTX and Prometheus jobs and adds Stream Service `/actuator/prometheus` OAuth2 client-credentials scraping and Rust Agent `/metrics` Bearer scraping. Prometheus alone joins `streaming-monitoring-application-observe`, an internal bridge. The lifecycle discovers exactly one running Stream Service, Agent, MediaMTX and Keycloak container by the configured Compose project/service labels, then attaches only those four containers with stable service aliases. Keycloak is included only as the OIDC token endpoint. Grafana, exporters and unrelated application services are not attached. No metrics port is published. Prometheus validates the loaded config before restart. Scraping is asynchronous: neither application startup nor playback depends on Prometheus, Keycloak token issuance for viewer sessions, or monitoring availability.
 
 To undo application scraping while leaving the independent monitoring project and its data intact, run `-e monitoring_action=application-rollback`. This restores the baseline Prometheus config, detaches only discovered target services from the private scrape network, and restarts only Prometheus. Existing application credentials and application containers are not changed.
