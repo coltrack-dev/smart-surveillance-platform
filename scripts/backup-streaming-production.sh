@@ -101,7 +101,13 @@ cp "$repo_root/docker-compose.streaming.yml" "$repo_root/docker-compose.streamin
   "$repo_root/docker/streaming-db-monitor-role.sql" "$repo_root/docker/keycloak-db-monitor-role.sql" \
   "$repo_root/scripts/streaming-kafka-provision.sh" "$repo_root/scripts/generate-streaming-redis-acl.py" "$stage/"
 
-test -f "$KEYCLOAK_REALM_IMPORT_FILE" || { echo "configured Keycloak realm import is unavailable" >&2; exit 1; }
+realm_import_available=false
+if [[ -f "$KEYCLOAK_REALM_IMPORT_FILE" && ! -L "$KEYCLOAK_REALM_IMPORT_FILE" ]]; then
+  realm_import_available=true
+elif [[ "$BACKUP_LOCAL_MODE" != true ]]; then
+  echo "configured Keycloak realm import is unavailable" >&2
+  exit 1
+fi
 if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
   test -d "$NGINX_TLS_DIRECTORY" || { echo "configured TLS certificate directory is unavailable" >&2; exit 1; }
   test -f "$NGINX_TLS_DIRECTORY/privatekey.pem" || { echo "TLS private key is unavailable" >&2; exit 1; }
@@ -124,7 +130,9 @@ if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
   test -f "$STREAMING_DLT_AUDIT_FILE" || { echo "DLT replay audit journal is unavailable" >&2; exit 1; }
   test -f "$STREAMING_DLT_OPERATORS_FILE" || { echo "DLT replay operator allowlist is unavailable" >&2; exit 1; }
 fi
-require_private_file "$KEYCLOAK_REALM_IMPORT_FILE" "Keycloak realm import"
+if [[ "$realm_import_available" == true ]]; then
+  require_private_file "$KEYCLOAK_REALM_IMPORT_FILE" "Keycloak realm import"
+fi
 if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
   require_private_file "$STREAMING_DLT_AUDIT_FILE" "DLT replay audit journal"
   require_private_file "$STREAMING_DLT_OPERATORS_FILE" "DLT replay operator allowlist"
@@ -150,7 +158,9 @@ require_private_file "$STREAMING_REDIS_EXPORTER_PASSWORDS_FILE" "Redis exporter 
 if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
   require_private_file "$NGINX_TLS_DIRECTORY/privatekey.pem" "TLS private key"
 fi
-cp "$KEYCLOAK_REALM_IMPORT_FILE" "$stage/keycloak-realm-import.json"
+if [[ "$realm_import_available" == true ]]; then
+  cp "$KEYCLOAK_REALM_IMPORT_FILE" "$stage/keycloak-realm-import.json"
+fi
 cp "$STREAMING_AGENT_METRICS_TOKEN_FILE" "$stage/streaming-agent-metrics-token"
 cp "$STREAMING_MONITORING_OIDC_CLIENT_SECRET_FILE" "$stage/streaming-monitoring-oidc-client-secret"
 cp "$STREAMING_POSTGRES_MONITOR_PASSWORD_FILE" "$stage/streaming-postgres-monitor-password"
@@ -185,6 +195,9 @@ For Kafka payload/offset recovery, quiesce producers and consumers, stop the bro
 EOF
 if [[ "$BACKUP_LOCAL_MODE" == true ]]; then
   printf 'Local rehearsal mode: host Nginx/TLS and production DLT replay files are not configured and are not present in this archive.\n' >> "$stage/README.txt"
+  if [[ "$realm_import_available" != true ]]; then
+    printf 'No Keycloak realm-import JSON was configured as a regular file. The persisted realm is contained in keycloak-db.dump; the original configured path and filesystem state are preserved in the cold deployment backup. Do not restore this logical archive onto an empty Keycloak database without a separately reviewed realm seed.\n' >> "$stage/README.txt"
+  fi
 fi
 (cd "$stage" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
  (cd "$stage" && sha256sum -c SHA256SUMS >/dev/null)

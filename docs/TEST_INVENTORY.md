@@ -1708,3 +1708,4 @@ The preceding “NOT RUN — combined independent target runtime” records the 
 - **PASS — repository hygiene:** `git diff --check` passed for the provisioner, tests and deployment documentation changes.
 - **NOT RUN — production Keycloak provisioning:** the `vmware-staging` SSH alias did not resolve from this controller; no production or VMware Keycloak was contacted by the provisioner.
 - **NOT RUN — backup, service startup, image transfer, and deployment:** blocked on approved GPG recipient, backup/config prerequisites and operator response. No production containers, volumes, credentials or release artifacts were modified.
+- **PASS — backup helper shell syntax:** `bash -n scripts/backup-streaming-production.sh`; local mode now records a missing Keycloak realm import JSON explicitly while retaining the authoritative Keycloak PostgreSQL dump and cold config archive. Non-local mode still fails closed when the realm import JSON is missing.
