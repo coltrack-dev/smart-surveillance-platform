@@ -15,6 +15,10 @@ for tool in docker git jq sha256sum awk find sort xargs df; do
   command -v "$tool" >/dev/null 2>&1 || { echo "required release tool is missing: ${tool}" >&2; exit 2; }
 done
 
+for url in "$STREAMING_PUBLIC_API_URL" "$STREAMING_OIDC_ISSUER_URI" "$STREAMING_OIDC_REDIRECT_URI"; do
+  [[ "$url" != *$'\n'* && "$url" != *$'\r'* ]] || { echo "player build URLs must not contain line breaks" >&2; exit 2; }
+done
+
 [[ "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { echo "release version has an invalid format" >&2; exit 2; }
 if [[ "$RELEASE_MODE" == ghcr ]]; then
   [[ "$STREAMING_PUBLIC_API_URL" == https://* ]] || { echo "public API URL must use HTTPS" >&2; exit 2; }
@@ -236,6 +240,11 @@ case "$machine_arch" in x86_64) target_platform=linux/amd64 ;; *) echo "Streamin
 player_config_fingerprint="$(printf '%s\n%s\n%s\n' \
   "$STREAMING_PUBLIC_API_URL" "$STREAMING_OIDC_ISSUER_URI" "$STREAMING_OIDC_REDIRECT_URI" \
   | sha256sum | awk '{print $1}')"
+player_build_config_file="$output/player-build-config.env"
+printf 'STREAMING_PUBLIC_API_URL=%s\nSTREAMING_OIDC_ISSUER_URI=%s\nSTREAMING_OIDC_REDIRECT_URI=%s\n' \
+  "$STREAMING_PUBLIC_API_URL" "$STREAMING_OIDC_ISSUER_URI" "$STREAMING_OIDC_REDIRECT_URI" \
+  > "$player_build_config_file"
+chmod 600 "$player_build_config_file"
 third_party_json='[]'
 for dependency in \
   'external-edge|nginx:1.28.0-alpine' \
@@ -264,7 +273,7 @@ jq -s --arg version "$RELEASE_VERSION" --arg revision "$GITHUB_SHA" \
 chmod 600 "$output/release-manifest.json" "$release_env_file"
 (
   cd "$output"
-  sha256sum release-manifest.json "$(basename "$release_env_file")" > SHA256SUMS
+  sha256sum release-manifest.json "$(basename "$release_env_file")" player-build-config.env > SHA256SUMS
 )
 chmod 600 "$output/SHA256SUMS"
 if [[ "$RELEASE_MODE" == local ]]; then

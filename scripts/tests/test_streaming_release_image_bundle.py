@@ -1,4 +1,5 @@
 import importlib.util
+import hashlib
 import json
 import tempfile
 import unittest
@@ -28,17 +29,32 @@ class OfflineInfrastructureBundleTest(unittest.TestCase):
                                 "digest": image_id, "sourceRevision": revision})
             release.write_text(json.dumps({"schemaVersion": 3, "mode": "local", "platform": "linux/amd64",
                                            "releaseVersion": "v4.2.6-demo.1", "sourceRevision": revision,
+                                           "playerBuildConfigSha256": hashlib.sha256((
+                                               "https://api.example.invalid/api\n"
+                                               "https://id.example.invalid/realms/streaming\n"
+                                               "https://watch.example.invalid/\n"
+                                           ).encode()).hexdigest(),
                                            "images": records}))
             image_env.write_text("EXTERNAL_GATEWAY_IMAGE=surveillance/external-gateway:v4.2.6-demo.1\n"
                                  "GATEWAY_AGENT_IMAGE=surveillance/gateway-agent:v4.2.6-demo.1\n"
                                  "GATEWAY_ADMIN_IMAGE=surveillance/gateway-admin:v4.2.6-demo.1\n")
             image_env.chmod(0o600)
+            player_config = Path(temporary) / "player-build-config.env"
+            player_config.write_text("STREAMING_PUBLIC_API_URL=https://api.example.invalid/api\n"
+                                      "STREAMING_OIDC_ISSUER_URI=https://id.example.invalid/realms/streaming\n"
+                                      "STREAMING_OIDC_REDIRECT_URI=https://watch.example.invalid/\n")
+            player_config.chmod(0o600)
 
             _, verified_records = bundle.read_release(release)
 
             self.assertEqual(len(verified_records), 10)
             self.assertEqual({item["name"] for item in verified_records} & bundle.GATEWAY_IMAGES,
                              bundle.GATEWAY_IMAGES)
+
+            player_config.write_text(player_config.read_text().replace(
+                "api.example.invalid", "changed.example.invalid"))
+            with self.assertRaisesRegex(ValueError, "does not match the release manifest"):
+                bundle.read_release(release)
 
     def test_load_command_dispatches_bundle_without_release_cli_arguments(self):
         with tempfile.TemporaryDirectory(prefix="offline-image-load-") as temporary:

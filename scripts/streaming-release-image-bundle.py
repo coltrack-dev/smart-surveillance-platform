@@ -80,6 +80,23 @@ def read_release(path: Path) -> tuple[dict, list[dict]]:
     info = image_env.lstat()
     if not image_env.is_file() or image_env.is_symlink() or info.st_mode & 0o077:
         raise ValueError(f"release image environment must be a private regular file: {image_env}")
+    player_config = path.parent / "player-build-config.env"
+    if player_config.exists() or player_config.is_symlink():
+        config_info = player_config.lstat()
+        if not player_config.is_file() or player_config.is_symlink() or config_info.st_mode & 0o077:
+            raise ValueError(f"player build configuration must be a private regular file: {player_config}")
+        values = {}
+        for line in player_config.read_text(encoding="utf-8").splitlines():
+            if not line or line.lstrip().startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            if key in values:
+                raise ValueError("player build configuration contains duplicate entries")
+            values[key] = value
+        required = ("STREAMING_PUBLIC_API_URL", "STREAMING_OIDC_ISSUER_URI", "STREAMING_OIDC_REDIRECT_URI")
+        fingerprint = hashlib.sha256(("\n".join(values.get(key, "") for key in required) + "\n").encode()).hexdigest()
+        if any(not values.get(key) for key in required) or fingerprint != manifest.get("playerBuildConfigSha256"):
+            raise ValueError("player build configuration does not match the release manifest")
     return manifest, [by_name[name] for name in sorted(by_name)]
 
 
@@ -383,6 +400,10 @@ def main() -> int:
                 release_dir.mkdir(mode=0o700)
                 shutil.copyfile(manifest_path, release_dir / "release-manifest.json")
                 shutil.copyfile(manifest_path.parent / "streaming-local-images.env", release_dir / "streaming-local-images.env")
+                player_config = manifest_path.parent / "player-build-config.env"
+                if player_config.is_file() and not player_config.is_symlink():
+                    shutil.copyfile(player_config, release_dir / "player-build-config.env")
+                    (release_dir / "player-build-config.env").chmod(0o600)
                 (release_dir / "release-manifest.json").chmod(0o600)
                 (release_dir / "streaming-local-images.env").chmod(0o600)
             run(["docker", "save", "--output", str(partial / "images.tar"), *refs], capture=False)
