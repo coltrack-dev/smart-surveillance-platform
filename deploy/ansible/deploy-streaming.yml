@@ -1146,6 +1146,21 @@
       changed_when: false
       no_log: true
 
+    - name: Verify the installed release manifest checksum before recording acceptance
+      ansible.builtin.command:
+        argv: [sha256sum, "{{ streaming_release_directory }}/release-manifest.json"]
+      register: streaming_installed_manifest_checksum
+      changed_when: false
+
+    - name: Require the installed release manifest to match the accepted controller artifact
+      ansible.builtin.assert:
+        that:
+          - streaming_installed_manifest_checksum.stdout.split()[0] == (lookup('ansible.builtin.file', streaming_release_manifest_local, rstrip=false) | hash('sha256'))
+        fail_msg: >-
+          Installed release manifest checksum {{ streaming_installed_manifest_checksum.stdout.split()[0] }}
+          does not match controller artifact {{ streaming_release_manifest_local }} checksum
+          {{ lookup('ansible.builtin.file', streaming_release_manifest_local, rstrip=false) | hash('sha256') }}.
+
     - name: Record live Flyway histories after migration-enabled services are ready
       ansible.builtin.command:
         argv: "{{ ['docker', 'compose'] + streaming_compose_prefix + ['exec', '-T', 'streaming-postgres', 'psql', '-U', 'streaming_admin', '-d', 'streaming', '-At', '-c', \"SELECT json_build_object('identity',(SELECT json_agg(json_build_array(version::text,checksum,success) ORDER BY installed_rank) FROM identity.flyway_identity_schema_history),'camera',(SELECT json_agg(json_build_array(version::text,checksum,success) ORDER BY installed_rank) FROM public.flyway_camera_schema_history),'stream',(SELECT json_agg(json_build_array(version::text,checksum,success) ORDER BY installed_rank) FROM public.flyway_stream_schema_history))::text;\"] }}"
@@ -1159,7 +1174,7 @@
         owner: "{{ streaming_local_state_owner if streaming_local_release | bool else 'root' }}"
         group: "{{ streaming_local_state_group if streaming_local_release | bool else 'root' }}"
         mode: "0640"
-        content: "{{ {'releaseVersion': streaming_release_manifest.releaseVersion, 'sourceRevision': streaming_release_manifest.sourceRevision, 'databaseMigrationInventorySha256': streaming_release_manifest.databaseMigrationInventorySha256, 'databaseMigrationState': 'verified', 'databaseMigrationVerification': 'migration-enabled service readiness and live Flyway histories passed', 'databaseMigrationStateSnapshot': streaming_deployment_migration_state.stdout | from_json, 'manifestSha256': (lookup('ansible.builtin.file', streaming_release_manifest_local) | hash('sha256')), 'deploymentConfigurationSha256': (streaming_deployment_configuration_fingerprint.stdout | from_json).sha256, 'playbackSmoke': ('PENDING' if streaming_first_install_bootstrap | bool else 'PASS'), 'knownGood': (not (streaming_first_install_bootstrap | bool)), 'composeStatus': streaming_deploy_status.stdout | from_json} | to_nice_json }}"
+        content: "{{ {'releaseVersion': streaming_release_manifest.releaseVersion, 'sourceRevision': streaming_release_manifest.sourceRevision, 'databaseMigrationInventorySha256': streaming_release_manifest.databaseMigrationInventorySha256, 'databaseMigrationState': 'verified', 'databaseMigrationVerification': 'migration-enabled service readiness and live Flyway histories passed', 'databaseMigrationStateSnapshot': streaming_deployment_migration_state.stdout | from_json, 'manifestSha256': streaming_installed_manifest_checksum.stdout.split()[0], 'deploymentConfigurationSha256': (streaming_deployment_configuration_fingerprint.stdout | from_json).sha256, 'playbackSmoke': ('PENDING' if streaming_first_install_bootstrap | bool else 'PASS'), 'knownGood': (not (streaming_first_install_bootstrap | bool)), 'composeStatus': streaming_deploy_status.stdout | from_json} | to_nice_json }}"
 
     - name: Record the current release as known-good only after health and playback gates pass
       ansible.builtin.copy:

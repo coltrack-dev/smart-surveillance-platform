@@ -1,0 +1,203 @@
+{
+    "composeStatus": {
+        "missingServices": [],
+        "services": [
+            {
+                "ExitCode": 0,
+                "Health": "",
+                "Service": "broadcast-player",
+                "State": "running"
+            },
+            {
+                "ExitCode": 0,
+                "Health": "healthy",
+                "Service": "camera-gateway",
+                "State": "running"
+            },
+            {
+                "ExitCode": 0,
+                "Health": "healthy",
+                "Service": "camera-service",
+                "State": "running"
+            },
+            {
+                "ExitCode": 0,
+                "Health": "healthy",
+                "Service": "identity-service",
+                "State": "running"
+            },
+            {
+                "ExitCode": 0,
+                "Health": "healthy",
+                "Service": "kafka",
+                "State": "running"
+            },
+            {
+                "ExitCode": 0,
+                "Health": "",
+                "Service": "keycloak",
+                "State": "running"
+            },
+            {
+                "ExitCode": 0,
+                "Health": "healthy",
+                "Service": "keycloak-postgres",
+                "State": "running"
+            },
+            {
+                "ExitCode": 0,
+                "Health": "",
+                "Service": "mediamtx",
+                "State": "running"
+            },
+            {
+                "ExitCode": 0,
+                "Health": "healthy",
+                "Service": "playback-rate-limiter",
+                "State": "running"
+            },
+            {
+                "ExitCode": 0,
+                "Health": "healthy",
+                "Service": "stream-service",
+                "State": "running"
+            },
+            {
+                "ExitCode": 0,
+                "Health": "healthy",
+                "Service": "streaming-postgres",
+                "State": "running"
+            },
+            {
+                "ExitCode": 0,
+                "Health": "healthy",
+                "Service": "video-ingest-agent",
+                "State": "running"
+            },
+            {
+                "ExitCode": 0,
+                "Health": "healthy",
+                "Service": "websocket-service",
+                "State": "running"
+            }
+        ],
+        "unhealthyMonitoringServices": []
+    },
+    "databaseMigrationInventorySha256": "80564fe712f266f30f622d56804aa59911de024212293441472cad65b2692680",
+    "databaseMigrationState": "verified",
+    "databaseMigrationStateSnapshot": {
+        "camera": [
+            [
+                "0",
+                null,
+                true
+            ],
+            [
+                "1",
+                1752397361,
+                true
+            ],
+            [
+                "2",
+                -2007074242,
+                true
+            ],
+            [
+                "3",
+                2097496401,
+                true
+            ],
+            [
+                "4",
+                -334904630,
+                true
+            ],
+            [
+                "5",
+                1244555663,
+                true
+            ],
+            [
+                "6",
+                -874453510,
+                true
+            ]
+        ],
+        "identity": [
+            [
+                "1",
+                -190462421,
+                true
+            ],
+            [
+                "2",
+                -824213765,
+                true
+            ],
+            [
+                "3",
+                1578678246,
+                true
+            ],
+            [
+                "4",
+                862205236,
+                true
+            ],
+            [
+                "5",
+                912082039,
+                true
+            ],
+            [
+                "6",
+                -1115560998,
+                true
+            ]
+        ],
+        "stream": [
+            [
+                "0",
+                null,
+                true
+            ],
+            [
+                "1",
+                519773326,
+                true
+            ],
+            [
+                "2",
+                -1549807440,
+                true
+            ],
+            [
+                "3",
+                1707206188,
+                true
+            ],
+            [
+                "4",
+                -613915866,
+                true
+            ],
+            [
+                "5",
+                -698333171,
+                true
+            ],
+            [
+                "6",
+                -537166720,
+                true
+            ]
+        ]
+    },
+    "databaseMigrationVerification": "migration-enabled service readiness and live Flyway histories passed",
+    "deploymentConfigurationSha256": "cf64aa566d6433fa9f830d4c71712c6960ee1a2170de10b7dc385f784e2c8186",
+    "knownGood": true,
+    "manifestSha256": "9f218b5f2154ad2d0e38893a9ce1db68967107eda0d2b824034b8d351d15b6e1",
+    "playbackSmoke": "PASS",
+    "releaseVersion": "v4.4.0-demo.1",
+    "sourceRevision": "c5c0df8e72826c99ada6d8b1852a031e2f78f4e1"
+}

@@ -1,0 +1,200 @@
+{
+  "application_preservation": {
+    "mediamtx_after": {
+      "ready_paths": 1.0,
+      "rtsp_sessions": 1.0
+    },
+    "mediamtx_before": {
+      "ready_paths": 1.0,
+      "rtsp_sessions": 1.0
+    },
+    "rtsp_session_delta": 0.0,
+    "status": "PASS",
+    "streaming_container_ids_restarts_health": "unchanged"
+  },
+  "application_scraping": {
+    "status": "ENABLED"
+  },
+  "cadvisor_compatibility": {
+    "reason": "Docker Engine 29.10.1 uses the containerd snapshotter with overlayfs; cAdvisor v0.61.1 Docker factory requires /run/containerd/containerd.sock for rootfs discovery. That socket was not mounted. Container network and Docker-name metrics are supplied by the separate read-only Docker API stats exporter.",
+    "status": "BLOCKED"
+  },
+  "checks": {
+    "application_preservation": "PASS",
+    "container_metrics_and_identity": "PASS",
+    "docker_api_read_only_scope": "PASS",
+    "grafana_provisioning": "PASS",
+    "grafana_uid_472": "PASS",
+    "host_metrics": "PASS",
+    "host_network_source": "PASS",
+    "private_ports": "PASS",
+    "prometheus_auth": "PASS",
+    "scrape_targets": "PASS",
+    "tsdb_self_scrape": "PASS"
+  },
+  "container_metrics": {
+    "streaming_container_cpu_usage_seconds_total": {
+      "app_containers_identified": 13,
+      "http": 200,
+      "series": 20,
+      "series_with_container_name": 13
+    },
+    "streaming_container_memory_working_set_bytes": {
+      "app_containers_identified": 13,
+      "http": 200,
+      "series": 20,
+      "series_with_container_name": 13
+    },
+    "streaming_container_network_receive_bytes_total": {
+      "app_containers_identified": 13,
+      "http": 200,
+      "series": 20,
+      "series_with_container_name": 13
+    },
+    "streaming_container_network_transmit_bytes_total": {
+      "app_containers_identified": 13,
+      "http": 200,
+      "series": 20,
+      "series_with_container_name": 13
+    }
+  },
+  "docker_api_access": {
+    "allowed_routes": [
+      "GET /v1.44/containers/json?all=0",
+      "GET /v1.44/containers/{allowlisted-id}/stats?stream=false"
+    ],
+    "api_services_unpublished": true,
+    "container_api_enabled": true,
+    "container_metadata_filtered": true,
+    "exporter_uses_filtered_api": true,
+    "exposed_metadata": [
+      "container ID",
+      "name",
+      "Compose project",
+      "Compose service"
+    ],
+    "internal_network": true,
+    "post_disabled": true,
+    "privileged": false,
+    "request_filter_network": true,
+    "request_filter_project_scope": true,
+    "socket_mount_count": 1
+  },
+  "grafana": {
+    "container_dashboard_metric_queries": true,
+    "dashboards": {
+      "streaming-camera-telemetry": true,
+      "streaming-containers": true,
+      "streaming-infra": true,
+      "streaming-platform-overview": true
+    },
+    "datasource_http": 200,
+    "datasource_status": "OK",
+    "health_database": "ok",
+    "health_http": 200,
+    "home_http": 200,
+    "home_uid": "streaming-platform-overview",
+    "runtime_uid": "472"
+  },
+  "host": "iMac18-2",
+  "host_metrics": {
+    "cpu": {
+      "http": 200,
+      "series": 4
+    },
+    "disk": {
+      "http": 200,
+      "series": 1
+    },
+    "memory": {
+      "http": 200,
+      "series": 1
+    },
+    "network_rx": {
+      "http": 200,
+      "series": 1
+    },
+    "network_tx": {
+      "http": 200,
+      "series": 1
+    },
+    "swap": {
+      "http": 200,
+      "series": 1
+    }
+  },
+  "host_network_counters": {
+    "rx_bytes": {
+      "host_proc": 1332102585,
+      "prometheus": 1331424644.0
+    },
+    "tx_bytes": {
+      "host_proc": 241652658,
+      "prometheus": 241628090.0
+    }
+  },
+  "interfaces": {
+    "network_rx": [
+      "wlp2s0"
+    ],
+    "network_tx": [
+      "wlp2s0"
+    ]
+  },
+  "overall": "PASS",
+  "services": [
+    {
+      "health": "healthy",
+      "service": "cadvisor",
+      "state": "running"
+    },
+    {
+      "health": "healthy",
+      "service": "docker-api-filter",
+      "state": "running"
+    },
+    {
+      "health": "healthy",
+      "service": "docker-api-proxy",
+      "state": "running"
+    },
+    {
+      "health": "healthy",
+      "service": "docker-container-exporter",
+      "state": "running"
+    },
+    {
+      "health": "healthy",
+      "service": "grafana",
+      "state": "running"
+    },
+    {
+      "health": "",
+      "service": "node-exporter",
+      "state": "running"
+    },
+    {
+      "health": "healthy",
+      "service": "prometheus",
+      "state": "running"
+    }
+  ],
+  "targets": {
+    "cadvisor": "up",
+    "camera-gateway": "up",
+    "docker-containers": "up",
+    "host": "up",
+    "mediamtx": "up",
+    "prometheus": "up",
+    "stream-service": "up",
+    "video-ingest-agent": "up"
+  },
+  "tsdb": {
+    "active_series": 16684,
+    "http": 200,
+    "samples_http": 200,
+    "samples_per_second": 543.1894736842105,
+    "samples_per_second_series": 2,
+    "storage_bytes": 124022060
+  }
+}

@@ -46,6 +46,18 @@ scrape_configs:
         labels:
           host_name: iMac18-2
 
+  - job_name: camera-gateway
+    metrics_path: /actuator/prometheus
+    scrape_interval: 15s
+    oauth2:
+      client_id: streaming-prometheus
+      client_secret_file: /run/secrets/streaming-monitoring-oidc-client-secret
+      token_url: http://keycloak:8080/realms/streaming/protocol/openid-connect/token
+    static_configs:
+      - targets: [camera-gateway:8080]
+        labels:
+          host_name: iMac18-2
+
   - job_name: video-ingest-agent
     metrics_path: /metrics
     scrape_interval: 15s

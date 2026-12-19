@@ -22,6 +22,12 @@ from pathlib import Path
 ROOT = Path(os.environ.get("STREAMING_MONITORING_ROOT", "/opt/streaming-monitoring"))
 PROJECT = os.environ.get("STREAMING_MONITORING_PROJECT", "streaming-monitoring")
 APP_PROJECT = os.environ.get("STREAMING_MONITORING_APPLICATION_PROJECT", "phase426b-imac18-2")
+APPLICATION_SERVICES = frozenset({
+    "broadcast-player", "camera-gateway", "camera-service", "identity-service", "kafka", "keycloak",
+    "keycloak-postgres", "mediamtx", "playback-rate-limiter", "stream-service", "streaming-postgres",
+    "video-ingest-agent", "websocket-service",
+})
+APP_SERVICES = len(APPLICATION_SERVICES)
 BASELINE = ROOT / "state/application-baseline.json"
 EVIDENCE = ROOT / "state/acceptance-evidence.json"
 PROM_URL = os.environ.get("STREAMING_MONITORING_PROMETHEUS_URL", "http://127.0.0.1:9090")
@@ -59,6 +65,7 @@ def compose(*args, timeout=120, check=False, env=None):
 
 APPLICATION_TARGETS = {
     "stream-service": "stream-service",
+    "camera-gateway": "camera-gateway",
     "video-ingest-agent": "video-ingest-agent",
     "mediamtx": "mediamtx",
     "keycloak": "keycloak",
@@ -167,18 +174,17 @@ def connect_application_targets():
     network = network_members(application_network_name())
     if network.get("Internal") is not True:
         raise RuntimeError("Application scrape network must be internal")
-    expected = set(compose_container_ids("prometheus"))
-    members = network.get("Containers") or {}
+    expected = {container_id[:12] for container_id in compose_container_ids("prometheus")}
+    members = network_container_ids(network)
     unexpected = set(members) - expected - set(targets.values())
     if unexpected:
         raise RuntimeError("Application scrape network contains an unrelated container")
     for service, container_id in targets.items():
-        current = network_members(application_network_name()).get("Containers") or {}
+        current = network_container_ids(network_members(application_network_name()))
         if container_id not in current:
             run(["docker", "network", "connect", "--alias", target_map[service],
                  application_network_name(), container_id], check=True)
         else:
-            aliases = current[container_id].get("Name")
             inspected = json.loads(run(["docker", "inspect", container_id], check=True).stdout)[0]
             net_record = inspected.get("NetworkSettings", {}).get("Networks", {}).get(application_network_name(), {})
             if target_map[service] not in (net_record.get("Aliases") or []):
@@ -221,12 +227,27 @@ def network_members(name):
     return rows[0]
 
 
+def network_container_ids(network):
+    return {container_id[:12] for container_id in (network.get("Containers") or {})}
+
+
 def volume_snapshot():
     result = run(["docker", "volume", "ls", "-q", "--filter", f"label=com.docker.compose.project={PROJECT}"])
     if result.returncode:
         raise RuntimeError("Unable to enumerate monitoring project volumes")
     names = sorted(result.stdout.split())
     return names
+
+
+def persistent_volume_snapshot():
+    names = (
+        "streaming-monitoring_streaming-monitoring-prometheus-data",
+        "streaming-monitoring_streaming-monitoring-grafana-data",
+    )
+    result = run(["docker", "volume", "inspect", *names], check=True)
+    rows = json.loads(result.stdout)
+    return {item["Name"]: {"created_at": item.get("CreatedAt"), "mountpoint": item.get("Mountpoint")}
+            for item in rows}
 
 
 def docker_api_runtime_probe():
@@ -408,6 +429,30 @@ def camera_telemetry_acceptance():
     sessions_status, sessions = query('rtsp_sessions{job="mediamtx"}')
     session_path_labels = sum("path" in item.get("metric", {}) for item in sessions)
 
+    telemetry_queries = {
+        "ffmpeg_cpu": 'video_ingest_camera_process_cpu_utilization_ratio{job="video-ingest-agent"}',
+        "ffmpeg_rss": 'video_ingest_camera_process_resident_memory_bytes{job="video-ingest-agent"}',
+        "ffmpeg_uptime": 'video_ingest_camera_process_uptime_seconds{job="video-ingest-agent"}',
+        "ffmpeg_running": 'video_ingest_camera_process_running{job="video-ingest-agent"}',
+        "ffmpeg_progress": 'video_ingest_camera_last_progress_timestamp_seconds{job="video-ingest-agent"}',
+        "published_output": 'video_ingest_camera_published_output_ready{job="video-ingest-agent"}',
+        "ffmpeg_restarts": 'video_ingest_camera_process_restarts_total{job="video-ingest-agent"}',
+        "ffmpeg_failed_starts": 'video_ingest_camera_process_failed_starts_total{job="video-ingest-agent"}',
+        "ffmpeg_exit_reasons": 'video_ingest_camera_process_exits_total{job="video-ingest-agent"}',
+        "authorized_playback_sessions": 'streaming_playback_authorized_sessions',
+        "application_served_bytes": 'streaming_playback_application_served_bytes_total',
+    }
+    telemetry = {}
+    for name, expression in telemetry_queries.items():
+        code, series = query(expression)
+        values = []
+        for item in series:
+            try:
+                values.append(float(item["value"][1]))
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+        telemetry[name] = {"http": code, "series": len(series), "positive_series": sum(value > 0 for value in values)}
+
     dashboard_path = ROOT / "grafana/dashboards/infrastructure/streaming-camera-telemetry.json"
     local_dashboard = json.loads(dashboard_path.read_text(encoding="utf-8"))
     if local_dashboard.get("uid") != "streaming-camera-telemetry":
@@ -436,6 +481,15 @@ def camera_telemetry_acceptance():
                                                               for item in bitrate_queries.values()) else "FAIL",
         "camera_dashboard_promql": "PASS" if dashboard_queries and all(item["http"] == 200 and item["series"]
                                                                           for item in dashboard_queries.values()) else "FAIL",
+        "agent_ffmpeg_and_playback_telemetry": "PASS" if all(
+            telemetry[name]["http"] == 200 and telemetry[name]["series"]
+            for name in ("ffmpeg_cpu", "ffmpeg_rss", "ffmpeg_uptime", "ffmpeg_running",
+                         "ffmpeg_progress", "published_output", "ffmpeg_restarts",
+                         "authorized_playback_sessions", "application_served_bytes")
+        ) and telemetry["ffmpeg_cpu"]["positive_series"] > 0
+        and telemetry["ffmpeg_rss"]["positive_series"] > 0
+        and telemetry["ffmpeg_running"]["positive_series"] > 0
+        and telemetry["application_served_bytes"]["positive_series"] > 0 else "FAIL",
         "grafana_datasource": "PASS" if datasource_code == 200 and datasource.get("status") == "OK" else "FAIL",
         "provisioned_dashboard": "PASS" if provisioned else "FAIL",
     }
@@ -455,6 +509,7 @@ def camera_telemetry_acceptance():
         "path_metrics": metrics,
         "calculated_traffic_queries": bitrate_queries,
         "camera_dashboard_query_results": dashboard_queries,
+        "agent_ffmpeg_playback_metrics": telemetry,
         "readers": {"paths_readers_http": readers_status, "paths_readers_series": len(readers),
                     "rtsp_sessions_series": len(sessions), "rtsp_sessions_with_path_label": session_path_labels,
                     "per_camera_reader_count_supported": bool(readers) or bool(session_path_labels)},
@@ -517,8 +572,8 @@ def security_rollout():
     exporter_ids = compose_container_ids("docker-container-exporter")
     api_net = network_members("streaming-monitoring-docker-api")
     collector_net = network_members("streaming-monitoring-docker-collector")
-    api_members = set((api_net.get("Containers") or {}).keys())
-    collector_members = set((collector_net.get("Containers") or {}).keys())
+    api_members = network_container_ids(api_net)
+    collector_members = network_container_ids(collector_net)
     network_scope = (api_net.get("Internal") is True and collector_net.get("Internal") is True
                      and api_members == set(proxy_ids + filter_ids)
                      and collector_members == set(filter_ids + exporter_ids))
@@ -581,7 +636,7 @@ def app_snapshot():
             "id": item.get("Id"), "restart_count": item.get("RestartCount"),
             "state": state.get("Status"), "health": health,
         }
-    if len(containers) != APP_SERVICES or any(v["state"] != "running" for v in containers.values()):
+    if set(containers) != APPLICATION_SERVICES or any(v["state"] != "running" for v in containers.values()):
         raise RuntimeError("Existing Streaming containers are not all running")
     return containers
 
@@ -663,6 +718,27 @@ def baseline_check(record=False):
     else:
         raise RuntimeError("Pre-deployment application baseline is missing")
     return current
+
+
+def refresh_application_baseline():
+    first = {"containers": app_snapshot(), "mediamtx": mediamtx_snapshot()}
+    second = {"containers": app_snapshot(), "mediamtx": mediamtx_snapshot()}
+    if first != second:
+        raise RuntimeError("Application containers or MediaMTX changed while capturing the monitoring baseline")
+    if not first["mediamtx"].get("ready_paths") or not first["mediamtx"].get("rtsp_sessions"):
+        raise RuntimeError("A stable active MediaMTX path and RTSP session are required for a new monitoring baseline")
+    archived = None
+    if BASELINE.exists():
+        archived = ROOT / "state" / f"application-baseline-prior-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.json"
+        if archived.exists():
+            raise RuntimeError("The timestamped prior application baseline archive already exists")
+        archived.write_bytes(BASELINE.read_bytes())
+        archived.chmod(0o600)
+    write_json(BASELINE, first)
+    return {"status": "PASS", "application_services": len(first["containers"]),
+            "active_media_paths": first["mediamtx"]["ready_paths"],
+            "active_rtsp_sessions": first["mediamtx"]["rtsp_sessions"],
+            "prior_baseline_archived": archived.name if archived else None}
 
 
 def preflight(record_baseline=True):
@@ -816,6 +892,82 @@ def deploy():
             "application_scraping": application_result}
 
 
+def reconcile_monitoring_network():
+    expected_internal = monitoring_settings().get("MONITORING_NETWORK_INTERNAL", "false").lower() == "true"
+    inspected = run(["docker", "network", "inspect", "streaming-monitoring-net"])
+    network_recreated = False
+    needs_recreate = inspected.returncode != 0
+    if inspected.returncode == 0:
+        rows = json.loads(inspected.stdout)
+        if len(rows) != 1:
+            raise RuntimeError("Expected exactly one existing monitoring bridge network")
+        network = rows[0]
+        members = network.get("Containers") or {}
+        for container_id in members:
+            record = json.loads(run(["docker", "inspect", container_id], check=True).stdout)[0]
+            labels = record.get("Config", {}).get("Labels") or {}
+            if labels.get("com.docker.compose.project") != PROJECT:
+                raise RuntimeError("Monitoring network has a consumer outside the independent monitoring project")
+        if bool(network.get("Internal")) != expected_internal:
+            needs_recreate = True
+            before_volumes = None
+            before_apps = None
+        else:
+            before_volumes = None
+            before_apps = None
+    else:
+        network = None
+        members = {}
+        before_volumes = None
+        before_apps = None
+    if not host_monitoring_ports_ready():
+        needs_recreate = True
+    if needs_recreate:
+        if before_volumes is None:
+            before_volumes = persistent_volume_snapshot()
+            before_apps = app_snapshot()
+        required_volumes = {
+            "streaming-monitoring_streaming-monitoring-prometheus-data",
+            "streaming-monitoring_streaming-monitoring-grafana-data",
+        }
+        if not required_volumes.issubset(before_volumes):
+            raise RuntimeError("Prometheus or Grafana persistent volume is missing; monitoring resources were not recreated")
+        if network is not None and bool(network.get("Internal")) != expected_internal:
+            compose("stop", *MONITOR_SERVICES, timeout=240, check=True)
+            for container_id in members:
+                run(["docker", "network", "disconnect", "-f", "streaming-monitoring-net", container_id], check=True)
+            run(["docker", "network", "rm", "streaming-monitoring-net"], check=True)
+            network_recreated = True
+        compose("up", "-d", "--no-deps", "--force-recreate", "--pull", "never",
+                *MONITOR_SERVICES, timeout=600, check=True)
+        result = deploy()
+        if persistent_volume_snapshot() != before_volumes:
+            raise RuntimeError("Monitoring named volumes changed during monitoring network reconciliation")
+        if app_snapshot() != before_apps:
+            raise RuntimeError("Application containers changed during monitoring network reconciliation")
+        return {"status": "PASS", "network_recreated": network_recreated,
+                "monitoring_containers_recreated": True, "internal": expected_internal,
+                "persistent_volumes_preserved": True, "application_containers_preserved": True,
+                "deployment": result}
+    result = deploy()
+    return {"status": "PASS", "network_recreated": False, "internal": expected_internal,
+            "deployment": result}
+
+
+def host_monitoring_ports_ready():
+    for service, target_port in (("prometheus", "9090/tcp"), ("grafana", "3000/tcp")):
+        ids = compose_container_ids(service)
+        if len(ids) != 1:
+            return False
+        record = json.loads(run(["docker", "inspect", ids[0]], check=True).stdout)[0]
+        bindings = (record.get("NetworkSettings", {}).get("Ports") or {}).get(target_port) or []
+        expected_host_port = target_port.split("/", 1)[0]
+        if not any(item.get("HostIp") == "127.0.0.1" and item.get("HostPort") == expected_host_port
+                   for item in bindings):
+            return False
+    return True
+
+
 def service_status():
     result = compose("ps", "--format", "json")
     if result.returncode:
@@ -882,7 +1034,7 @@ def acceptance():
     evidence["targets"] = jobs
     expected_jobs = ["host", "cadvisor", "docker-containers", "prometheus", "mediamtx"]
     if application_scraping_enabled():
-        expected_jobs.extend(("stream-service", "video-ingest-agent"))
+        expected_jobs.extend(("stream-service", "camera-gateway", "video-ingest-agent"))
     evidence["checks"]["scrape_targets"] = "PASS" if all(jobs.get(job) == "up" for job in expected_jobs) else "FAIL"
     evidence["application_scraping"] = application_result if "application_result" in locals() else {
         "status": "ENABLED" if application_scraping_enabled() else "DISABLED"}
@@ -978,8 +1130,8 @@ def acceptance():
     if api_network.returncode == 0:
         network_json = json.loads(api_network.stdout)
         internal_api_network = len(network_json) == 1 and network_json[0].get("Internal") is True
-        connected_ids = set((network_json[0].get("Containers") or {}).keys()) if network_json else set()
-        allowed_ids = {item.get("Id") for item in proxy_records + filter_records}
+        connected_ids = network_container_ids(network_json[0]) if network_json else set()
+        allowed_ids = {item.get("Id", "")[:12] for item in proxy_records + filter_records}
         internal_api_network = internal_api_network and connected_ids == allowed_ids
     filter_secure = (len(filter_records) == 1 and request_filter.get("HostConfig", {}).get("Privileged") is False
                      and request_filter.get("HostConfig", {}).get("ReadonlyRootfs") is True
@@ -989,8 +1141,8 @@ def acceptance():
     collector_isolated = False
     if collector_network.returncode == 0:
         collector_json = json.loads(collector_network.stdout)
-        collector_ids = set((collector_json[0].get("Containers") or {}).keys()) if collector_json else set()
-        expected_collector_ids = {item.get("Id") for item in filter_records + exporter_records}
+        collector_ids = network_container_ids(collector_json[0]) if collector_json else set()
+        expected_collector_ids = {item.get("Id", "")[:12] for item in filter_records + exporter_records}
         collector_isolated = (len(collector_json) == 1 and collector_json[0].get("Internal") is True
                               and collector_ids == expected_collector_ids)
     no_api_host_publishing = all(not any(bindings for bindings in
@@ -1032,7 +1184,8 @@ def acceptance():
     home_status, home = request_json(GRAFANA_URL + "/api/dashboards/home", ("admin", grafana_password))
     dash = {}
     dashboard_bodies = {}
-    for uid in ("streaming-platform-overview", "streaming-infra", "streaming-containers"):
+    for uid in ("streaming-platform-overview", "streaming-infra", "streaming-containers",
+                "streaming-camera-telemetry"):
         code, body = request_json(GRAFANA_URL + "/api/dashboards/uid/" + uid, ("admin", grafana_password))
         dash[uid] = code == 200 and body.get("dashboard", {}).get("uid") == uid
         if code == 200:
@@ -1218,13 +1371,15 @@ def application_rollback():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preflight", "deploy", "upgrade", "status", "acceptance", "measure", "summarize", "security-rollout", "camera-telemetry-baseline", "camera-telemetry-acceptance", "application-attach", "application-rollback", "stop", "rollback"))
+    parser.add_argument("action", choices=("preflight", "deploy", "upgrade", "status", "acceptance", "measure", "summarize", "security-rollout", "camera-telemetry-baseline", "camera-telemetry-acceptance", "application-attach", "application-rollback", "refresh-baseline", "reconcile-network", "stop", "rollback"))
     args = parser.parse_args()
     try:
         if args.action == "preflight":
             result = preflight()
         elif args.action in {"deploy", "upgrade"}:
             result = deploy()
+        elif args.action == "reconcile-network":
+            result = reconcile_monitoring_network()
         elif args.action == "status":
             result = {"services": service_status(), "application_preservation": baseline_check()}
         elif args.action == "acceptance":
@@ -1239,6 +1394,8 @@ def main():
             result = connect_application_targets()
         elif args.action == "application-rollback":
             result = application_rollback()
+        elif args.action == "refresh-baseline":
+            result = refresh_application_baseline()
         elif args.action == "measure":
             result = measure()
         elif args.action == "summarize":

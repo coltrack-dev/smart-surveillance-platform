@@ -10,7 +10,8 @@
     monitoring_application_project: phase426b-imac18-2
     monitoring_application_subnet: 10.253.241.0/24
     monitoring_application_network: streaming-monitoring-application-observe
-    monitoring_supported_actions: [preflight, deploy, upgrade, status, acceptance, measure, summarize, security-rollout, camera-telemetry, application-rollback, stop, rollback, runtime-deploy, runtime-rollback]
+    monitoring_network_internal: false
+    monitoring_supported_actions: [preflight, deploy, upgrade, status, acceptance, measure, summarize, security-rollout, camera-telemetry, application-rollback, refresh-baseline, reconcile-network, stop, rollback, runtime-deploy, runtime-rollback]
   tasks:
     - name: Validate requested monitoring action
       ansible.builtin.assert:
@@ -18,7 +19,7 @@
           - monitoring_action in monitoring_supported_actions
 
     - name: Install independent monitoring project files
-      when: monitoring_action in ['preflight', 'deploy', 'upgrade', 'summarize', 'application-rollback']
+      when: monitoring_action in ['preflight', 'deploy', 'upgrade', 'summarize', 'application-rollback', 'reconcile-network']
       block:
         - name: Create protected monitoring directories
           ansible.builtin.file:
@@ -67,6 +68,7 @@
             mode: "0600"
             content: |
               MONITORING_SUBNET=10.253.240.0/24
+              MONITORING_NETWORK_INTERNAL={{ monitoring_network_internal | bool | lower }}
               MONITORING_HOST_BRIDGE_IP=10.253.240.1
               MONITORING_PROMETHEUS_PORT=9090
               MONITORING_GRAFANA_PORT=3000
@@ -229,14 +231,21 @@
       register: monitoring_security_rollout
       when: monitoring_action == 'security-rollout'
 
-    - name: Install the camera telemetry acceptance helper only
+    - name: Install the monitoring helper for read-only standalone acceptance actions
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/../../scripts/streaming-monitoring.py"
         dest: "{{ monitoring_root }}/streaming-monitoring.py"
         owner: root
         group: root
         mode: "0750"
-      when: monitoring_action == 'camera-telemetry'
+      when: monitoring_action in ['acceptance', 'camera-telemetry', 'refresh-baseline']
+
+    - name: Capture a fresh stable application baseline after an independently completed release
+      ansible.builtin.command:
+        argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", refresh-baseline]
+      register: monitoring_baseline_refresh
+      changed_when: true
+      when: monitoring_action == 'refresh-baseline'
 
     - name: Capture application and active video baseline before dashboard install
       ansible.builtin.command:
@@ -263,9 +272,9 @@
 
     - name: Deploy or upgrade only the monitoring project services
       ansible.builtin.command:
-        argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", "{{ monitoring_action }}"]
+        argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", "{{ 'reconcile-network' if monitoring_action == 'reconcile-network' else monitoring_action }}"]
       register: monitoring_deploy
-      when: monitoring_action in ['deploy', 'upgrade']
+      when: monitoring_action in ['deploy', 'upgrade', 'reconcile-network']
 
     - name: Replace the active config with the reviewed baseline during application scrape rollback
       ansible.builtin.copy:
@@ -294,14 +303,14 @@
         argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", acceptance]
       register: monitoring_acceptance
       changed_when: false
-      when: monitoring_action in ['deploy', 'upgrade']
+      when: monitoring_action in ['deploy', 'upgrade', 'reconcile-network']
 
     - name: Require functional acceptance to pass before measuring resources
       ansible.builtin.assert:
         that:
           - (monitoring_acceptance.stdout | from_json).overall == 'PASS'
         fail_msg: Functional acceptance failed; the 600-second measurement was not started.
-      when: monitoring_action in ['deploy', 'upgrade']
+      when: monitoring_action in ['deploy', 'upgrade', 'reconcile-network']
 
     - name: Measure monitoring resources for at least ten minutes
       ansible.builtin.command:

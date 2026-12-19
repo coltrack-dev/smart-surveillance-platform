@@ -178,7 +178,11 @@ services:
       start_period: 15s
     restart: unless-stopped
     logging: *rotating_logs
-    networks: [monitoring, docker-collector]
+    networks:
+      monitoring:
+        aliases: [docker-container-exporter]
+      docker-collector:
+        aliases: [docker-container-exporter]
     depends_on:
       docker-api-filter:
         condition: service_healthy
@@ -239,7 +243,8 @@ services:
     restart: unless-stopped
     logging: *rotating_logs
     networks:
-      - monitoring
+      monitoring:
+        aliases: [cadvisor]
 
 secrets:
   prometheus-operator-password:
