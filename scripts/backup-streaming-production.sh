@@ -15,6 +15,8 @@ umask 077
 BACKUP_LOCAL_MODE="${BACKUP_LOCAL_MODE:-false}"
 BACKUP_INGRESS_MODE="${BACKUP_INGRESS_MODE:-single-host}"
 BACKUP_DLT_REPLAY_ENABLED="${BACKUP_DLT_REPLAY_ENABLED:-true}"
+BACKUP_OFFLINE_IMAGES="${BACKUP_OFFLINE_IMAGES:-false}"
+case "$BACKUP_OFFLINE_IMAGES" in true|false) ;; *) echo "BACKUP_OFFLINE_IMAGES must be true or false" >&2; exit 2 ;; esac
 case "$BACKUP_DLT_REPLAY_ENABLED" in true|false) ;; *) echo "BACKUP_DLT_REPLAY_ENABLED must be true or false" >&2; exit 2 ;; esac
 case "$BACKUP_LOCAL_MODE" in
   true) ;;
@@ -49,10 +51,14 @@ test -f "$repo_root/scripts/validate-streaming-production-secrets.py" || {
   echo "backup repository root is unavailable" >&2
   exit 1
 }
-if [[ "$BACKUP_LOCAL_MODE" == true ]]; then
+if [[ "$BACKUP_LOCAL_MODE" == true || "$BACKUP_OFFLINE_IMAGES" == true ]]; then
   "$repo_root/scripts/validate-streaming-production-secrets.py" "$BACKUP_ENV_FILE" --local-images
 else
   "$repo_root/scripts/validate-streaming-production-secrets.py" "$BACKUP_ENV_FILE"
+fi
+if [[ "$BACKUP_OFFLINE_IMAGES" == true && "$BACKUP_LOCAL_MODE" != true ]]; then
+  : "${BACKUP_BASELINE_RELEASE_MANIFEST:?Set verified baseline release manifest}"
+  : "${BACKUP_BASELINE_IMAGES_ENV:?Set verified baseline image mapping}"
 fi
 
 require_private_file() {
@@ -91,6 +97,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 compose=(docker compose "$@")
+if [[ "$BACKUP_OFFLINE_IMAGES" == true && "$BACKUP_LOCAL_MODE" != true ]]; then
+  "${compose[@]}" config --format json > "$stage/effective-compose.json"
+  "$repo_root/scripts/validate-backup-offline-images.py" "$BACKUP_ENV_FILE" "$BACKUP_BASELINE_RELEASE_MANIFEST" "$BACKUP_BASELINE_IMAGES_ENV" "$stage/effective-compose.json" "$stage/image-inventory.json"
+  rm -f "$stage/effective-compose.json"
+fi
 "${compose[@]}" exec -T streaming-postgres pg_dump -U streaming_admin -d streaming -Fc > "$stage/streaming-db.dump"
 "${compose[@]}" exec -T keycloak-postgres pg_dump -U keycloak -d keycloak -Fc > "$stage/keycloak-db.dump"
 
