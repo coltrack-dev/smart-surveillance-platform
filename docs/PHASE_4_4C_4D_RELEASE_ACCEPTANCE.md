@@ -12,7 +12,11 @@ Sanitized machine-readable evidence: `acceptance-evidence/phase44c4d-upgrade-rol
 
 The candidate bundle checksum inventory passed. Read-only identity checks matched all 10 application image IDs and source labels and all 6 third-party image IDs/digests to the candidate manifest. No images were rebuilt.
 
-The candidate is `v3.8.0-local.8` at source `530c6b6023406c0db8a1c7240fc8b58d3546f7e6`, which sorts below the installed baseline `v4.2.6-demo.1`. The release-ordering gate remains unresolved, so this pair is not rollout-ready. The candidate bundle also does not contain `player-build-config.env`; its manifest player-configuration fingerprint differs from the baseline config. Full candidate manifest validation and candidate playback acceptance therefore remain blocked.
+The rejected candidate is `v3.8.0-local.8` at source `530c6b6023406c0db8a1c7240fc8b58d3546f7e6`, which sorts below the installed baseline `v4.2.6-demo.1`. It will not be used for an in-place upgrade. The next candidate version is `v4.4.0-demo.1`: it follows the repository's `vMAJOR.MINOR.PATCH-demo.N` convention and compares higher than the baseline. No release with that version has been built or validated yet.
+
+The old bundle lacks `player-build-config.env`. The baseline config is not a substitute because its values do not match the candidate's recorded fingerprint; that SHA-256 fingerprint cannot recover the original values. No exact candidate URLs were recovered from the existing verified metadata, and none are inferred here. Release tooling now writes the three build inputs (`STREAMING_PUBLIC_API_URL`, `STREAMING_OIDC_ISSUER_URI`, `STREAMING_OIDC_REDIRECT_URI`) to a private `player-build-config.env`, includes it in `SHA256SUMS`, and carries/validates it in offline bundles. The fixed build arguments remain `VITE_AUTH_MODE=oidc`, `VITE_OIDC_CLIENT_ID=streaming-vue`, and `VITE_OIDC_REALM=streaming`.
+
+The `v3.8.0-local.8` bundle passes its checksum and source-bundle verification. The image-aware verifier could not run because those exact Docker tags are absent from this engine; the bundle was not loaded or retagged. Earlier Phase 4.4C.4D evidence records the candidate's 10 application and 6 infrastructure image identity checks. The supported local publisher always builds all 10 first-party images and stamps each with the source revision and release version; the bundle tool only packages the exact manifest tags. The old images therefore cannot be promoted as `v4.4.0-demo.1` without rebuilding. A new candidate artifact is not ready until its configured ten-image build completes and its manifest, bundle, and runtime acceptance pass.
 
 ## Verification record
 
@@ -24,11 +28,21 @@ The candidate is `v3.8.0-local.8` at source `530c6b6023406c0db8a1c7240fc8b58d354
 - **NOT RUN — candidate upgrade, rollback, backup preparation, and reapply:** blocked by unresolved release ordering and the missing candidate player build configuration artifact. No upgrade or rollback was started.
 - **NOT RUN — full regression, broad integration, and load/stress testing.**
 
-The four operational changes carried forward from the checkpoint and the focused fixes for retry classification, local forwarded-header smoke, and repository-digest aliases are uncommitted in the dedicated release worktree. The main repository working tree was not used for these changes. No commit or push was made.
+The recovery and release-tooling follow-up is recorded below. All changes remain in the dedicated release worktree; the main repository working tree was not used.
+
+## Phase 4.4C.4D.1 — release preparation follow-up
+
+`v4.4.0-demo.1` is the selected version for the next release artifact, not a claim that the artifact exists. The publisher stamps the version/source into ten first-party image tags and OCI labels, so existing `v3.8.0-local.8` images cannot be reused through the supported release tooling. A sequential rebuild is required for release integrity. It was not started because the source and output must first be committed/clean and the image build is resource-intensive; this work stops before any upgrade rehearsal.
+
+The release build now emits a checksummed player build config with the three exact URL inputs used for the manifest fingerprint. The offline bundle helper preserves it and checks that it matches the manifest, while legacy bundles without the file remain readable. Build configuration values for a new candidate still must come from the approved release environment; this work does not supply or invent them.
+
+The old bundle passed checksum and Git source-bundle verification. Image-aware verification was attempted but could not inspect the candidate because its tags are not loaded in the current Docker engine. No image archive was loaded, no existing tag was changed, and no Docker resource was removed. Earlier acceptance evidence retains the full old candidate image identity result.
+
+Focused current tests and final elapsed times are recorded in `docs/TEST_INVENTORY.md`. The upgrade and rollback rehearsal, backup preparation, and reapply remain NOT RUN. New-release image build and runtime validation also remain NOT RUN.
 
 ## Alternative strategy: clean installation plus controlled data migration
 
-The rejected `v3.8.0-local.8` candidate will not be attempted as an in-place upgrade. Its semantic version is lower than the recovered `v4.2.6-demo.1` baseline and its bundle lacks `player-build-config.env`; release ordering and artifact completeness remain unresolved.
+The rejected `v3.8.0-local.8` candidate will not be attempted as an in-place upgrade. A future `v4.4.0-demo.1` candidate must be built and independently validated before the clean-install migration strategy or upgrade path can be rehearsed.
 
 The preferred architectural alternative is a separately qualified target release in a dedicated Docker Compose project, with new application and Keycloak PostgreSQL resources, an empty Kafka journal and new consumer offsets, and isolated MediaMTX, Agent, HLS, Redis, network and monitoring state. Import only validated authoritative application and identity data through a versioned application-level migration contract; carry encryption keys under protected custody or explicitly decrypt/re-encrypt. Preserve recording object bytes and catalog if Recording is enabled. Keep the known-good baseline, volumes, broker and secrets untouched until cutover and consistency sign-off.
 
