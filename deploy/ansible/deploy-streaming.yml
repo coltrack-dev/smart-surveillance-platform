@@ -177,6 +177,8 @@
       changed_when: false
       failed_when: false
       when: streaming_current_status_stat.stat.exists and streaming_noop_files is defined and streaming_noop_files.results | length == 2 and
+            streaming_current_release_record.releaseVersion | default('') == streaming_release_manifest.releaseVersion and
+            streaming_current_release_record.sourceRevision | default('') == streaming_release_manifest.sourceRevision and
             streaming_noop_files.results | selectattr('stat.exists', 'equalto', true) | list | length == 2
       no_log: true
 
@@ -193,6 +195,8 @@
       changed_when: false
       failed_when: false
       when: streaming_current_status_stat.stat.exists and streaming_noop_files is defined and streaming_noop_files.results | length == 2 and
+            streaming_current_release_record.releaseVersion | default('') == streaming_release_manifest.releaseVersion and
+            streaming_current_release_record.sourceRevision | default('') == streaming_release_manifest.sourceRevision and
             streaming_noop_files.results | selectattr('stat.exists', 'equalto', true) | list | length == 2
       no_log: true
 
@@ -212,6 +216,8 @@
       changed_when: false
       failed_when: false
       when: streaming_current_status_stat.stat.exists and streaming_noop_files is defined and streaming_noop_files.results | length == 2 and
+            streaming_current_release_record.releaseVersion | default('') == streaming_release_manifest.releaseVersion and
+            streaming_current_release_record.sourceRevision | default('') == streaming_release_manifest.sourceRevision and
             streaming_noop_files.results | selectattr('stat.exists', 'equalto', true) | list | length == 2
       no_log: true
 
@@ -232,6 +238,8 @@
       changed_when: false
       failed_when: false
       when: streaming_current_status_stat.stat.exists and streaming_noop_files is defined and streaming_noop_files.results | length == 2 and
+            streaming_current_release_record.releaseVersion | default('') == streaming_release_manifest.releaseVersion and
+            streaming_current_release_record.sourceRevision | default('') == streaming_release_manifest.sourceRevision and
             streaming_noop_files.results | selectattr('stat.exists', 'equalto', true) | list | length == 2
       no_log: true
 
@@ -244,7 +252,7 @@
           rollback: "{{ streaming_rollback_mode | bool }}"
           recover: "{{ streaming_recover_interrupted | bool }}"
           targetManifestSha256: "{{ lookup('ansible.builtin.file', streaming_release_manifest_local) | hash('sha256') }}"
-          installedManifestSha256: "{{ streaming_noop_files.results[0].stat.checksum if streaming_current_status_stat.stat.exists and streaming_noop_files is defined and streaming_noop_files.results | length == 2 and streaming_noop_files.results[0].stat.exists else '' }}"
+          installedManifestSha256: "{{ streaming_noop_files.results[0].stat.checksum if streaming_current_status_stat.stat.exists and streaming_current_release_record.releaseVersion | default('') == streaming_release_manifest.releaseVersion and streaming_current_release_record.sourceRevision | default('') == streaming_release_manifest.sourceRevision and streaming_noop_files is defined and streaming_noop_files.results | length == 2 and streaming_noop_files.results[0].stat.exists | default(false) else '' }}"
           manifestArtifactsVerified: "{{ streaming_noop_manifest_validation is defined and (streaming_noop_manifest_validation.rc | default(1) | int) == 0 }}"
           configurationFingerprint: "{{ (streaming_noop_configuration_fingerprint.stdout | from_json).sha256 if streaming_noop_configuration_fingerprint is defined and (streaming_noop_configuration_fingerprint.rc | default(1) | int) == 0 else '' }}"
           runtimeContainerInspection: "{{ streaming_noop_runtime_inspection.stdout | default('') }}"
@@ -722,7 +730,7 @@
           environment: "{{ streaming_backup_extra_environment | combine({'BACKUP_ENV_FILE': streaming_previous_env, 'BACKUP_DESTINATION': streaming_backup_destination, 'BACKUP_GPG_RECIPIENT': streaming_backup_gpg_recipient, 'STREAMING_BACKUP_REPO_ROOT': (streaming_previous_source if streaming_local_release | bool and streaming_rollback_mode | bool else streaming_release_source)}) | combine({'BACKUP_LOCAL_MODE': 'true'} if streaming_local_release | bool else {}) }}"
           when: streaming_operation_classification.backupRequired | bool
           no_log: true
-          become: "{{ not (streaming_local_release | bool and streaming_remote_local_release | bool) }}"
+          become: "{{ not (streaming_local_release | bool) or (streaming_remote_local_release | bool) }}"
 
     - name: Require an explicit resume for existing containers without a successful status record
       ansible.builtin.assert:

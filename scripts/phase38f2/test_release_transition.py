@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -105,6 +106,36 @@ class ReleaseTransitionTest(unittest.TestCase):
             return CompletedProcess(args[0], 0, json.dumps({"Id": "sha256:" + "b" * 64}), "")
         with self.assertRaisesRegex(ValueError, "missing or mismatched: gateway-agent"):
             transition.inspect_local_images(manifest, "gateway-agent", runner)
+
+    def test_release_artifact_checksums_accept_player_build_config(self):
+        release = self.root / "release"
+        release.mkdir()
+        artifacts = {
+            "release-manifest.json": json.dumps({
+                "releaseVersion": "v4.4.0-demo.1",
+                "sourceRevision": "c" * 40,
+                "databaseMigrationInventorySha256": self.old_hash,
+                "images": [{"name": "camera", "tag": "camera:v4.4.0-demo.1",
+                            "imageId": "sha256:" + "a" * 64}],
+                "thirdPartyImages": [],
+            }),
+            "streaming-local-images.env": "STREAMING_CAMERA_IMAGE=camera:v4.4.0-demo.1\n",
+            "player-build-config.env": "STREAMING_PUBLIC_API_URL=https://example.invalid/api\n",
+        }
+        for name, content in artifacts.items():
+            (release / name).write_text(content, encoding="utf-8")
+        sums = "".join(
+            f"{hashlib.sha256(content.encode('utf-8')).hexdigest()}  {name}\n"
+            for name, content in artifacts.items()
+        )
+        (release / "SHA256SUMS").write_text(sums, encoding="utf-8")
+
+        result = transition.verify_release_artifacts(release / "release-manifest.json")
+        self.assertEqual("v4.4.0-demo.1", result["releaseVersion"])
+
+        (release / "player-build-config.env").write_text("tampered\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "checksum mismatch: player-build-config.env"):
+            transition.verify_release_artifacts(release / "release-manifest.json")
 
     def test_changed_gateway_agent_pair_requires_contract(self):
         with self.assertRaisesRegex(ValueError, "accepted exact-pair"):

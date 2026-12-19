@@ -1,0 +1,101 @@
+{
+  "acceptance": "phase44c4d-vmware-upgrade-prestate",
+  "broadcast": {
+    "authorizedPrivateHls": "PASS",
+    "cameraId": "ae222035-6e15-40f6-a4f0-806052544983",
+    "enabled": true,
+    "id": "cf9bed34-8f1d-4abb-bb53-ae1934e085cc",
+    "playbackVersion": 5,
+    "publicId": "d5790758-f8f9-4c21-9d00-7e43dc33bfe4",
+    "tenantId": "bdfc71ee-e21a-4abb-afee-88ba641f658e"
+  },
+  "camera": {
+    "autoStart": true,
+    "cameraNumber": 1,
+    "encryptedCredentialPresent": true,
+    "encryptedCredentialUsability": "PASS (Agent pipeline RUNNING; source probe H.264; private HLS smoke passed)",
+    "id": "ae222035-6e15-40f6-a4f0-806052544983",
+    "status": "ONLINE",
+    "tenantId": "bdfc71ee-e21a-4abb-afee-88ba641f658e"
+  },
+  "capturedAt": "2026-12-19T07:28:40+00:00",
+  "composeProject": "phase44c4d-upg2-20261219",
+  "database": {
+    "appliedSuccessfulVersions": {
+      "camera": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6"
+      ],
+      "identity": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6"
+      ],
+      "stream": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6"
+      ]
+    },
+    "migrationInventorySha256": "80564fe712f266f30f622d56804aa59911de024212293441472cad65b2692680"
+  },
+  "keycloak": {
+    "database": "keycloak",
+    "realm": "streaming",
+    "subject": "6481fb37-75ef-4246-919f-cc20263b0568",
+    "tokenClient": "streaming-vue",
+    "tokenIssuer": "http://127.0.0.1:38281/realms/streaming"
+  },
+  "pendingJournal": false,
+  "persistentVolumes": [
+    "phase44c4d-upg2-20261219_streaming-db-data",
+    "phase44c4d-upg2-20261219_streaming-hls-data",
+    "phase44c4d-upg2-20261219_streaming-kafka-data",
+    "phase44c4d-upg2-20261219_streaming-keycloak-db-data"
+  ],
+  "publicPlayerBuildEndpointsChanged": false,
+  "release": {
+    "knownGood": true,
+    "manifestSha256": "31464478cf719bbaff209569b73fc16384739ee8f6682daf5b8fa975679213a3",
+    "playbackSmoke": "PASS",
+    "sourceRevision": "3d307707b4165a5862102e20f9b8ae35e503f990",
+    "version": "v4.2.6-demo.1"
+  },
+  "roles": [
+    "ADMIN",
+    "OPERATOR",
+    "OWNER",
+    "VIEWER"
+  ],
+  "secretsPrinted": false,
+  "tenant": {
+    "id": "bdfc71ee-e21a-4abb-afee-88ba641f658e",
+    "slug": "vmware-upgrade-20261219",
+    "status": "ACTIVE"
+  },
+  "user": {
+    "authentication": "PASS",
+    "enabled": true,
+    "id": "ae355062-6443-4759-85c2-68886929e4f1",
+    "membership": {
+      "role": "OWNER",
+      "status": "ACTIVE",
+      "tenantId": "bdfc71ee-e21a-4abb-afee-88ba641f658e"
+    },
+    "oidcIssuer": "http://127.0.0.1:38281/realms/streaming",
+    "oidcSubject": "6481fb37-75ef-4246-919f-cc20263b0568",
+    "username": "vmware-upgrade-viewer"
+  }
+}

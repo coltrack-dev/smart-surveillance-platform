@@ -102,6 +102,8 @@ def verify_release_artifacts(manifest_path: Path) -> dict[str, Any]:
     for name in ("streaming-local-images.env", "streaming-production-images.env"):
         if (directory / name).is_file():
             required.add(name)
+    if (directory / "player-build-config.env").is_file():
+        required.add("player-build-config.env")
     if set(rows) != required:
         raise ValueError("release SHA256SUMS inventory does not match release metadata")
     for name, digest in rows.items():

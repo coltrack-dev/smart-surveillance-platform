@@ -1,0 +1,61 @@
+{
+  "acceptance": "phase44c4d-baseline-recovery",
+  "date": "2026-12-19",
+  "composeProject": "phase44c4d-upg2-20261219",
+  "baseline": {
+    "releaseVersion": "v4.2.6-demo.1",
+    "sourceRevision": "3d307707b4165a5862102e20f9b8ae35e503f990",
+    "manifestSha256": "31464478cf719bbaff209569b73fc16384739ee8f6682daf5b8fa975679213a3",
+    "knownGood": true,
+    "playbackSmoke": "PASS",
+    "databaseMigrationState": "verified",
+    "pendingJournalPresent": false
+  },
+  "runtime": {
+    "ansibleRecap": {
+      "ok": 88,
+      "changed": 4,
+      "failed": 0,
+      "skipped": 44
+    },
+    "requiredReadinessGates": "PASS",
+    "composeMissingServices": 0,
+    "syntheticRtspSource": {
+      "read": "PASS",
+      "codec": "h264"
+    },
+    "privatePlaybackSmoke": {
+      "viewers": 1,
+      "requests": 13,
+      "admissionAndRenewalRequests": 3,
+      "playlistRequests": 6,
+      "segmentRequests": 3,
+      "sessionReleaseRequests": 1,
+      "failures": 0,
+      "bytesReceived": 2388768
+    }
+  },
+  "candidate": {
+    "releaseVersion": "v3.8.0-local.8",
+    "sourceRevision": "530c6b6023406c0db8a1c7240fc8b58d3546f7e6",
+    "manifestSha256": "907c67a744858462e4437f259f1b35d18c6d242d25365bbf7010e2c61c51e968",
+    "bundleChecksumInventory": "PASS",
+    "applicationImageIdentities": {
+      "checked": 10,
+      "failures": 0
+    },
+    "thirdPartyImageIdentities": {
+      "checked": 6,
+      "failures": 0
+    },
+    "playerBuildConfigArtifact": "MISSING",
+    "playerBuildConfigMatchesBaseline": false,
+    "releaseOrdering": "BLOCKED: candidate version is lower than baseline"
+  },
+  "transition": {
+    "upgrade": "NOT RUN",
+    "rollback": "NOT RUN",
+    "reason": "release ordering remains unresolved; candidate player build config artifact is unavailable"
+  },
+  "secretsPrinted": false
+}
