@@ -1,0 +1,20 @@
+{
+  "acceptance": "phase44c4d-vmware-monitoring-oidc-preflight",
+  "status": "BLOCKED",
+  "applicationProject": "phase44c4d-upg2-20261219",
+  "applicationRelease": "v4.4.0-demo.1",
+  "identityProvider": "isolated VMware Keycloak container; realm streaming",
+  "clientId": "streaming-prometheus",
+  "clientRegistration": "MISSING; authorized kcadm query returned an empty result",
+  "clientEnabled": "NOT APPLICABLE",
+  "clientAuthentication": "NOT APPLICABLE",
+  "serviceAccountsEnabled": "NOT APPLICABLE",
+  "rolesAndScopes": "NOT APPLICABLE; no client registration",
+  "registeredSecretMatch": "NOT APPLICABLE; no registered client secret exists",
+  "prometheusTokenEndpoint": "reachable; token endpoint returned invalid_client for both Stream Service and Camera Gateway scrape attempts",
+  "streamServiceAndGatewayScrape": "DOWN pending client registration",
+  "repositoryProvisioning": "No existing repository mechanism provisions streaming-prometheus. The customer environment generator creates a monitoring secret file but only renders the streaming-vue frontend client; docker/keycloak/realm-streaming-dev.json contains no monitoring service client. Application deployment does not add the client.",
+  "changesMade": [],
+  "secretsOrTokensPrinted": false,
+  "productionKeycloakAccessed": false
+}

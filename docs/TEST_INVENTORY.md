@@ -1684,3 +1684,21 @@ The preceding “NOT RUN — combined independent target runtime” records the 
 - **Elapsed:** target Ansible invocation 286 s; exact-journal recovery 241 s; 527 s aggregate Ansible operation time. Service downtime is NOT MEASURED because no continuous outage probe or usable lifecycle event interval was captured.
 - **Evidence:** `acceptance-evidence/phase44c4d-upgrade-rollback-20261219/pre-upgrade-state.json` and `post-upgrade-acceptance.json`; the acceptance report contains interpretation and limitations.
 - **Disposition:** application upgrade/data/playback acceptance PASS; overall Phase 4.4C.4D.2 PARTIAL until independent monitoring gates are accepted.
+
+#### Phase 4.4C.4D.3 — monitoring OAuth preflight (2026-12-19)
+
+- **PASS — isolated Keycloak Admin API inspection:** `streaming-prometheus` query in realm `streaming` returned no client registration. No secret/token was printed; no production Keycloak was accessed.
+- **FAIL / BLOCKED — application OAuth scrapes:** Prometheus lastError was `invalid_client` for Stream Service and Camera Gateway. Without the client, authentication configuration, service-account roles/scopes, token audience and secret matching cannot be validated.
+- **Repository provisioning audit:** no existing repository mechanism provisions the monitoring client. The customer env generator emits a secret file but does not add a Keycloak client; the dev realm fixture and deployment playbook contain no such registration.
+- **NOT RUN:** synchronization/rotation, application scrape recovery, playback metric acceptance, Grafana dashboard acceptance and Prometheus outage test. Client creation is outside scope because it modifies Keycloak clients.
+- **Evidence:** `acceptance-evidence/phase44c4d-upgrade-rollback-20261219/monitoring-oidc-client-check.json`.
+
+#### Phase 4.4C.4D.3 — final VMware monitoring runtime (2026-12-19)
+
+- **PASS — provisioner regression:** `python3 -m unittest scripts.tests.test_provision_streaming_prometheus_client` (2 focused tests, 0.000 s reported by unittest). Covers confidential client-credentials settings, disabled unused flows, required audience scope and audience value.
+- **PASS — isolated Keycloak:** idempotent provisioner created the missing `streaming-prometheus` client using the existing dedicated monitoring secret, then a repeated invocation validated it without modification. Client-credentials token acquisition and `streaming-api` audience passed. Service account had no admin/client roles. Unauthenticated metrics requests were rejected; a protected business API returned 404 without tenant membership.
+- **PASS — scrape/runtime:** Stream Service and Camera Gateway recovered to UP; Agent, PostgreSQL, Keycloak PostgreSQL, Kafka, Redis, MediaMTX, host and cAdvisor targets UP. FFmpeg CPU/RSS, positive per-path MediaMTX traffic, container and host metrics, playback served bytes and session gauges had samples.
+- **PASS — Grafana and playback:** datasource health OK; four provisioned dashboards found. Authorized PRIVATE HLS playlist and segment passed with Prometheus running and during Prometheus-only outage; Prometheus returned healthy and Stream Service/Agent targets recovered.
+- **PASS — preservation:** 15 application container IDs were unchanged; no application container restarted. No upgrade, image build, volume removal or production access occurred.
+- **DEFERRED:** Alertmanager intentionally stopped. Edge-delivery host collector is not installed in the isolated local VMware topology; no collector work was included.
+- **Evidence:** `acceptance-evidence/phase44c4d-upgrade-rollback-20261219/monitoring-runtime-acceptance.json`.
