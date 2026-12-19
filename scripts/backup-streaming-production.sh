@@ -14,6 +14,8 @@ umask 077
 }
 BACKUP_LOCAL_MODE="${BACKUP_LOCAL_MODE:-false}"
 BACKUP_INGRESS_MODE="${BACKUP_INGRESS_MODE:-single-host}"
+BACKUP_DLT_REPLAY_ENABLED="${BACKUP_DLT_REPLAY_ENABLED:-true}"
+case "$BACKUP_DLT_REPLAY_ENABLED" in true|false) ;; *) echo "BACKUP_DLT_REPLAY_ENABLED must be true or false" >&2; exit 2 ;; esac
 case "$BACKUP_LOCAL_MODE" in
   true) ;;
   false)
@@ -29,8 +31,10 @@ case "$BACKUP_LOCAL_MODE" in
         ;;
       *) echo "BACKUP_INGRESS_MODE must be single-host or customer-ingress" >&2; exit 2 ;;
     esac
-    : "${STREAMING_DLT_AUDIT_FILE:?Set the protected DLT replay audit journal path}"
-    : "${STREAMING_DLT_OPERATORS_FILE:?Set the protected DLT replay operator allowlist path}"
+    if [[ "$BACKUP_DLT_REPLAY_ENABLED" == true ]]; then
+      : "${STREAMING_DLT_AUDIT_FILE:?Set the protected DLT replay audit journal path}"
+      : "${STREAMING_DLT_OPERATORS_FILE:?Set the protected DLT replay operator allowlist path}"
+    fi
     ;;
   *) echo "BACKUP_LOCAL_MODE must be true or false" >&2; exit 2 ;;
 esac
@@ -152,7 +156,7 @@ fi
 if [[ "$realm_import_available" == true ]]; then
   require_private_file "$KEYCLOAK_REALM_IMPORT_FILE" "Keycloak realm import"
 fi
-if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
+if [[ "$BACKUP_LOCAL_MODE" != true && "$BACKUP_DLT_REPLAY_ENABLED" == true ]]; then
   require_private_file "$STREAMING_DLT_AUDIT_FILE" "DLT replay audit journal"
   require_private_file "$STREAMING_DLT_OPERATORS_FILE" "DLT replay operator allowlist"
 else
@@ -209,8 +213,12 @@ if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
     cp "$CUSTOMER_INGRESS_TLS_DIRECTORY/browser.crt" "$stage/customer-ingress/tls/browser.crt"
     cp "$CUSTOMER_INGRESS_TLS_DIRECTORY/browser.key" "$stage/customer-ingress/tls/browser.key"
   fi
-  cp "$STREAMING_DLT_AUDIT_FILE" "$stage/dlt-replay-audit.jsonl"
-  cp "$STREAMING_DLT_OPERATORS_FILE" "$stage/dlt-replay-operators.txt"
+  if [[ "$BACKUP_DLT_REPLAY_ENABLED" == true ]]; then
+    cp "$STREAMING_DLT_AUDIT_FILE" "$stage/dlt-replay-audit.jsonl"
+    cp "$STREAMING_DLT_OPERATORS_FILE" "$stage/dlt-replay-operators.txt"
+  else
+    printf 'DLT Replay is explicitly disabled for this rollout; audit journal and operator allowlist are absent and were not fabricated. Kafka DLT topics, records, offsets and consumer groups remain in the separately preserved Kafka volume.\n' >> "$stage/README.txt"
+  fi
 elif [[ -n "$local_dlt_audit_file" && -f "$local_dlt_audit_file" ]]; then
   require_private_file "$local_dlt_audit_file" "DLT replay audit journal"
   cp "$local_dlt_audit_file" "$stage/dlt-replay-audit.jsonl"

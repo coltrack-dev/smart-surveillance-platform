@@ -43,6 +43,24 @@ class CustomerIngressBackupContractTest(unittest.TestCase):
         self.assertIn('"$stage/streaming-edge-active.conf"', SCRIPT)
         self.assertIn('"$stage/nginx-tls"', SCRIPT)
 
+    def test_disabled_dlt_does_not_gate_customer_ingress_validation(self):
+        self.assertIn('if [[ "$BACKUP_LOCAL_MODE" != true ]]; then\n  if [[ "$BACKUP_INGRESS_MODE"', SCRIPT)
+        self.assertIn('if [[ "$BACKUP_LOCAL_MODE" != true ]]; then\n  if [[ "$BACKUP_INGRESS_MODE" == single-host ]]', SCRIPT)
+
+    def test_tls_files_are_required_independently_of_dlt_mode(self):
+        self.assertIn('Customer Ingress browser certificate/key is unavailable', SCRIPT)
+        self.assertIn('test -d "$NGINX_TLS_DIRECTORY" && test -f "$NGINX_TLS_DIRECTORY/privatekey.pem"', SCRIPT)
+        self.assertIn('single-host TLS or Nginx config is unavailable', SCRIPT)
+
+    def test_enabled_dlt_requires_both_protected_files(self):
+        self.assertIn('if [[ "$BACKUP_DLT_REPLAY_ENABLED" == true ]]; then\n      : "${STREAMING_DLT_AUDIT_FILE:', SCRIPT)
+        self.assertIn('test -f "$STREAMING_DLT_AUDIT_FILE"', SCRIPT)
+        self.assertIn('test -f "$STREAMING_DLT_OPERATORS_FILE"', SCRIPT)
+
+    def test_disabled_dlt_records_absence_without_fabricating_files(self):
+        self.assertIn('DLT Replay is explicitly disabled for this rollout; audit journal and operator allowlist are absent and were not fabricated.', SCRIPT)
+        self.assertIn('if [[ "$BACKUP_DLT_REPLAY_ENABLED" == true ]]; then\n    cp "$STREAMING_DLT_AUDIT_FILE"', SCRIPT)
+
 
 if __name__ == "__main__":
     unittest.main()
