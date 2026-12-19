@@ -211,7 +211,7 @@ done
 tar -C "$stage" -czf "$archive" .
 gpg --batch --yes --trust-model always --encrypt --recipient "$BACKUP_GPG_RECIPIENT" --output "$encrypted_tmp" "$archive"
 chmod 600 "$encrypted_tmp"
-gpg --batch --list-packets "$encrypted_tmp" >/dev/null 2>&1
+gpg --batch --list-only --list-packets "$encrypted_tmp" >/dev/null 2>&1
 mv -- "$encrypted_tmp" "$final"
 chmod 600 "$final"
 echo "Encrypted backup staged for recipient-side decrypt verification: $final"
