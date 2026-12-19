@@ -8,6 +8,10 @@ umask 077
 : "${STREAMING_AGENT_METRICS_TOKEN_FILE:?Set the protected Agent metrics token file path}"
 : "${STREAMING_MONITORING_OIDC_CLIENT_SECRET_FILE:?Set the protected Prometheus OIDC client secret file path}"
 : "${KEYCLOAK_REALM_IMPORT_FILE:?Set the Keycloak realm import file path}"
+[[ "$BACKUP_GPG_RECIPIENT" =~ ^[A-Fa-f0-9]{40}$ ]] || {
+  echo "BACKUP_GPG_RECIPIENT must be a full 40-character fingerprint" >&2
+  exit 2
+}
 BACKUP_LOCAL_MODE="${BACKUP_LOCAL_MODE:-false}"
 case "$BACKUP_LOCAL_MODE" in
   true) ;;
@@ -205,7 +209,7 @@ for dump in "$stage/streaming-db.dump" "$stage/keycloak-db.dump"; do
   "${compose[@]}" exec -T streaming-postgres pg_restore --list < "$dump" >/dev/null
 done
 tar -C "$stage" -czf "$archive" .
-gpg --batch --yes --encrypt --recipient "$BACKUP_GPG_RECIPIENT" --output "$encrypted_tmp" "$archive"
+gpg --batch --yes --trust-model always --encrypt --recipient "$BACKUP_GPG_RECIPIENT" --output "$encrypted_tmp" "$archive"
 chmod 600 "$encrypted_tmp"
 gpg --batch --list-packets "$encrypted_tmp" >/dev/null 2>&1
 mv -- "$encrypted_tmp" "$final"
