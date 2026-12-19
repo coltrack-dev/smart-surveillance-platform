@@ -55,6 +55,25 @@ class ReleaseTransitionTest(unittest.TestCase):
         result = transition.classify_migrations(self.old_hash, self.old_hash, None, self.current, self.target, True)
         self.assertEqual("no-schema-change", result)
 
+    def test_upgrade_order_requires_higher_semver_and_rejects_the_previous_candidate(self):
+        transition.validate_release_order("v4.2.6-demo.1", "v4.4.0-demo.1", rollback=False)
+        with self.assertRaisesRegex(ValueError, "must be greater"):
+            transition.validate_release_order("v4.2.6-demo.1", "v3.8.0-local.8", rollback=False)
+
+    def test_semver_prerelease_order_uses_numeric_identifiers(self):
+        self.assertGreater(transition.compare_semver("v4.4.0-demo.10", "v4.4.0-demo.2"), 0)
+        self.assertLess(transition.compare_semver("v4.4.0-demo.2", "v4.4.0"), 0)
+        self.assertEqual(0, transition.compare_semver("v4.4.0-demo.1", "v4.4.0-demo.1"))
+
+    def test_rollback_may_target_lower_semver_but_still_uses_rollback_flow(self):
+        transition.validate_release_order("v4.4.0-demo.1", "v4.2.6-demo.1", rollback=True)
+
+    def test_semver_rejects_leading_zero_core_and_numeric_prerelease(self):
+        for value in ("v04.4.0-demo.1", "v4.4.0-demo.01"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "valid SemVer|leading-zero"):
+                    transition.parse_semver(value)
+
     def test_changed_inventory_without_review_fails_closed(self):
         with self.assertRaisesRegex(ValueError, "compatibility review is required"):
             transition.classify_migrations(self.old_hash, self.new_hash, None, self.current, self.target, False)
