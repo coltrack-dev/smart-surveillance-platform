@@ -160,7 +160,7 @@ test -f "$STREAMING_REDIS_ACL_FILE" || { echo "Redis ACL file is unavailable" >&
 test -f "$STREAMING_REDIS_EXPORTER_PASSWORDS_FILE" || { echo "Redis exporter password file is unavailable" >&2; exit 1; }
 local_dlt_audit_file="${STREAMING_DLT_AUDIT_FILE:-}"
 local_dlt_operators_file="${STREAMING_DLT_OPERATORS_FILE:-}"
-if [[ "$BACKUP_LOCAL_MODE" != true ]]; then
+if [[ "$BACKUP_LOCAL_MODE" != true && "$BACKUP_DLT_REPLAY_ENABLED" == true ]]; then
   test -f "$STREAMING_DLT_AUDIT_FILE" || { echo "DLT replay audit journal is unavailable" >&2; exit 1; }
   test -f "$STREAMING_DLT_OPERATORS_FILE" || { echo "DLT replay operator allowlist is unavailable" >&2; exit 1; }
 fi

@@ -1710,3 +1710,9 @@ The preceding “NOT RUN — combined independent target runtime” records the 
 - **NOT RUN — backup, service startup, image transfer, and deployment:** blocked on approved GPG recipient, backup/config prerequisites and operator response. No production containers, volumes, credentials or release artifacts were modified.
 - **PASS — backup helper shell syntax:** `bash -n scripts/backup-streaming-production.sh`; local mode now records a missing Keycloak realm import JSON explicitly while retaining the authoritative Keycloak PostgreSQL dump and cold config archive. Non-local mode still fails closed when the realm import JSON is missing.
 - **PASS — backup helper shell syntax:** `bash -n scripts/backup-streaming-production.sh`; the iMac now validates encrypted packet structure without a private key. Full GPG decrypt and archive integrity verification must run on the protected controller after transfer.
+
+## Phase 4.4 production backup helper correction — 2026-12-19
+
+- **PASS — Customer Ingress and disabled-DLT backup contract:** `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts.tests.test_backup_customer_ingress_contract`; 10 test methods/executions, 0 failures/errors/skips. The regression assertion confirms that disabling DLT replay does not require the absent audit journal and operator allowlist, while Customer Ingress certificate and route checks remain required.
+- **PASS — offline image backup gates:** `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts.tests.test_backup_offline_images`; 4 test methods/executions, 0 failures/errors/skips. Covers manifest/mapping/image identity validation and production TLS/secret gates in offline mode.
+- **Scope:** focused tests only; no full repository regression, Docker services, image builds or production data were used by these tests.

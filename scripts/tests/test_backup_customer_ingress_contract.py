@@ -57,6 +57,14 @@ class CustomerIngressBackupContractTest(unittest.TestCase):
         self.assertIn('test -f "$STREAMING_DLT_AUDIT_FILE"', SCRIPT)
         self.assertIn('test -f "$STREAMING_DLT_OPERATORS_FILE"', SCRIPT)
 
+    def test_disabled_dlt_does_not_require_protected_dlt_files(self):
+        self.assertIn(
+            'if [[ "$BACKUP_LOCAL_MODE" != true && "$BACKUP_DLT_REPLAY_ENABLED" == true ]]; then\n'
+            '  test -f "$STREAMING_DLT_AUDIT_FILE"',
+            SCRIPT,
+        )
+        self.assertIn('test -f "$STREAMING_DLT_OPERATORS_FILE"', SCRIPT)
+
     def test_disabled_dlt_records_absence_without_fabricating_files(self):
         self.assertIn('DLT Replay is explicitly disabled for this rollout; audit journal and operator allowlist are absent and were not fabricated.', SCRIPT)
         self.assertIn('if [[ "$BACKUP_DLT_REPLAY_ENABLED" == true ]]; then\n    cp "$STREAMING_DLT_AUDIT_FILE"', SCRIPT)
