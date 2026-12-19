@@ -170,6 +170,61 @@ class DeploymentOperationTest(unittest.TestCase):
         evidence["pendingJournal"]["sourceRevision"] = "c" * 40
         self.assertEqual("uncertain", operation.classify(evidence)["operation"])
 
+    def test_interrupted_first_install_recovery_does_not_require_prior_backup(self):
+        target = dict(self.target)
+        journal = {
+            **target,
+            "fromRelease": "none",
+            "fromSourceRevision": "none",
+        }
+        decision = operation.classify({
+            "projectPresent": True,
+            "status": None,
+            "target": target,
+            "pending": True,
+            "pendingJournal": journal,
+            "recover": True,
+        })
+        self.assertEqual("interrupted-first-install-recovery", decision["operation"])
+        self.assertFalse(decision["backupRequired"])
+
+    def test_interrupted_first_install_recovery_accepts_partial_target_status(self):
+        target = dict(self.target)
+        journal = {
+            **target,
+            "fromRelease": "none",
+            "fromSourceRevision": "none",
+        }
+        decision = operation.classify({
+            "projectPresent": True,
+            "status": {**target, "knownGood": False, "playbackSmoke": "PENDING"},
+            "target": target,
+            "pending": True,
+            "pendingJournal": journal,
+            "recover": True,
+        })
+        self.assertEqual("interrupted-first-install-recovery", decision["operation"])
+        self.assertFalse(decision["backupRequired"])
+
+    def test_interrupted_first_install_retry_without_known_good_prior_release_does_not_require_backup(self):
+        target = dict(self.target)
+        status = {**target, "knownGood": False, "playbackSmoke": "PENDING"}
+        journal = {
+            **target,
+            "fromRelease": target["releaseVersion"],
+            "fromSourceRevision": target["sourceRevision"],
+        }
+        decision = operation.classify({
+            "projectPresent": True,
+            "status": status,
+            "target": target,
+            "pending": True,
+            "pendingJournal": journal,
+            "recover": True,
+        })
+        self.assertEqual("interrupted-first-install-recovery", decision["operation"])
+        self.assertFalse(decision["backupRequired"])
+
     def test_rollback_always_requires_backup(self):
         self.evidence["rollback"] = True
         decision = operation.classify(self.evidence)

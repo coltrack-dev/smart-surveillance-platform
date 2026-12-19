@@ -85,9 +85,12 @@
           - streaming_release_manifest.releaseVersion is match('^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$')
         fail_msg: "Invalid release manifest."
 
-    - name: Set versioned release paths
+    - name: Set immutable release source path before dependent release paths
       ansible.builtin.set_fact:
         streaming_release_source: "{{ streaming_install_root }}/releases/{{ streaming_release_manifest.sourceRevision }}"
+
+    - name: Set versioned release paths
+      ansible.builtin.set_fact:
         streaming_release_directory: "{{ streaming_install_root }}/release/{{ streaming_release_manifest.releaseVersion }}"
         streaming_merged_env_file: "{{ streaming_install_root }}/release/{{ streaming_release_manifest.releaseVersion }}/streaming-compose.env"
         streaming_current_status_file: "{{ streaming_install_root }}/streaming-release-status.json"
@@ -169,11 +172,11 @@
       ansible.builtin.script:
         cmd: >-
           {{ playbook_dir }}/../../scripts/phase38f2/deployment-operation.py fingerprint
-          {{ [streaming_release_directory + '/release-manifest.json', streaming_secret_env_file, streaming_merged_env_file, streaming_keycloak_realm_import_file] + ([streaming_tls_directory + '/fullchain.pem', streaming_tls_directory + '/privatekey.pem'] if not (streaming_local_release | bool) else []) + ([streaming_release_directory + '/player-build-config.env'] if required_player_build_config_file is defined else []) | join(' ') }}
+          {{ ([streaming_release_directory + '/release-manifest.json', streaming_secret_env_file, streaming_merged_env_file, streaming_keycloak_realm_import_file] + ([streaming_tls_directory + '/fullchain.pem', streaming_tls_directory + '/privatekey.pem'] if not (streaming_local_release | bool) else []) + ([streaming_release_directory + '/player-build-config.env'] if required_player_build_config_file is defined else [])) | join(' ') }}
       register: streaming_noop_configuration_fingerprint
       changed_when: false
       failed_when: false
-      when: streaming_noop_files is defined and streaming_noop_files.results | length == 2 and
+      when: streaming_current_status_stat.stat.exists and streaming_noop_files is defined and streaming_noop_files.results | length == 2 and
             streaming_noop_files.results | selectattr('stat.exists', 'equalto', true) | list | length == 2
       no_log: true
 
@@ -189,7 +192,7 @@
       register: streaming_noop_manifest_validation
       changed_when: false
       failed_when: false
-      when: streaming_noop_files is defined and streaming_noop_files.results | length == 2 and
+      when: streaming_current_status_stat.stat.exists and streaming_noop_files is defined and streaming_noop_files.results | length == 2 and
             streaming_noop_files.results | selectattr('stat.exists', 'equalto', true) | list | length == 2
       no_log: true
 
@@ -208,7 +211,7 @@
       register: streaming_noop_compose_services
       changed_when: false
       failed_when: false
-      when: streaming_noop_files is defined and streaming_noop_files.results | length == 2 and
+      when: streaming_current_status_stat.stat.exists and streaming_noop_files is defined and streaming_noop_files.results | length == 2 and
             streaming_noop_files.results | selectattr('stat.exists', 'equalto', true) | list | length == 2
       no_log: true
 
@@ -228,7 +231,7 @@
       register: streaming_noop_migration_state
       changed_when: false
       failed_when: false
-      when: streaming_noop_files is defined and streaming_noop_files.results | length == 2 and
+      when: streaming_current_status_stat.stat.exists and streaming_noop_files is defined and streaming_noop_files.results | length == 2 and
             streaming_noop_files.results | selectattr('stat.exists', 'equalto', true) | list | length == 2
       no_log: true
 
@@ -236,19 +239,29 @@
       ansible.builtin.set_fact:
         streaming_operation_evidence:
           projectPresent: "{{ streaming_existing_project.stdout_lines | length > 0 }}"
-          status: "{{ streaming_current_release_record }}"
           target: "{{ streaming_release_manifest }}"
           pending: "{{ streaming_pending_status_stat.stat.exists }}"
-          pendingJournal: "{{ (streaming_pending_status_raw.content | b64decode | from_json) if streaming_pending_status_stat.stat.exists else none }}"
           rollback: "{{ streaming_rollback_mode | bool }}"
           recover: "{{ streaming_recover_interrupted | bool }}"
           targetManifestSha256: "{{ lookup('ansible.builtin.file', streaming_release_manifest_local) | hash('sha256') }}"
-          installedManifestSha256: "{{ streaming_noop_files.results[0].stat.checksum if streaming_noop_files is defined and streaming_noop_files.results | length == 2 and streaming_noop_files.results[0].stat.exists else '' }}"
-          manifestArtifactsVerified: "{{ streaming_noop_manifest_validation is defined and streaming_noop_manifest_validation.rc == 0 }}"
-          configurationFingerprint: "{{ (streaming_noop_configuration_fingerprint.stdout | from_json).sha256 if streaming_noop_configuration_fingerprint is defined and streaming_noop_configuration_fingerprint.rc == 0 else '' }}"
+          installedManifestSha256: "{{ streaming_noop_files.results[0].stat.checksum if streaming_current_status_stat.stat.exists and streaming_noop_files is defined and streaming_noop_files.results | length == 2 and streaming_noop_files.results[0].stat.exists else '' }}"
+          manifestArtifactsVerified: "{{ streaming_noop_manifest_validation is defined and (streaming_noop_manifest_validation.rc | default(1) | int) == 0 }}"
+          configurationFingerprint: "{{ (streaming_noop_configuration_fingerprint.stdout | from_json).sha256 if streaming_noop_configuration_fingerprint is defined and (streaming_noop_configuration_fingerprint.rc | default(1) | int) == 0 else '' }}"
           runtimeContainerInspection: "{{ streaming_noop_runtime_inspection.stdout | default('') }}"
           targetComposeHashesRaw: "{{ streaming_noop_compose_hashes.results | default([]) | map(attribute='stdout') | join('\n') }}"
-          databaseMigrationStateSnapshot: "{{ streaming_noop_migration_state.stdout | from_json if streaming_noop_migration_state is defined and streaming_noop_migration_state.rc == 0 else none }}"
+          databaseMigrationStateSnapshot: "{{ streaming_noop_migration_state.stdout | from_json if streaming_noop_migration_state is defined and (streaming_noop_migration_state.rc | default(1) | int) == 0 else none }}"
+      no_log: true
+
+    - name: Attach active status to operation evidence when present
+      ansible.builtin.set_fact:
+        streaming_operation_evidence: "{{ streaming_operation_evidence | combine({'status': streaming_current_release_record}) }}"
+      when: streaming_current_status_stat.stat.exists
+      no_log: true
+
+    - name: Attach pending journal to operation evidence when present
+      ansible.builtin.set_fact:
+        streaming_operation_evidence: "{{ streaming_operation_evidence | combine({'pendingJournal': streaming_pending_status_raw.content | b64decode | from_json}) }}"
+      when: streaming_pending_status_stat.stat.exists
       no_log: true
 
     - name: Classify deployment operation before protected-state changes
@@ -1090,7 +1103,7 @@
 
     - name: Verify authorized PRIVATE HLS playback through the configured TLS edge
       ansible.builtin.command:
-        argv: "{{ ['python3', streaming_smoke_script, '--base-url', streaming_smoke_api_url, '--public-id', required_playback_smoke_broadcast_id, '--viewers', '1', '--duration', '5', '--renew-interval', '2', '--oidc-token-file', streaming_smoke_token_file, '--oidc-token-url', streaming_smoke_oidc_token_url, '--oidc-host-header', streaming_smoke_oidc_host, '--tenant-id', required_playback_smoke_tenant_id, '--host-header', streaming_smoke_api_host] + (['--ca-file', required_playback_smoke_ca_file] if required_playback_smoke_ca_file is defined else []) + (['--connect-address', required_playback_smoke_connect_address] if required_playback_smoke_connect_address is defined else []) }}"
+        argv: "{{ ['python3', streaming_smoke_script, '--base-url', streaming_smoke_api_url, '--public-id', required_playback_smoke_broadcast_id, '--viewers', '1', '--duration', '5', '--renew-interval', '2', '--oidc-token-file', streaming_smoke_token_file, '--oidc-token-url', streaming_smoke_oidc_token_url, '--oidc-host-header', streaming_smoke_oidc_host, '--tenant-id', required_playback_smoke_tenant_id, '--host-header', streaming_smoke_api_host] + (['--ca-file', required_playback_smoke_ca_file] if required_playback_smoke_ca_file is defined else []) + (['--connect-address', required_playback_smoke_connect_address] if required_playback_smoke_connect_address is defined else []) + (['--forwarded-for', required_playback_smoke_forwarded_for] if required_playback_smoke_forwarded_for is defined else []) }}"
       register: streaming_playback_smoke
       changed_when: false
       no_log: true
@@ -1120,7 +1133,7 @@
       ansible.builtin.script:
         cmd: >-
           {{ playbook_dir }}/../../scripts/phase38f2/deployment-operation.py fingerprint
-          {{ [streaming_release_directory + '/release-manifest.json', streaming_secret_env_file, streaming_merged_env_file, streaming_keycloak_realm_import_file] + ([streaming_tls_directory + '/fullchain.pem', streaming_tls_directory + '/privatekey.pem'] if not (streaming_local_release | bool) else []) + ([streaming_release_directory + '/player-build-config.env'] if required_player_build_config_file is defined else []) | join(' ') }}
+          {{ ([streaming_release_directory + '/release-manifest.json', streaming_secret_env_file, streaming_merged_env_file, streaming_keycloak_realm_import_file] + ([streaming_tls_directory + '/fullchain.pem', streaming_tls_directory + '/privatekey.pem'] if not (streaming_local_release | bool) else []) + ([streaming_release_directory + '/player-build-config.env'] if required_player_build_config_file is defined else [])) | join(' ') }}
       register: streaming_deployment_configuration_fingerprint
       changed_when: false
       no_log: true
