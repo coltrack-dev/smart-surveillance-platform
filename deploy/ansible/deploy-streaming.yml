@@ -769,6 +769,108 @@
       when: streaming_local_release | bool and not streaming_remote_local_release | bool
       no_log: true
 
+    - name: Inspect the ACL file actually mounted by the existing Redis container
+      ansible.builtin.command:
+        argv:
+          - docker
+          - inspect
+          - --format
+          - "{{ '{{range .Mounts}}{{if eq .Destination \"/run/secrets/streaming-redis-acl-file\"}}{{.Source}}{{end}}{{end}}' }}"
+          - "{{ streaming_project_name }}-playback-rate-limiter-1"
+      register: streaming_redis_acl_mount_source
+      changed_when: false
+      failed_when: false
+      when: streaming_current_status_stat.stat.exists
+
+    - name: Require a valid mounted ACL source for an existing Redis container
+      ansible.builtin.assert:
+        that:
+          - streaming_redis_acl_mount_source.rc == 0
+          - streaming_redis_acl_mount_source.stdout | length > 0
+          - streaming_redis_acl_mount_source.stdout | basename == 'redis-users.acl'
+          - streaming_redis_acl_mount_source.stdout is match('^/')
+        fail_msg: "Could not identify the exact ACL file mounted by the existing Redis container."
+      when: streaming_current_status_stat.stat.exists and streaming_redis_acl_mount_source.rc == 0
+
+    - name: Set protected backup path beside the active Redis ACL file
+      ansible.builtin.set_fact:
+        streaming_redis_acl_backup_file: "{{ (streaming_redis_acl_mount_source.stdout if (streaming_current_status_stat.stat.exists and streaming_redis_acl_mount_source.rc == 0) else streaming_config_root + '/redis-users.acl') + '.pre-' + streaming_release_manifest.sourceRevision }}"
+
+    - name: Add only PlaybackDeliveryTracker permissions to the existing Redis app principal
+      ansible.builtin.command:
+        argv: "{{ ['python3', streaming_release_source + '/scripts/generate-streaming-redis-acl.py', '--upgrade-existing', '--backup', streaming_redis_acl_backup_file] + (['--acl-file', streaming_redis_acl_mount_source.stdout] if (streaming_current_status_stat.stat.exists and streaming_redis_acl_mount_source.rc == 0) else []) + [streaming_merged_env_file] }}"
+      register: streaming_redis_acl_upgrade
+      changed_when: "'permissions added' in streaming_redis_acl_upgrade.stdout"
+      when: streaming_current_status_stat.stat.exists
+      no_log: true
+
+    - name: Check active Redis telemetry-read permission without creating a key
+      ansible.builtin.shell: |
+        set -eu
+        app_password=$(sed -n 's/^PLAYBACK_RATE_LIMIT_REDIS_PASSWORD=//p' '{{ streaming_merged_env_file }}')
+        test -n "$app_password"
+        set +e
+        result=$(docker exec -e "REDISCLI_AUTH=$app_password" '{{ streaming_project_name }}-playback-rate-limiter-1' \
+          redis-cli --no-auth-warning --user default --raw HGETALL streaming:playback:telemetry:v1:__phase46a4_acl_probe__ 2>&1)
+        probe_rc=$?
+        set -e
+        if printf '%s' "$result" | grep -q 'NOPERM'; then
+          echo NOPERM
+        elif [ "$probe_rc" -eq 0 ] && [ -z "$result" ]; then
+          echo ALLOWED
+        else
+          echo PROBE_FAILED
+          exit 2
+        fi
+      args:
+        executable: /bin/bash
+      register: streaming_redis_acl_runtime_probe
+      changed_when: false
+      failed_when: false
+      when: streaming_current_status_stat.stat.exists
+      no_log: true
+
+    - name: Require a known active Redis ACL probe result
+      ansible.builtin.assert:
+        that:
+          - streaming_redis_acl_runtime_probe.rc == 0
+          - streaming_redis_acl_runtime_probe.stdout in ['ALLOWED', 'NOPERM']
+        fail_msg: Redis telemetry ACL probe failed for an operational reason other than missing permissions.
+      when: streaming_current_status_stat.stat.exists
+
+    - name: Restart only Redis to load an updated ACL when required
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'compose'] + streaming_compose_prefix + ['restart', 'playback-rate-limiter'] }}"
+      register: streaming_redis_acl_reload
+      changed_when: true
+      when: streaming_current_status_stat.stat.exists and
+            streaming_redis_acl_runtime_probe.stdout == 'NOPERM'
+      no_log: true
+
+    - name: Wait for Redis to become healthy after ACL reload
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, "{{ '{{.State.Health.Status}}' }}", "{{ streaming_project_name }}-playback-rate-limiter-1"]
+      register: streaming_redis_acl_health
+      changed_when: false
+      retries: 30
+      delay: 2
+      until: streaming_redis_acl_health.stdout == 'healthy'
+      when: streaming_redis_acl_reload is defined and streaming_redis_acl_reload.changed
+
+    - name: Verify the loaded Redis ACL grants telemetry reads
+      ansible.builtin.shell: |
+        set -eu
+        app_password=$(sed -n 's/^PLAYBACK_RATE_LIMIT_REDIS_PASSWORD=//p' '{{ streaming_merged_env_file }}')
+        test -n "$app_password"
+        result=$(docker exec -e "REDISCLI_AUTH=$app_password" '{{ streaming_project_name }}-playback-rate-limiter-1' \
+          redis-cli --no-auth-warning --user default --raw HGETALL streaming:playback:telemetry:v1:__phase46a4_acl_probe__ 2>&1)
+        if [ -n "$result" ]; then exit 1; fi
+      args:
+        executable: /bin/bash
+      changed_when: false
+      when: streaming_redis_acl_reload is defined and streaming_redis_acl_reload.changed
+      no_log: true
+
     - name: Start databases, broker, limiter, media and identity dependencies
       ansible.builtin.command:
         argv: "{{ ['python3', streaming_install_root + '/config/phase38f2-safe-compose.py', '--secret-file', streaming_merged_env_file, '--secret-file', streaming_keycloak_realm_import_file, '--secret-file', streaming_smoke_token_file, '--', 'docker', 'compose'] + streaming_compose_prefix + ['up', '-d', '--no-build', '--pull', 'never', 'streaming-postgres', 'keycloak-postgres', 'kafka', 'playback-rate-limiter', 'mediamtx', 'video-ingest-agent', 'keycloak'] }}"

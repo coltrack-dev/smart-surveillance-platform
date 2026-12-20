@@ -1,0 +1,138 @@
+{
+  "phase": "4.6A.4",
+  "observed_at_utc": "2026-12-20T06:52:54Z",
+  "production_target": "iMac18-2, v4.4.0-demo.1",
+  "sanitization": "No ACL password hashes, credentials, Redis values, or customer identifiers are included.",
+  "production_acl_before_change": {
+    "container_acl_mount": "/opt/smart-surveillance/streaming-v4.2.6-demo.1/config/redis-users.acl -> /run/secrets/streaming-redis-acl-file (read-only bind mount)",
+    "redis_startup_uses_aclfile": true,
+    "application_principal": "default",
+    "application_hash_matches_current_password": true,
+    "application_key_patterns": ["~streaming:playback:rate:v1:*"],
+    "application_commands": ["+eval", "+evalsha", "+time", "+hmget", "+hset", "+pexpire", "+ping"],
+    "acl_principal_count": 2,
+    "telemetry_hgetall_probe": "NOPERM",
+    "redis_rdb_enabled": false,
+    "redis_aof_enabled": false
+  },
+  "checked_in_generator_before_change": {
+    "telemetry_key_pattern_already_present": true,
+    "telemetry_commands_already_present": ["+hexists", "+hlen", "+hgetall", "+hdel", "+del"],
+    "ordinary_release_upgrade_invoked_generator": false
+  },
+  "root_cause": "The bootstrap generator writes the protected ACL through write_once, while existing customer environments return early to preserve credentials. The ordinary deploy-streaming release path did not re-run the generator or reconcile an existing ACL artifact. A further production path mismatch was confirmed: the current release env points to a 461-byte protected-config ACL already containing telemetry grants, while the running Redis container mounts the older 391-byte config/redis-users.acl file. Updating the env-referenced ACL alone is ineffective until the container-mounted source is updated and Redis loads it.",
+  "pre_change_acl_backup": {
+    "path": "/opt/smart-surveillance/streaming-v4.2.6-demo.1/config/redis-users.acl.pre-phase46a4-20261220",
+    "owner": "root:root",
+    "mode": "0600",
+    "bytes": 391,
+    "sha256": "84454c9164072746fb137e0b6aab860fc9ce649f82930247f141616025f9689d",
+    "contains_password_hashes": true,
+    "committed": false,
+    "remote_copy_verified": true,
+    "apply_backup_path": "/opt/smart-surveillance/streaming-v4.2.6-demo.1/config/redis-users.acl.pre-apply-20261220",
+    "apply_backup_owner": "root:root",
+    "apply_backup_mode": "0600",
+    "apply_backup_sha256": "84454c9164072746fb137e0b6aab860fc9ce649f82930247f141616025f9689d"
+  },
+  "prepared_change": {
+    "principal_changed": "default application principal only",
+    "key_pattern_to_add": "~streaming:playback:telemetry:v1:*",
+    "commands_to_add": ["+hexists", "+hlen", "+hgetall", "+hdel", "+del"],
+    "password_hashes_changed": false,
+    "other_principals_or_namespaces_changed": false,
+    "backup_created_before_mutation": true,
+    "existing_acl_inode_preserved_for_bind_mount": true
+  },
+  "prepared_upgrade_flow": {
+    "upgrade_helper": "PASS — focused tests verify hash preservation, exact additional grants, no namespace expansion, container-bound ACL override, in-place inode preservation, protected backup and idempotency.",
+    "deploy_playbook": "Inspects the exact ACL source mounted by an existing Redis container and passes that path to the upgrader before dependency startup; then performs a read-only HGETALL probe, restarts only Redis if NOPERM remains, waits for health, and verifies the permission again.",
+    "persistence": "The persistent host ACL file is mounted read-only and passed to redis-server --aclfile, so its contents are loaded at Redis startup.",
+    "restart_impact": "RDB and AOF are disabled. A Redis restart clears ephemeral in-memory keys (including rate-limit state); it does not remove a volume or run a key deletion command. Application services are not restarted."
+  },
+  "runtime_acl_admin_probe_before_change": {
+    "acl_whoami_as_default": "NOPERM — user default cannot run acl|whoami",
+    "acl_load_as_default": "NOPERM — user default cannot run acl|load",
+    "acl_setuser_as_default": "NOT ATTEMPTED — same ACL admin restriction; would be a mutation if unexpectedly permitted",
+    "conclusion": "The existing application principal cannot reload or change runtime ACL permissions. No authorized administrative Redis principal was found in the current two-principal ACL."
+  },
+  "production_acl_change": {
+    "status": "APPLIED",
+    "operator_authorized_redis_only_restart": true,
+    "container_bound_acl_path": "/opt/smart-surveillance/streaming-v4.2.6-demo.1/config/redis-users.acl",
+    "active_file_sha256": "d15aafa47ed3392ae7facfde85919cff8ff9826281e730426a66af378993a7c4",
+    "active_mode": "0444",
+    "active_inode_before_and_after": 235668755,
+    "backup_created_before_mutation": true,
+    "application_password_hash_unchanged": true,
+    "exact_key_pattern_added": "~streaming:playback:telemetry:v1:*",
+    "exact_commands_added": ["+hexists", "+hlen", "+hgetall", "+hdel", "+del"],
+    "rate_limit_permissions_unchanged": true,
+    "streaming_metrics_principal_unchanged": true,
+    "no_other_key_patterns_or_commands_added": true,
+    "runtime_hgetall_probe_after_restart": "ALLOWED",
+    "redis_state": "healthy",
+    "only_redis_container_restarted": true,
+    "application_containers_restarted": false,
+    "monitoring_containers_restarted": false
+  },
+  "runtime_observation_after_apply": {
+    "grafana_datasource_uid": "prometheus",
+    "manual_browser_acceptance_reported": {
+      "authorized_playback_sessions": 2,
+      "recent_media_delivery_sessions": 1,
+      "playback_telemetry_health": "Healthy"
+    },
+    "expiry_observations": [
+      {
+        "observed_at_utc": "2026-12-20T06:50:41Z",
+        "grafana_proxy_active_delivery_sessions": 1,
+        "grafana_proxy_authorized_sessions": 2,
+        "successful_segment_bytes_per_second_1m": 22134.85,
+        "redis_tracker_hash_length": 1
+      },
+      {
+        "observed_at_utc": "2026-12-20T06:52:02Z",
+        "elapsed_since_start_seconds": 81,
+        "grafana_proxy_active_delivery_sessions": 0,
+        "redis_tracker_hash_length": 0
+      },
+      {
+        "observed_at_utc": "2026-12-20T06:52:54Z",
+        "elapsed_since_start_seconds": 133,
+        "grafana_proxy_active_delivery_sessions": 0,
+        "grafana_proxy_authorized_sessions": 1,
+        "successful_segment_bytes_per_second_1m": 0,
+        "telemetry_failures_increase_5m": 0,
+        "redis_tracker_hash_length": 0
+      }
+    ],
+    "expiry_result": "PASS — the tracked delivery state and Grafana gauge expired by 81 seconds after the start observation and remained zero after 133 seconds, beyond the configured 90-second inactivity TTL plus refresh/scrape allowance.",
+    "additional_restart_during_expiry_check": false,
+    "stream_service_acl_error_log_matches_since_restart": 0,
+    "controlled_authorized_segment_playback": "PASS — reported by manual browser acceptance with two authorized sessions and one active delivery session; Grafana datasource proxy independently observed positive segment byte rate while one delivery session was active.",
+    "delivery_session_expiry": "PASS — active delivery gauge and Redis tracker hash both reached zero after inactivity TTL; no application or monitoring service restart occurred."
+  },
+  "focused_tests": {
+    "scripts.tests.test_generate_streaming_redis_acl": {
+      "status": "PASS",
+      "test_methods": 8,
+      "executed": 8,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "BroadcastPlaybackDeliveryTelemetryTest.playlistPollingDoesNotActivateDeliveryAndSuccessfulSegmentRetriesCountApplicationBytes": {
+      "status": "PASS",
+      "executed": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "report": "stream-service-test-output/xml/TEST-com.coltrack.streamservice.controller.BroadcastPlaybackDeliveryTelemetryTest.xml",
+      "assertion_scope": "A synthetic tracker exception does not fail successful HLS segment playback; playlist polling alone does not activate delivery."
+    },
+    "ansible_playbook_syntax_check": "PASS",
+    "git_diff_check": "PASS"
+  },
+  "runtime_acceptance": "PASS — Redis healthy, ACL telemetry HGETALL allowed, manual browser acceptance confirmed authorized playback and an active delivery session, Grafana datasource proxy observed the gauge and segment traffic, and tracker state expired after inactivity. No restart occurred during the expiry check."
+}
