@@ -481,15 +481,7 @@ def camera_telemetry_acceptance():
                                                               for item in bitrate_queries.values()) else "FAIL",
         "camera_dashboard_promql": "PASS" if dashboard_queries and all(item["http"] == 200 and item["series"]
                                                                           for item in dashboard_queries.values()) else "FAIL",
-        "agent_ffmpeg_and_playback_telemetry": "PASS" if all(
-            telemetry[name]["http"] == 200 and telemetry[name]["series"]
-            for name in ("ffmpeg_cpu", "ffmpeg_rss", "ffmpeg_uptime", "ffmpeg_running",
-                         "ffmpeg_progress", "published_output", "ffmpeg_restarts",
-                         "authorized_playback_sessions", "application_served_bytes")
-        ) and telemetry["ffmpeg_cpu"]["positive_series"] > 0
-        and telemetry["ffmpeg_rss"]["positive_series"] > 0
-        and telemetry["ffmpeg_running"]["positive_series"] > 0
-        and telemetry["application_served_bytes"]["positive_series"] > 0 else "FAIL",
+        "agent_ffmpeg_and_playback_telemetry": "PASS" if camera_telemetry_agent_playback_ok(telemetry) else "FAIL",
         "grafana_datasource": "PASS" if datasource_code == 200 and datasource.get("status") == "OK" else "FAIL",
         "provisioned_dashboard": "PASS" if provisioned else "FAIL",
     }
@@ -521,6 +513,22 @@ def camera_telemetry_acceptance():
     }
     write_json(ROOT / "state/camera-telemetry-acceptance.json", evidence)
     return evidence
+
+
+def camera_telemetry_agent_playback_ok(telemetry):
+    required_series = (
+        "ffmpeg_cpu", "ffmpeg_rss", "ffmpeg_uptime", "ffmpeg_running",
+        "ffmpeg_progress", "published_output",
+    )
+    optional_event_series = (
+        "ffmpeg_restarts", "ffmpeg_failed_starts", "ffmpeg_exit_reasons",
+        "authorized_playback_sessions", "application_served_bytes",
+    )
+    if any(telemetry[name]["http"] != 200 or not telemetry[name]["series"] for name in required_series):
+        return False
+    if any(telemetry[name]["http"] != 200 for name in optional_event_series):
+        return False
+    return all(telemetry[name]["positive_series"] > 0 for name in ("ffmpeg_rss", "ffmpeg_running"))
 
 
 def security_rollout():

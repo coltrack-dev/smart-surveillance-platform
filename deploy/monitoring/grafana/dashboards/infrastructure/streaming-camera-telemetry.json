@@ -477,7 +477,7 @@
       },
       "targets": [
         {
-          "expr": "max by(camera_id) (streaming_playback_authorized_sessions{camera_id=\"${camera_id}\"})",
+          "expr": "max by(camera_id) (streaming_playback_authorized_sessions{camera_id=~\"${camera_id}\"})",
           "legendFormat": "Authorized sessions",
           "refId": "A",
           "instant": true
@@ -524,7 +524,7 @@
       },
       "targets": [
         {
-          "expr": "max by(camera_id) (streaming_playback_active_delivery_sessions{camera_id=\"${camera_id}\"})",
+          "expr": "max by(camera_id) (streaming_playback_active_delivery_sessions{camera_id=~\"${camera_id}\"})",
           "legendFormat": "Recent segment sessions",
           "refId": "A",
           "instant": true
@@ -571,7 +571,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(media_kind) (rate(streaming_playback_application_served_bytes_total{camera_id=\"${camera_id}\"}[$__rate_interval]))",
+          "expr": "sum by(media_kind) (rate(streaming_playback_application_served_bytes_total{camera_id=~\"${camera_id}\"}[$__rate_interval]))",
           "legendFormat": "{{media_kind}} bytes/s (application)",
           "refId": "A"
         }
@@ -624,7 +624,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(media_kind,outcome) (rate(streaming_playback_delivery_requests_total{camera_id=\"${camera_id}\"}[$__rate_interval]))",
+          "expr": "sum by(media_kind,outcome) (rate(streaming_playback_delivery_requests_total{camera_id=~\"${camera_id}\"}[$__rate_interval]))",
           "legendFormat": "{{media_kind}} {{outcome}} req/s",
           "refId": "A"
         }
@@ -677,7 +677,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(media_kind,reason) (rate(streaming_playback_delivery_errors_total{camera_id=\"${camera_id}\"}[$__rate_interval]))",
+          "expr": "sum by(media_kind,reason) (rate(streaming_playback_delivery_errors_total{camera_id=~\"${camera_id}\"}[$__rate_interval]))",
           "legendFormat": "{{media_kind}} {{reason}} errors/s",
           "refId": "A"
         }
@@ -730,7 +730,7 @@
       },
       "targets": [
         {
-          "expr": "8 * sum by(media_kind) (rate(streaming_playback_delivery_bytes_total{tenant_id=\"${tenant_id}\",camera_id=\"${camera_id}\"}[$__rate_interval]))",
+          "expr": "8 * sum by(media_kind) (rate(streaming_playback_delivery_bytes_total{tenant_id=~\"${tenant_id}\",camera_id=~\"${camera_id}\"}[$__rate_interval]))",
           "legendFormat": "{{media_kind}} edge TX",
           "refId": "A"
         }
@@ -783,7 +783,7 @@
       },
       "targets": [
         {
-          "expr": "sum(increase(streaming_playback_delivery_bytes_total{tenant_id=\"${tenant_id}\",camera_id=\"${camera_id}\"}[$__range]))",
+          "expr": "sum(increase(streaming_playback_delivery_bytes_total{tenant_id=~\"${tenant_id}\",camera_id=~\"${camera_id}\"}[$__range]))",
           "legendFormat": "Edge bytes",
           "refId": "A",
           "instant": true
@@ -829,7 +829,7 @@
       },
       "targets": [
         {
-          "expr": "sum(increase(streaming_playback_delivery_bytes_total{tenant_id=\"${tenant_id}\",camera_id=\"${camera_id}\"}[1d]))",
+          "expr": "sum(increase(streaming_playback_delivery_bytes_total{tenant_id=~\"${tenant_id}\",camera_id=~\"${camera_id}\"}[1d]))",
           "legendFormat": "Edge bytes, 24h",
           "refId": "A",
           "instant": true
@@ -875,7 +875,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(camera_id) (rate(streaming_playback_delivery_bytes_total{tenant_id=\"${tenant_id}\"}[$__rate_interval]))",
+          "expr": "sum by(camera_id) (rate(streaming_playback_delivery_bytes_total{tenant_id=~\"${tenant_id}\"}[$__rate_interval]))",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A"
         }
@@ -981,7 +981,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(media_kind,method,status_class) (rate(streaming_playback_edge_requests_total{tenant_id=\"${tenant_id}\",camera_id=\"${camera_id}\"}[$__rate_interval]))",
+          "expr": "sum by(media_kind,method,status_class) (rate(streaming_playback_edge_requests_total{tenant_id=~\"${tenant_id}\",camera_id=~\"${camera_id}\"}[$__rate_interval]))",
           "legendFormat": "{{media_kind}} {{method}} {{status_class}}",
           "refId": "A"
         },
@@ -1050,7 +1050,7 @@
       "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
       "targets": [
         {
-          "expr": "video_ingest_camera_process_cpu_utilization_ratio{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}",
+          "expr": "video_ingest_camera_process_cpu_utilization_ratio{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": true
@@ -1081,7 +1081,7 @@
       "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
       "targets": [
         {
-          "expr": "video_ingest_camera_process_resident_memory_bytes{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}",
+          "expr": "video_ingest_camera_process_resident_memory_bytes{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": true
@@ -1112,7 +1112,7 @@
       "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
       "targets": [
         {
-          "expr": "video_ingest_camera_process_uptime_seconds{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}",
+          "expr": "video_ingest_camera_process_uptime_seconds{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": false
@@ -1143,7 +1143,7 @@
       "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
       "targets": [
         {
-          "expr": "video_ingest_camera_process_running{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}",
+          "expr": "video_ingest_camera_process_running{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": true
@@ -1184,7 +1184,7 @@
       "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
       "targets": [
         {
-          "expr": "video_ingest_camera_last_progress_timestamp_seconds{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}",
+          "expr": "video_ingest_camera_last_progress_timestamp_seconds{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": false
@@ -1214,7 +1214,7 @@
       "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
       "targets": [
         {
-          "expr": "video_ingest_camera_published_output_ready{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}",
+          "expr": "video_ingest_camera_published_output_ready{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": true
@@ -1244,7 +1244,7 @@
       "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
       "targets": [
         {
-          "expr": "rate(video_ingest_camera_process_restarts_total{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}[$__rate_interval])",
+          "expr": "rate(video_ingest_camera_process_restarts_total{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}[$__rate_interval])",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": false
@@ -1274,7 +1274,7 @@
       "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
       "targets": [
         {
-          "expr": "increase(video_ingest_camera_process_restarts_total{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}[$__range])",
+          "expr": "increase(video_ingest_camera_process_restarts_total{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}[$__range])",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": true
@@ -1305,7 +1305,7 @@
       "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
       "targets": [
         {
-          "expr": "increase(video_ingest_camera_process_failed_starts_total{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}[$__range])",
+          "expr": "increase(video_ingest_camera_process_failed_starts_total{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}[$__range])",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": true
@@ -1336,7 +1336,7 @@
       "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
       "targets": [
         {
-          "expr": "sum by(reason) (increase(video_ingest_camera_process_exits_total{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}[$__rate_interval]))",
+          "expr": "sum by(reason) (increase(video_ingest_camera_process_exits_total{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}[$__rate_interval]))",
           "legendFormat": "{{reason}}",
           "refId": "A",
           "instant": false
@@ -1377,7 +1377,7 @@
       "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
       "targets": [
         {
-          "expr": "video_ingest_camera_recovery_in_progress{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}",
+          "expr": "video_ingest_camera_recovery_in_progress{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": true
@@ -1407,7 +1407,7 @@
       "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
       "targets": [
         {
-          "expr": "increase(video_ingest_camera_recovery_successes_total{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}[$__range])",
+          "expr": "increase(video_ingest_camera_recovery_successes_total{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}[$__range])",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": true
@@ -1438,7 +1438,7 @@
       "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum by(le) (rate(video_ingest_camera_recovery_duration_seconds_bucket{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by(le) (rate(video_ingest_camera_recovery_duration_seconds_bucket{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}[$__rate_interval])))",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": false
@@ -1469,7 +1469,7 @@
       "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
       "targets": [
         {
-          "expr": "time() - video_ingest_camera_last_failure_timestamp_seconds{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}",
+          "expr": "time() - video_ingest_camera_last_failure_timestamp_seconds{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": true
@@ -1500,7 +1500,7 @@
       "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
       "targets": [
         {
-          "expr": "time() - video_ingest_camera_last_recovery_timestamp_seconds{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}",
+          "expr": "time() - video_ingest_camera_last_recovery_timestamp_seconds{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": true
@@ -1531,13 +1531,13 @@
       "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
       "targets": [
         {
-          "expr": "video_ingest_camera_published_output_ready{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}",
+          "expr": "video_ingest_camera_published_output_ready{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": false
         },
         {
-          "expr": "video_ingest_camera_recovery_in_progress{job=\"video-ingest-agent\",camera_id=\"$camera_id\"}",
+          "expr": "video_ingest_camera_recovery_in_progress{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}",
           "legendFormat": "Recovery in progress",
           "refId": "B"
         }
@@ -1560,23 +1560,32 @@
           "type": "prometheus",
           "uid": "prometheus"
         },
-        "definition": "label_values({camera_id=~\"[0-9a-fA-F-]{36}\"}, camera_id)",
+        "definition": "label_values(video_ingest_camera_process_running{job=\"video-ingest-agent\",camera_id=~\"[0-9a-fA-F-]{36}\"}, camera_id)",
         "query": {
-          "query": "label_values({camera_id=~\"[0-9a-fA-F-]{36}\"}, camera_id)",
+          "query": "label_values(video_ingest_camera_process_running{job=\"video-ingest-agent\",camera_id=~\"[0-9a-fA-F-]{36}\"}, camera_id)",
           "refId": "PrometheusVariableQueryEditor-VariableQuery"
         },
         "regex": "/^[0-9a-fA-F-]{36}$/",
         "refresh": 1,
         "sort": 1,
         "multi": false,
-        "includeAll": false,
+        "includeAll": true,
         "current": {
-          "selected": false,
-          "text": "",
-          "value": ""
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
         },
-        "options": [],
-        "hide": 0
+        "options": [
+          {
+            "selected": true,
+            "text": "All",
+            "value": "$__all"
+          }
+        ],
+        "hide": 0,
+        "allValue": "[0-9a-fA-F-]{36}",
+        "skipUrlSync": false,
+        "description": "Camera IDs come from per-camera Agent metrics and do not depend on playback or tenant labels."
       },
       {
         "name": "tenant_id",
@@ -1586,22 +1595,32 @@
           "type": "prometheus",
           "uid": "prometheus"
         },
-        "definition": "label_values(streaming_playback_delivery_bytes_total{tenant_id!=\"unattributed\"}, tenant_id)",
+        "definition": "label_values(streaming_playback_delivery_bytes_total{tenant_id=~\"[0-9a-fA-F-]{36}\"}, tenant_id)",
         "query": {
-          "query": "label_values(streaming_playback_delivery_bytes_total{tenant_id!=\"unattributed\"}, tenant_id)",
+          "query": "label_values(streaming_playback_delivery_bytes_total{tenant_id=~\"[0-9a-fA-F-]{36}\"}, tenant_id)",
           "refId": "PrometheusVariableQueryEditor-VariableQuery"
         },
         "refresh": 1,
         "sort": 1,
         "multi": false,
-        "includeAll": false,
+        "includeAll": true,
         "current": {
-          "selected": false,
-          "text": "",
-          "value": ""
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
         },
-        "options": [],
-        "hide": 0
+        "options": [
+          {
+            "selected": true,
+            "text": "All",
+            "value": "$__all"
+          }
+        ],
+        "hide": 0,
+        "regex": "/^[0-9a-fA-F-]{36}$/",
+        "allValue": "[0-9a-fA-F-]{36}",
+        "skipUrlSync": false,
+        "description": "Tenant IDs appear only when trusted tenant-attributed playback delivery samples exist. Agent metrics do not carry tenant_id."
       }
     ]
   },

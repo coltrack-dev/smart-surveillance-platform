@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import re
 import unittest
@@ -6,6 +7,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DASHBOARD_PATH = ROOT / "deploy/monitoring/grafana/dashboards/infrastructure/streaming-camera-telemetry.json"
+MONITORING_HELPER_PATH = ROOT / "scripts/streaming-monitoring.py"
+MONITORING_SPEC = importlib.util.spec_from_file_location("streaming_monitoring", MONITORING_HELPER_PATH)
+MONITORING_HELPER = importlib.util.module_from_spec(MONITORING_SPEC)
+MONITORING_SPEC.loader.exec_module(MONITORING_HELPER)
 
 
 class MediaMtxCameraTelemetryDashboardTest(unittest.TestCase):
@@ -25,16 +30,51 @@ class MediaMtxCameraTelemetryDashboardTest(unittest.TestCase):
         self.assertTrue(all(panel.get("datasource", {}).get("uid") == "prometheus"
                             for panel in self.panels if panel.get("type") not in ("text", "row")))
 
-    def test_camera_selector_shows_only_camera_uuid_not_tenant_path(self):
+    def test_camera_and_tenant_selectors_default_to_all_without_cascading(self):
+        camera, tenant = self.dashboard["templating"]["list"]
+        self.assertEqual([camera["name"], tenant["name"]], ["camera_id", "tenant_id"])
+        self.assertEqual(camera["datasource"]["uid"], "prometheus")
+        self.assertEqual(tenant["datasource"]["uid"], "prometheus")
+        self.assertEqual(camera["refresh"], 1)
+        self.assertEqual(tenant["refresh"], 1)
+        for variable in (camera, tenant):
+            self.assertTrue(variable["includeAll"])
+            self.assertFalse(variable["multi"])
+            self.assertEqual(variable["current"], {"selected": True, "text": "All", "value": "$__all"})
+            self.assertTrue(variable["skipUrlSync"] is False)
+            self.assertEqual(variable["allValue"], "[0-9a-fA-F-]{36}")
+        self.assertIn("video_ingest_camera_process_running", camera["query"]["query"])
+        self.assertNotIn("tenant_id", camera["query"]["query"])
+        self.assertIn("streaming_playback_delivery_bytes_total", tenant["query"]["query"])
+        self.assertIn('tenant_id=~"[0-9a-fA-F-]{36}"', tenant["query"]["query"])
+        self.assertNotIn("unattributed", tenant["query"]["query"])
+        self.assertIn("do not depend on playback", camera["description"])
+        self.assertIn("Agent metrics do not carry tenant_id", tenant["description"])
+
+    def test_camera_selector_accepts_only_camera_uuid_not_tenant_path(self):
         variable = self.dashboard["templating"]["list"][0]
-        self.assertEqual(variable["name"], "camera_id")
-        self.assertIn("camera_id", variable["query"]["query"])
-        self.assertIn("video_ingest_camera", " ".join(self.expressions))
         compiled = re.compile(variable["regex"].strip("/"))
         camera = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
         self.assertEqual(compiled.fullmatch(camera).group(0), camera)
         self.assertIsNone(compiled.fullmatch("tenant/" + camera))
         self.assertNotIn("tenant_id", variable["query"]["query"])
+
+    def test_camera_panels_use_regex_all_without_tenant_dependency(self):
+        for panel in self.panels:
+            if panel.get("title", "").startswith(("Camera path", "Incoming", "Outgoing", "Received", "Transmitted", "Rolling", "Historical", "FFmpeg", "Published", "Automatic", "Recovery", "Time since", "Output readiness")):
+                expressions = " ".join(target.get("expr", "") for target in panel.get("targets") or [])
+                self.assertNotIn('camera_id="$camera_id"', expressions, panel.get("title"))
+                if "camera_id" in expressions:
+                    self.assertTrue('camera_id=~"${camera_id}"' in expressions or 'name=~"^([0-9a-fA-F-]{36}/)?${camera_id}$"' in expressions,
+                                    panel.get("title"))
+                self.assertNotIn("tenant_id", expressions, panel.get("title"))
+        for panel in self.panels:
+            if panel.get("title", "").startswith(("Actual edge", "Edge bytes", "Edge traffic", "Edge requests")):
+                expressions = " ".join(target.get("expr", "") for target in panel.get("targets") or [])
+                self.assertNotIn('camera_id="$camera_id"', expressions, panel.get("title"))
+                self.assertNotIn('tenant_id="$tenant_id"', expressions, panel.get("title"))
+                if panel.get("title") != "Attributed edge traffic by tenant":
+                    self.assertIn('=~"${tenant_id}"', expressions, panel.get("title"))
 
     def test_ingress_egress_use_media_path_counters_and_reset_aware_functions(self):
         expressions = "\n".join(self.expressions)
@@ -86,7 +126,7 @@ class MediaMtxCameraTelemetryDashboardTest(unittest.TestCase):
             panel = panels[title]
             expression = " ".join(target["expr"] for target in panel["targets"])
             self.assertIn(metric, expression, title)
-            self.assertIn("camera_id=\"$camera_id\"", expression, title)
+            self.assertIn('camera_id=~"${camera_id}"', expression, title)
             self.assertEqual(panel["fieldConfig"]["defaults"]["noValue"], "No data", title)
         self.assertIn("video_ingest_camera_published_output_ready", panels["Output readiness and recovery timeline"]["targets"][0]["expr"])
         self.assertIn("video_ingest_camera_recovery_in_progress", panels["Output readiness and recovery timeline"]["targets"][1]["expr"])
@@ -108,6 +148,46 @@ class MediaMtxCameraTelemetryDashboardTest(unittest.TestCase):
                       "Playback request rate", "Actual edge delivery bitrate",
                       "Edge bytes in selected time range"):
             self.assertIn(title, titles)
+
+    def test_no_viewer_state_passes_when_process_metrics_exist_and_event_series_are_absent(self):
+        telemetry = {
+            name: {"http": 200, "series": 1, "positive_series": 1}
+            for name in (
+                "ffmpeg_cpu", "ffmpeg_rss", "ffmpeg_uptime", "ffmpeg_running",
+                "ffmpeg_progress", "published_output",
+            )
+        }
+        telemetry.update({
+            name: {"http": 200, "series": 0, "positive_series": 0}
+            for name in (
+                "ffmpeg_restarts", "ffmpeg_failed_starts", "ffmpeg_exit_reasons",
+                "authorized_playback_sessions", "application_served_bytes",
+            )
+        })
+        self.assertTrue(MONITORING_HELPER.camera_telemetry_agent_playback_ok(telemetry))
+        telemetry["ffmpeg_cpu"]["positive_series"] = 0
+        self.assertTrue(MONITORING_HELPER.camera_telemetry_agent_playback_ok(telemetry))
+
+    def test_no_viewer_state_still_fails_for_missing_process_metrics_or_scrape_errors(self):
+        telemetry = {
+            name: {"http": 200, "series": 1, "positive_series": 1}
+            for name in (
+                "ffmpeg_cpu", "ffmpeg_rss", "ffmpeg_uptime", "ffmpeg_running",
+                "ffmpeg_progress", "published_output",
+            )
+        }
+        telemetry.update({
+            name: {"http": 200, "series": 0, "positive_series": 0}
+            for name in (
+                "ffmpeg_restarts", "ffmpeg_failed_starts", "ffmpeg_exit_reasons",
+                "authorized_playback_sessions", "application_served_bytes",
+            )
+        })
+        telemetry["ffmpeg_running"]["series"] = 0
+        self.assertFalse(MONITORING_HELPER.camera_telemetry_agent_playback_ok(telemetry))
+        telemetry["ffmpeg_running"]["series"] = 1
+        telemetry["application_served_bytes"]["http"] = 503
+        self.assertFalse(MONITORING_HELPER.camera_telemetry_agent_playback_ok(telemetry))
 
 
 if __name__ == "__main__":

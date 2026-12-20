@@ -1,0 +1,215 @@
+{
+  "phase": "4.6A",
+  "host": "iMac18-2",
+  "observed_at_utc": "2026-12-20T04:03:28Z",
+  "scope": "read-only production diagnostics",
+  "runtime": {
+    "monitoring_containers": "Prometheus and Grafana running healthy; other independent monitoring containers running",
+    "application_containers": "Camera Gateway, Camera Service, Stream Service, Agent, MediaMTX and Streaming PostgreSQL running healthy",
+    "scrape_targets": {
+      "active": 8,
+      "up": 8,
+      "down": 0,
+      "jobs": [
+        "cadvisor",
+        "camera-gateway",
+        "docker-containers",
+        "host",
+        "mediamtx",
+        "prometheus",
+        "stream-service",
+        "video-ingest-agent"
+      ]
+    },
+    "datasource": {
+      "uid": "prometheus",
+      "health": "OK"
+    },
+    "grafana_dashboard": {
+      "uid": "streaming-camera-telemetry",
+      "provisioned": true,
+      "installed_version": 2,
+      "time_range": "now-15m to now"
+    },
+    "installed_dashboard_sha256": "90a57dad7900d1c1875ac551665e6aab494bbf1339d65a7bd5bfcb31e6eea704",
+    "main_dashboard_sha256": "90a57dad7900d1c1875ac551665e6aab494bbf1339d65a7bd5bfcb31e6eea704",
+    "dashboard_matches_main": true
+  },
+  "prometheus": {
+    "authenticated_api": 200,
+    "unauthenticated_api": 401,
+    "mediamtx_target": "UP",
+    "camera_variable_values_by_lookback_seconds": {
+      "900": 1,
+      "86400": 1,
+      "2592000": 1
+    },
+    "tenant_variable_values_by_lookback_seconds": {
+      "900": 0,
+      "86400": 0,
+      "2592000": 0
+    },
+    "camera_label_sources": {
+      "video-ingest-agent": [
+        "video_ingest_camera_process_running",
+        "video_ingest_camera_published_output_ready",
+        "video_ingest_camera_last_progress_timestamp_seconds",
+        "video_ingest_camera_process_cpu_seconds_total",
+        "video_ingest_camera_process_resident_memory_bytes",
+        "video_ingest_camera_process_uptime_seconds",
+        "video_ingest_camera_process_cpu_utilization_ratio"
+      ]
+    },
+    "media_path": {
+      "ready_paths": 1,
+      "owner_matches": 1,
+      "ingress_counter_series": 1,
+      "egress_counter_series": 1
+    },
+    "tenant_label_sources_in_current_samples": [],
+    "historical_playback": {
+      "application_served_bytes_series": 0,
+      "authorized_playback_session_series": 0
+    }
+  },
+  "agent": {
+    "ffmpeg_cpu_series": 1,
+    "ffmpeg_rss_series": 1,
+    "ffmpeg_uptime_series": 1,
+    "ffmpeg_running_series": 1,
+    "progress_series": 1,
+    "published_output_series": 1,
+    "restart_series": 0,
+    "exit_reason_series": 0
+  },
+  "checks": {
+    "mediamtx_rate_and_increase_promql": "PASS",
+    "dashboard_camera_filtered_promql": "PASS",
+    "dashboard_provisioning_and_datasource": "PASS",
+    "camera_variable_backend_data": "PASS",
+    "tenant_variable_backend_data": "NO DATA: no current matching tenant-labelled delivery samples",
+    "playback_metrics": "NO DATA: no current application-served-byte or authorized-session series",
+    "application_container_preservation_check": "FAIL: stored baseline does not match current running container snapshot; containers are running healthy, but this check cannot attribute the mismatch to a runtime change",
+    "active_stream_before_after_readonly_probe": "PASS: 1 ready path and 1 RTSP session before and after",
+    "camera_variable_grafana_datasource_proxy": "PASS: one UUID value with no tenant series",
+    "all_cameras_no_viewer_panels": "PASS: MediaMTX and Agent panels returned series; playback remained zero/No data",
+    "selected_camera_panels": "PASS: MediaMTX readiness/RX/TX and Agent CPU/RSS/uptime each returned one series",
+    "authorized_hls_playback": "NOT RUN: protected smoke token expired; no credential refresh performed"
+  },
+  "limitations": [
+    "MediaMTX rtsp_sessions has no path label and paths_readers is not exposed, so active viewers cannot be attributed per camera.",
+    "Public edge traffic remains deferred and was not substituted with MediaMTX or Stream Service metrics.",
+    "Grafana's provisioned dashboard API stores empty variable options; actual Prometheus variable selectors were checked directly and returned 1 camera value and 0 tenant values.",
+    "The user's browser-visible empty Camera ID selector was not directly reproduced; backend query and provisioning checks do not establish browser state."
+  ],
+  "changes_to_production": "none",
+  "credentials_or_raw_ids_recorded": false,
+  "container_baseline_difference": {
+    "baseline_services": 13,
+    "current_services": 13,
+    "container_ids_changed": 0,
+    "services_added_or_missing": 0,
+    "only_changed_field": "video-ingest-agent RestartCount",
+    "agent_restart_count_baseline": 0,
+    "agent_restart_count_current": 4,
+    "agent_current_state": "running",
+    "agent_current_health": "healthy",
+    "restart_cause": "not established from read-only metadata"
+  },
+  "dashboard_correction": {
+    "variables": {
+      "camera_id": {
+        "query_source": "video_ingest_camera_process_running",
+        "datasource_uid": "prometheus",
+        "refresh": "on dashboard load",
+        "include_all": true,
+        "default": "All",
+        "url_sync": true,
+        "grafana_proxy_http": 200,
+        "concrete_values": 1
+      },
+      "tenant_id": {
+        "query_source": "streaming_playback_delivery_bytes_total",
+        "datasource_uid": "prometheus",
+        "refresh": "on dashboard load",
+        "include_all": true,
+        "default": "All",
+        "url_sync": true,
+        "grafana_proxy_http": 200,
+        "concrete_values": 0,
+        "source_limit": "no trusted current tenant-labelled delivery series"
+      }
+    },
+    "provisioning": {
+      "mechanism": "existing Ansible camera-telemetry action, limited to imac-staging",
+      "application_or_monitoring_service_restarted": false,
+      "images_or_volumes_changed": false,
+      "credentials_changed": false,
+      "final_acceptance": "PASS",
+      "installed_files": [
+        "Grafana Camera Telemetry dashboard JSON",
+        "read-only monitoring acceptance helper"
+      ],
+      "scope": "monitoring files only; no service lifecycle operation"
+    },
+    "grafana_proxy_all_mode": {
+      "media_ready": {
+        "series": 1,
+        "positive_series": 1
+      },
+      "media_rx_bitrate": {
+        "series": 1,
+        "positive_series": 1
+      },
+      "media_tx_bitrate": {
+        "series": 1,
+        "positive_series": 1
+      },
+      "media_rx_selected_range": {
+        "series": 1,
+        "positive_series": 1
+      },
+      "media_tx_selected_range": {
+        "series": 1,
+        "positive_series": 1
+      },
+      "agent_cpu": {
+        "series": 1,
+        "positive_series": 1
+      },
+      "agent_rss": {
+        "series": 1,
+        "positive_series": 1
+      },
+      "agent_uptime": {
+        "series": 1,
+        "positive_series": 1
+      },
+      "authorized_playback_sessions": {
+        "series": 1,
+        "positive_series": 0
+      },
+      "application_bytes_rate": {
+        "series": 2,
+        "positive_series": 0
+      },
+      "tenant_edge_bytes": {
+        "series": 0,
+        "positive_series": 0
+      }
+    },
+    "grafana_proxy_selected_camera_mode": {
+      "camera_options": 1,
+      "media_ready_rx_tx_and_agent_cpu_rss_uptime": {
+        "series_each": 1,
+        "positive_series_each": 1
+      }
+    },
+    "authorized_hls_playback": "NOT RUN: existing protected OIDC smoke token expired; refreshing would modify/rotate credentials.",
+    "installed_sha256_after_provisioning": "58be29faaf2532df11b28783ef35fec76a3e4a9e51adceebbc3432f83bb6949b",
+    "main_sha256_after_provisioning": "58be29faaf2532df11b28783ef35fec76a3e4a9e51adceebbc3432f83bb6949b",
+    "dashboard_hash_matches": true,
+    "final_runtime_acceptance": "PASS",
+    "monitoring_services_after_provisioning": "Prometheus/Grafana healthy; application containers remained healthy"
+  }
+}
