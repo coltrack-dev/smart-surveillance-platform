@@ -1,0 +1,177 @@
+{
+  "active_paths": {
+    "canonical_tenant_camera_paths": 1,
+    "database_owner_matches": 1,
+    "legacy_camera_only_paths": 0,
+    "ready": 1
+  },
+  "agent_ffmpeg_playback_metrics": {
+    "application_served_bytes": {
+      "http": 200,
+      "positive_series": 4,
+      "series": 4
+    },
+    "authorized_playback_sessions": {
+      "http": 200,
+      "positive_series": 0,
+      "series": 1
+    },
+    "ffmpeg_cpu": {
+      "http": 200,
+      "positive_series": 1,
+      "series": 1
+    },
+    "ffmpeg_exit_reasons": {
+      "http": 200,
+      "positive_series": 1,
+      "series": 1
+    },
+    "ffmpeg_failed_starts": {
+      "http": 200,
+      "positive_series": 0,
+      "series": 0
+    },
+    "ffmpeg_progress": {
+      "http": 200,
+      "positive_series": 1,
+      "series": 1
+    },
+    "ffmpeg_restarts": {
+      "http": 200,
+      "positive_series": 1,
+      "series": 1
+    },
+    "ffmpeg_rss": {
+      "http": 200,
+      "positive_series": 1,
+      "series": 1
+    },
+    "ffmpeg_running": {
+      "http": 200,
+      "positive_series": 1,
+      "series": 1
+    },
+    "ffmpeg_uptime": {
+      "http": 200,
+      "positive_series": 1,
+      "series": 1
+    },
+    "published_output": {
+      "http": 200,
+      "positive_series": 1,
+      "series": 1
+    }
+  },
+  "application_containers_unchanged": true,
+  "calculated_traffic_queries": {
+    "incoming_daily_1d": {
+      "http": 200,
+      "series": 1
+    },
+    "incoming_rate_5m": {
+      "http": 200,
+      "series": 1
+    },
+    "incoming_selected_15m": {
+      "http": 200,
+      "series": 1
+    },
+    "outgoing_daily_1d": {
+      "http": 200,
+      "series": 1
+    },
+    "outgoing_rate_5m": {
+      "http": 200,
+      "series": 1
+    },
+    "outgoing_selected_15m": {
+      "http": 200,
+      "series": 1
+    }
+  },
+  "camera_dashboard_query_results": {
+    "camera_1:availability": {
+      "http": 200,
+      "series": 1
+    },
+    "camera_1:incoming_daily_1d": {
+      "http": 200,
+      "series": 1
+    },
+    "camera_1:incoming_rate_5m": {
+      "http": 200,
+      "series": 1
+    },
+    "camera_1:incoming_selected_15m": {
+      "http": 200,
+      "series": 1
+    },
+    "camera_1:outgoing_daily_1d": {
+      "http": 200,
+      "series": 1
+    },
+    "camera_1:outgoing_rate_5m": {
+      "http": 200,
+      "series": 1
+    },
+    "camera_1:outgoing_selected_15m": {
+      "http": 200,
+      "series": 1
+    }
+  },
+  "checks": {
+    "active_path_and_owner_mapping": "PASS",
+    "active_stream_continues": "PASS",
+    "agent_ffmpeg_and_playback_telemetry": "PASS",
+    "application_containers_unchanged": "PASS",
+    "camera_dashboard_promql": "PASS",
+    "counter_rate_and_increase_queries": "PASS",
+    "grafana_datasource": "PASS",
+    "path_ingress_egress_counters": "PASS",
+    "prometheus_auth_and_target": "PASS",
+    "provisioned_dashboard": "PASS"
+  },
+  "grafana": {
+    "dashboard_http": 200,
+    "datasource_http": 200,
+    "datasource_status": "OK",
+    "provisioned": true
+  },
+  "host": "iMac18-2",
+  "path_metrics": {
+    "paths": {
+      "http": 200,
+      "nonzero": 1,
+      "series": 1
+    },
+    "paths_bytes_received": {
+      "http": 200,
+      "nonzero": 1,
+      "ready_path_matches": 1,
+      "series": 1
+    },
+    "paths_bytes_sent": {
+      "http": 200,
+      "nonzero": 1,
+      "ready_path_matches": 1,
+      "series": 1
+    }
+  },
+  "prometheus_unauthenticated_http": 401,
+  "readers": {
+    "paths_readers_http": 200,
+    "paths_readers_series": 0,
+    "per_camera_reader_count_supported": false,
+    "rtsp_sessions_series": 1,
+    "rtsp_sessions_with_path_label": 0
+  },
+  "status": "PASS",
+  "stream_after": {
+    "ready_paths": 1.0,
+    "rtsp_sessions": 1.0
+  },
+  "stream_before": {
+    "ready_paths": 1.0,
+    "rtsp_sessions": 1.0
+  }
+}

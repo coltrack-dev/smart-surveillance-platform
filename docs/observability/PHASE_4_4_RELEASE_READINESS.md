@@ -3,6 +3,10 @@
 Date: 2026-12-18
 Disposition: **BLOCKED — no deployable release artifact was produced**
 
+## Historical status update
+
+This report preserves the candidate readiness assessment recorded on 2026-12-18. Its blocked candidate gates were followed by the accepted `v4.4.0-demo.1` production rollout and monitoring acceptance recorded in [Phase 4.4 production acceptance](../PHASE_4_4C_4D_RELEASE_ACCEPTANCE.md) and [`production-final-acceptance.json`](../../acceptance-evidence/production-imac18-2-20261220/production-final-acceptance.json). The later result supersedes the candidate release and monitoring blockers that it explicitly closed. Alertmanager and public edge accounting remain deferred as stated in the production acceptance evidence. The historical test results below remain unchanged.
+
 ## Source and installed release
 
 - Candidate source revision inspected: `895b5382c5f4cc37a0d31567765b0a3f836e5487` (`feat(observability): complete per-camera ingest telemetry acceptance`). The original worktree is not clean and contains unrelated/in-progress deployment, edge collector, and Stream Service edits. Those edits were excluded from this review and must not be silently included in a release.

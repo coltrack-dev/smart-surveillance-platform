@@ -155,6 +155,7 @@ def main():
     parser.add_argument("--tenant-id", help="tenant UUID for PRIVATE Broadcast admission")
     parser.add_argument("--ca-file", help="CA certificate used to verify a private TLS edge")
     parser.add_argument("--connect-address", help="connect to this IP while verifying the URL hostname and TLS SAN")
+    parser.add_argument("--forwarded-for", help="synthetic client address for a trusted local proxy")
     parser.add_argument("--host-header", help="explicit TLS-edge virtual host for loopback smoke tests")
     args = parser.parse_args()
     # Qualification profiles top out at the documented stress target. The
@@ -170,6 +171,11 @@ def main():
             args.connect_address = str(ipaddress.ip_address(args.connect_address))
         except ValueError:
             parser.error("connect-address must be an IPv4 or IPv6 address")
+    if args.forwarded_for:
+        try:
+            args.forwarded_for = str(ipaddress.ip_address(args.forwarded_for))
+        except ValueError:
+            parser.error("forwarded-for must be an IPv4 or IPv6 address")
 
     tls_context = ssl.create_default_context(cafile=args.ca_file) if args.ca_file else ssl.create_default_context()
     https_handler = (ConnectAddressHTTPSHandler(context=tls_context, connect_address=args.connect_address)
@@ -188,6 +194,12 @@ def main():
         headers["Host"] = args.host_header
     if args.tenant_id:
         headers["X-Tenant-ID"] = args.tenant_id
+    if args.forwarded_for:
+        headers["X-Forwarded-For"] = args.forwarded_for
+
+    playback_headers = {"Host": args.host_header} if args.host_header else {}
+    if args.forwarded_for:
+        playback_headers["X-Forwarded-For"] = args.forwarded_for
 
     deadline = time.monotonic() + args.duration
     lock = threading.Lock()
@@ -240,7 +252,7 @@ def main():
                 time.sleep(1)
                 continue
 
-            status, root_body, elapsed = fetch(opener, playlist_url, headers={"Host": args.host_header} if args.host_header else None)
+            status, root_body, elapsed = fetch(opener, playlist_url, headers=playback_headers)
             record("playlist", status, len(root_body), elapsed)
             refs = [line.strip() for line in root_body.decode(errors="replace").splitlines()
                     if line.strip() and not line.startswith("#")] if status == 200 else []
@@ -250,7 +262,7 @@ def main():
             segment_refs = refs
             if child_url:
                 status, child_body, elapsed = fetch(opener, child_url,
-                    headers={"Host": args.host_header} if args.host_header else None)
+                    headers=playback_headers)
                 record("playlist", status, len(child_body), elapsed)
                 segment_refs = [line.strip() for line in child_body.decode(errors="replace").splitlines()
                                 if line.strip() and not line.startswith("#")] if status == 200 else []
@@ -262,8 +274,7 @@ def main():
                                 if not urllib.parse.urlsplit(ref).path.lower().endswith(".m3u8")), None)
             if segment_ref:
                 segment_url = urllib.parse.urljoin(playlist_url_for_segment, segment_ref)
-                status, body, elapsed = fetch(opener, segment_url,
-                    headers={"Host": args.host_header} if args.host_header else None)
+                status, body, elapsed = fetch(opener, segment_url, headers=playback_headers)
                 record("segment", status, len(body), elapsed)
             time.sleep(min(2, max(0, deadline - time.monotonic())))
 

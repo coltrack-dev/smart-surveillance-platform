@@ -68,6 +68,11 @@ scrape_configs:
     static_configs:
       - targets: [node-exporter-host:9100]
 
+  - job_name: streaming-edge-delivery
+    scrape_interval: 15s
+    static_configs:
+      - targets: [node-exporter-host:9127]
+
   - job_name: prometheus
     scrape_interval: 15s
     basic_auth:

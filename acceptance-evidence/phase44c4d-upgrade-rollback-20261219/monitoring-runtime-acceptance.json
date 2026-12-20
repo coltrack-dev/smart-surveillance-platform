@@ -1,0 +1,67 @@
+{
+  "acceptance": "phase44c4d-vmware-monitoring-runtime",
+  "status": "PASS_WITH_DEFERRED_TARGETS",
+  "applicationProject": "phase44c4d-upg2-20261219",
+  "release": "v4.4.0-demo.1",
+  "keycloakClient": {
+    "clientId": "streaming-prometheus",
+    "realm": "streaming",
+    "provisionerResult": "created then repeated invocation validated existing configuration",
+    "secretMatch": "PASS; compared in memory",
+    "clientCredentialsToken": "PASS",
+    "audienceStreamingApi": "PASS",
+    "scopeStreamingApiAudience": "PASS",
+    "unauthenticatedMetricsRequests": "REJECTED for Stream Service and Camera Gateway",
+    "serviceAccountRoles": "only realm default roles; no administrative or client roles",
+    "businessApiWithoutMembership": "HTTP 404"
+  },
+  "scrapes": {
+    "stream-service": "UP",
+    "camera-gateway": "UP",
+    "video-ingest-agent": "UP",
+    "streaming-postgresql": "UP",
+    "keycloak-postgresql": "UP",
+    "kafka": "UP",
+    "redis": "UP",
+    "mediamtx": "UP",
+    "host": "UP",
+    "cadvisor": "UP",
+    "prometheus": "UP",
+    "camera-gateway metrics auth": "UP after client credentials OAuth",
+    "streaming-edge-delivery": "DEFERRED; host collector is not present in this local VMware topology",
+    "alertmanager": "DEFERRED by instruction"
+  },
+  "promql": {
+    "hostCpuAndMemory": "PASS; series present",
+    "containerCpuAndNetwork": "PASS; series present",
+    "mediaMtxPerPathRxTx": "PASS; received and sent byte series present and positive",
+    "agentFfmpegCpuAndRss": "PASS; series present and positive",
+    "playbackApplicationServedBytes": "PASS; five-minute increase positive after HLS smoke",
+    "playbackAuthorizedAndActiveSessionSeries": "PASS; series present; current gauges returned to zero after smoke completion"
+  },
+  "grafana": {
+    "health": "healthy",
+    "prometheusDatasource": "OK",
+    "provisionedDashboards": [
+      "Camera Telemetry",
+      "Containers",
+      "Infrastructure",
+      "Platform Overview"
+    ]
+  },
+  "hls": {
+    "normalPrometheusRunning": "PASS; authorized private playlist and segment",
+    "prometheusStopped": "PASS; authorized private playlist and segment",
+    "prometheusRestarted": "PASS; healthy and Stream Service/Agent targets returned UP"
+  },
+  "applicationPreservation": {
+    "runningApplicationContainers": 15,
+    "containerIdsBeforeAndAfterMonitoring": "UNCHANGED",
+    "applicationServicesRestarted": false,
+    "upgradeRepeated": false,
+    "imagesRebuilt": false,
+    "volumesDeleted": false,
+    "productionAccessed": false,
+    "secretsOrTokensPrinted": false
+  }
+}

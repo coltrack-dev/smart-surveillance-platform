@@ -145,6 +145,19 @@ class StreamingMonitoringDashboardTest(unittest.TestCase):
         self.assertIn("billable usage", served["description"])
         self.assertIn("paths_readers", panels["Active readers: unavailable"]["description"])
 
+    def test_camera_telemetry_separates_final_edge_delivery_from_application_bytes(self):
+        camera = json.loads(CAMERA_TELEMETRY.read_text(encoding="utf-8"))
+        panels = {panel["title"]: panel for panel in camera["panels"]}
+        self.assertIn("Actual edge delivery bitrate", panels)
+        self.assertIn("Edge bytes in selected time range", panels)
+        self.assertIn("Edge traffic over the last 24 hours", panels)
+        self.assertIn("Attributed edge traffic by camera", panels)
+        self.assertIn("Attributed edge traffic by tenant", panels)
+        edge_expr = " ".join(target["expr"] for panel in panels.values() for target in panel.get("targets", []))
+        self.assertIn("streaming_playback_delivery_bytes_total", edge_expr)
+        self.assertIn("streaming_playback_application_served_bytes_total", edge_expr)
+        self.assertNotIn("X-Streaming-Tenant-ID", edge_expr)
+
 
 if __name__ == "__main__":
     unittest.main()

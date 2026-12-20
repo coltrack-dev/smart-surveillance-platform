@@ -6,7 +6,12 @@
   vars:
     monitoring_root: /opt/streaming-monitoring
     monitoring_action: deploy
-    monitoring_supported_actions: [preflight, deploy, upgrade, status, acceptance, measure, summarize, security-rollout, camera-telemetry, stop, rollback]
+    monitoring_application_scraping_enabled: false
+    monitoring_application_project: phase426b-imac18-2
+    monitoring_application_subnet: 10.253.241.0/24
+    monitoring_application_network: streaming-monitoring-application-observe
+    monitoring_network_internal: false
+    monitoring_supported_actions: [preflight, deploy, upgrade, status, acceptance, measure, summarize, security-rollout, camera-telemetry, application-rollback, refresh-baseline, reconcile-network, stop, rollback, runtime-deploy, runtime-rollback]
   tasks:
     - name: Validate requested monitoring action
       ansible.builtin.assert:
@@ -14,7 +19,7 @@
           - monitoring_action in monitoring_supported_actions
 
     - name: Install independent monitoring project files
-      when: monitoring_action in ['preflight', 'deploy', 'upgrade', 'summarize']
+      when: monitoring_action in ['preflight', 'deploy', 'upgrade', 'summarize', 'application-rollback', 'reconcile-network']
       block:
         - name: Create protected monitoring directories
           ansible.builtin.file:
@@ -39,6 +44,7 @@
             - { src: "{{ playbook_dir }}/../../docker-compose.imac-monitoring.yml", dest: docker-compose.imac-monitoring.yml, mode: "0644" }
             - { src: "{{ playbook_dir }}/../../scripts/streaming-monitoring.py", dest: streaming-monitoring.py, mode: "0750" }
             - { src: "{{ playbook_dir }}/../../deploy/monitoring/imac/prometheus.yml", dest: prometheus.yml, mode: "0644" }
+            - { src: "{{ playbook_dir }}/../../deploy/monitoring/imac/prometheus-applications.yml", dest: prometheus-applications.yml, mode: "0644" }
             - { src: "{{ playbook_dir }}/../../deploy/monitoring/imac/docker-container-exporter.py", dest: docker-container-exporter.py, mode: "0644" }
             - { src: "{{ playbook_dir }}/../../deploy/monitoring/imac/docker-api-filter.py", dest: docker-api-filter.py, mode: "0644" }
 
@@ -62,11 +68,84 @@
             mode: "0600"
             content: |
               MONITORING_SUBNET=10.253.240.0/24
+              MONITORING_NETWORK_INTERNAL={{ monitoring_network_internal | bool | lower }}
               MONITORING_HOST_BRIDGE_IP=10.253.240.1
               MONITORING_PROMETHEUS_PORT=9090
               MONITORING_GRAFANA_PORT=3000
               MONITORING_RETENTION_TIME=30d
               MONITORING_RETENTION_SIZE=4GB
+              MONITORING_APPLICATION_SCRAPING_ENABLED={{ monitoring_application_scraping_enabled | bool | lower }}
+              MONITORING_APPLICATION_PROJECT={{ monitoring_application_project }}
+              MONITORING_APPLICATION_SUBNET={{ monitoring_application_subnet }}
+
+        - name: Create empty protected application credential placeholders while scraping is disabled
+          ansible.builtin.copy:
+            dest: "{{ monitoring_root }}/secrets/{{ item }}"
+            content: ""
+            force: false
+            owner: root
+            group: "65534"
+            mode: "0440"
+          loop:
+            - streaming-monitoring-oidc-client-secret
+            - streaming-agent-metrics-token
+          when: not (monitoring_application_scraping_enabled | bool)
+
+        - name: Require existing application metric credentials when scraping is enabled
+          ansible.builtin.assert:
+            that:
+              - monitoring_stream_service_client_secret_source is defined
+              - monitoring_agent_metrics_token_source is defined
+            fail_msg: "Application metric scraping requires paths to the existing protected OIDC client secret and Agent token files."
+          when: monitoring_application_scraping_enabled | bool
+
+        - name: Inspect existing application metric credential files without reading their contents
+          ansible.builtin.stat:
+            path: "{{ item.path }}"
+            follow: false
+          loop:
+            - { path: "{{ monitoring_stream_service_client_secret_source | default('/nonexistent') }}" }
+            - { path: "{{ monitoring_agent_metrics_token_source | default('/nonexistent') }}" }
+          register: monitoring_application_secret_stats
+          when: monitoring_application_scraping_enabled | bool
+
+        - name: Fail closed unless both existing application credentials are protected regular files
+          ansible.builtin.assert:
+            that:
+              - item.stat.exists | default(false)
+              - item.stat.isreg | default(false)
+              - (item.stat.size | default(0) | int) > 0
+              - (item.stat.pw_name | default('')) == 'root'
+              - (item.stat.mode | default('')) in ['0400', '0600']
+            fail_msg: "Application scrape credentials must be non-empty root-owned regular files with mode 0400 or 0600."
+          loop: "{{ monitoring_application_secret_stats.results | default([]) }}"
+          no_log: true
+          when: monitoring_application_scraping_enabled | bool
+
+        - name: Copy the existing application credentials without generating or rotating them
+          ansible.builtin.copy:
+            src: "{{ item.src }}"
+            dest: "{{ monitoring_root }}/secrets/{{ item.dest }}"
+            remote_src: true
+            owner: root
+            group: "65534"
+            mode: "0440"
+          loop:
+            - { src: "{{ monitoring_stream_service_client_secret_source | default('/nonexistent') }}", dest: streaming-monitoring-oidc-client-secret }
+            - { src: "{{ monitoring_agent_metrics_token_source | default('/nonexistent') }}", dest: streaming-agent-metrics-token }
+          no_log: true
+          when: monitoring_application_scraping_enabled | bool
+
+        - name: Select the reviewed Prometheus config for the explicit application scraping setting
+          ansible.builtin.copy:
+            src: "{{ monitoring_root }}/prometheus-applications.yml"
+            dest: "{{ monitoring_root }}/prometheus.yml"
+            remote_src: true
+            owner: root
+            group: "65534"
+            mode: "0440"
+            backup: true
+          when: monitoring_application_scraping_enabled | bool
 
         - name: Generate dedicated monitoring passwords only when absent
           ansible.builtin.shell: >-
@@ -91,6 +170,8 @@
           loop:
             - { path: "{{ monitoring_root }}/secrets/prometheus-operator-password", group: "65534" }
             - { path: "{{ monitoring_root }}/secrets/grafana-admin-password", group: "472" }
+            - { path: "{{ monitoring_root }}/secrets/streaming-monitoring-oidc-client-secret", group: "65534" }
+            - { path: "{{ monitoring_root }}/secrets/streaming-agent-metrics-token", group: "65534" }
 
         - name: Check whether the Prometheus web authentication config already exists
           ansible.builtin.stat:
@@ -121,7 +202,7 @@
             owner: root
             group: "65534"
             mode: "0440"
-          loop: [prometheus.yml, prometheus-web.yml]
+          loop: [prometheus.yml, prometheus-applications.yml, prometheus-web.yml]
 
     - name: Install only the reviewed Docker API security rollout files
       when: monitoring_action == 'security-rollout'
@@ -150,14 +231,21 @@
       register: monitoring_security_rollout
       when: monitoring_action == 'security-rollout'
 
-    - name: Install the camera telemetry acceptance helper only
+    - name: Install the monitoring helper for read-only standalone acceptance actions
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/../../scripts/streaming-monitoring.py"
         dest: "{{ monitoring_root }}/streaming-monitoring.py"
         owner: root
         group: root
         mode: "0750"
-      when: monitoring_action == 'camera-telemetry'
+      when: monitoring_action in ['acceptance', 'camera-telemetry', 'refresh-baseline']
+
+    - name: Capture a fresh stable application baseline after an independently completed release
+      ansible.builtin.command:
+        argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", refresh-baseline]
+      register: monitoring_baseline_refresh
+      changed_when: true
+      when: monitoring_action == 'refresh-baseline'
 
     - name: Capture application and active video baseline before dashboard install
       ansible.builtin.command:
@@ -184,23 +272,45 @@
 
     - name: Deploy or upgrade only the monitoring project services
       ansible.builtin.command:
-        argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", "{{ monitoring_action }}"]
+        argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", "{{ 'reconcile-network' if monitoring_action == 'reconcile-network' else monitoring_action }}"]
       register: monitoring_deploy
-      when: monitoring_action in ['deploy', 'upgrade']
+      when: monitoring_action in ['deploy', 'upgrade', 'reconcile-network']
+
+    - name: Replace the active config with the reviewed baseline during application scrape rollback
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../deploy/monitoring/imac/prometheus.yml"
+        dest: "{{ monitoring_root }}/prometheus.yml"
+        owner: root
+        group: "65534"
+        mode: "0440"
+      when: monitoring_action == 'application-rollback'
+
+    - name: Disable application scraping in the independent monitoring settings during rollback
+      ansible.builtin.lineinfile:
+        path: "{{ monitoring_root }}/monitoring.env"
+        regexp: '^MONITORING_APPLICATION_SCRAPING_ENABLED='
+        line: 'MONITORING_APPLICATION_SCRAPING_ENABLED=false'
+      when: monitoring_action == 'application-rollback'
+
+    - name: Detach only the application targets from the dedicated monitoring network and restart Prometheus
+      ansible.builtin.command:
+        argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", application-rollback]
+      register: monitoring_application_rollback
+      when: monitoring_action == 'application-rollback'
 
     - name: Run automated functional acceptance after deployment
       ansible.builtin.command:
         argv: [python3, "{{ monitoring_root }}/streaming-monitoring.py", acceptance]
       register: monitoring_acceptance
       changed_when: false
-      when: monitoring_action in ['deploy', 'upgrade']
+      when: monitoring_action in ['deploy', 'upgrade', 'reconcile-network']
 
     - name: Require functional acceptance to pass before measuring resources
       ansible.builtin.assert:
         that:
           - (monitoring_acceptance.stdout | from_json).overall == 'PASS'
         fail_msg: Functional acceptance failed; the 600-second measurement was not started.
-      when: monitoring_action in ['deploy', 'upgrade']
+      when: monitoring_action in ['deploy', 'upgrade', 'reconcile-network']
 
     - name: Measure monitoring resources for at least ten minutes
       ansible.builtin.command:
@@ -220,3 +330,168 @@
       register: monitoring_operation
       changed_when: monitoring_action in ['measure', 'stop', 'rollback']
       when: monitoring_action in ['status', 'acceptance', 'measure', 'stop', 'rollback']
+
+    - name: Validate an explicitly isolated runtime monitoring target
+      ansible.builtin.assert:
+        that:
+          - not (monitoring_application_project is match('^(phase426b-|phase43-|phase37f-|phase34-)'))
+          - monitoring_runtime_root is defined
+          - monitoring_runtime_project is defined
+          - monitoring_runtime_compose_source is defined
+          - monitoring_runtime_application_config_source is defined
+          - monitoring_runtime_baseline_config_source is defined
+          - monitoring_runtime_application_targets is defined
+          - monitoring_runtime_expected_containers is defined
+          - monitoring_runtime_application_subnet is defined
+          - monitoring_runtime_monitoring_subnet is defined
+          - monitoring_runtime_prometheus_port is defined
+          - monitoring_runtime_grafana_port is defined
+          - monitoring_runtime_grafana_password is defined
+          - monitoring_runtime_owner is defined
+          - monitoring_runtime_owner_uid is defined
+          - monitoring_runtime_secret_group is defined
+      when: monitoring_action in ['runtime-deploy', 'runtime-rollback']
+
+    - name: Install isolated VMware monitoring lifecycle inputs
+      become: false
+      when: monitoring_action == 'runtime-deploy'
+      block:
+        - name: Create isolated monitoring directories
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            state: directory
+            owner: "{{ monitoring_runtime_owner }}"
+            group: "{{ monitoring_runtime_owner }}"
+            mode: "{{ item.mode }}"
+          loop:
+            - { path: "{{ monitoring_runtime_root }}", mode: "0755" }
+            - { path: "{{ monitoring_runtime_root }}/secrets", mode: "0700" }
+
+        - name: Install the lifecycle helper and isolated Prometheus and Compose inputs
+          ansible.builtin.copy:
+            src: "{{ item.src }}"
+            dest: "{{ monitoring_runtime_root }}/{{ item.dest }}"
+            owner: "{{ monitoring_runtime_owner }}"
+            group: "{{ monitoring_runtime_owner }}"
+            mode: "{{ item.mode }}"
+          loop:
+            - { src: "{{ playbook_dir }}/../../scripts/streaming-monitoring.py", dest: streaming-monitoring.py, mode: "0750" }
+            - { src: "{{ monitoring_runtime_compose_source }}", dest: docker-compose.runtime.yml, mode: "0644" }
+            - { src: "{{ monitoring_runtime_application_config_source }}", dest: prometheus-applications.yml, mode: "0644" }
+            - { src: "{{ monitoring_runtime_baseline_config_source }}", dest: prometheus-baseline.yml, mode: "0644" }
+
+        - name: Install synthetic application scrape credentials for this isolated acceptance only
+          ansible.builtin.copy:
+            dest: "{{ monitoring_runtime_root }}/secrets/{{ item.name }}"
+            content: "{{ item.value }}"
+            owner: "{{ monitoring_runtime_owner }}"
+            group: "{{ monitoring_runtime_secret_group }}"
+            mode: "0440"
+          loop:
+            - { name: streaming-monitoring-oidc-client-secret, value: "{{ monitoring_runtime_oidc_client_secret }}" }
+            - { name: streaming-agent-metrics-token, value: "{{ monitoring_runtime_agent_token }}" }
+            - { name: grafana-admin-password, value: "{{ monitoring_runtime_grafana_password }}" }
+          no_log: true
+
+        - name: Write isolated monitoring lifecycle settings
+          ansible.builtin.copy:
+            dest: "{{ monitoring_runtime_root }}/monitoring.env"
+            owner: "{{ monitoring_runtime_owner }}"
+            group: "{{ monitoring_runtime_owner }}"
+            mode: "0600"
+            content: |
+              MONITORING_APPLICATION_SCRAPING_ENABLED=true
+              MONITORING_APPLICATION_PROJECT={{ monitoring_application_project }}
+              MONITORING_APPLICATION_NETWORK={{ monitoring_runtime_application_network }}
+              MONITORING_APPLICATION_TARGETS={{ monitoring_runtime_application_targets | to_json }}
+              MONITORING_APPLICATION_EXPECTED_CONTAINERS={{ monitoring_runtime_expected_containers | to_json }}
+              MONITORING_ACCEPTANCE_CREDENTIAL_OWNER_UID={{ monitoring_runtime_owner_uid }}
+              MONITORING_PROMETHEUS_PORT={{ monitoring_runtime_prometheus_port }}
+              MONITORING_GRAFANA_PORT={{ monitoring_runtime_grafana_port }}
+              MONITORING_APPLICATION_SUBNET={{ monitoring_runtime_application_subnet }}
+              MONITORING_SUBNET={{ monitoring_runtime_monitoring_subnet }}
+              MONITORING_SECRET_GROUP={{ monitoring_runtime_secret_group }}
+
+        - name: Select the application scrape configuration for this monitoring project
+          ansible.builtin.copy:
+            src: "{{ monitoring_runtime_root }}/prometheus-applications.yml"
+            dest: "{{ monitoring_runtime_root }}/prometheus.yml"
+            remote_src: true
+            owner: "{{ monitoring_runtime_owner }}"
+            group: "{{ monitoring_runtime_secret_group }}"
+            mode: "0440"
+
+        - name: Reconcile only this isolated monitoring project without pulling images
+          ansible.builtin.command:
+            argv:
+              - docker
+              - compose
+              - --project-name
+              - "{{ monitoring_runtime_project }}"
+              - --env-file
+              - "{{ monitoring_runtime_root }}/monitoring.env"
+              - --file
+              - "{{ monitoring_runtime_root }}/docker-compose.runtime.yml"
+              - up
+              - -d
+              - --pull
+              - never
+              - prometheus
+              - grafana
+          register: monitoring_runtime_up
+
+        - name: Attach only the configured application containers and validate Prometheus configuration
+          ansible.builtin.command:
+            argv: [python3, "{{ monitoring_runtime_root }}/streaming-monitoring.py", application-attach]
+          environment:
+            STREAMING_MONITORING_ROOT: "{{ monitoring_runtime_root }}"
+            STREAMING_MONITORING_PROJECT: "{{ monitoring_runtime_project }}"
+            STREAMING_MONITORING_APPLICATION_PROJECT: "{{ monitoring_application_project }}"
+            STREAMING_MONITORING_COMPOSE_FILE: "{{ monitoring_runtime_root }}/docker-compose.runtime.yml"
+            STREAMING_MONITORING_PROMETHEUS_URL: "http://127.0.0.1:{{ monitoring_runtime_prometheus_port }}"
+            STREAMING_MONITORING_GRAFANA_URL: "http://127.0.0.1:{{ monitoring_runtime_grafana_port }}"
+          register: monitoring_runtime_attach
+
+        - name: Restart only isolated Prometheus to load the attached application targets
+          ansible.builtin.command:
+            argv:
+              - docker
+              - compose
+              - --project-name
+              - "{{ monitoring_runtime_project }}"
+              - --env-file
+              - "{{ monitoring_runtime_root }}/monitoring.env"
+              - --file
+              - "{{ monitoring_runtime_root }}/docker-compose.runtime.yml"
+              - restart
+              - prometheus
+
+    - name: Restore baseline configuration and detach application targets in isolated monitoring project
+      become: false
+      when: monitoring_action == 'runtime-rollback'
+      block:
+        - name: Restore the baseline Prometheus configuration
+          ansible.builtin.copy:
+            src: "{{ monitoring_runtime_baseline_config_source }}"
+            dest: "{{ monitoring_runtime_root }}/prometheus.yml"
+            owner: "{{ monitoring_runtime_owner }}"
+            group: "{{ monitoring_runtime_secret_group }}"
+            mode: "0440"
+
+        - name: Disable application scraping in isolated monitoring settings
+          ansible.builtin.lineinfile:
+            path: "{{ monitoring_runtime_root }}/monitoring.env"
+            regexp: '^MONITORING_APPLICATION_SCRAPING_ENABLED='
+            line: 'MONITORING_APPLICATION_SCRAPING_ENABLED=false'
+
+        - name: Detach only target-project containers and restart isolated Prometheus
+          ansible.builtin.command:
+            argv: [python3, "{{ monitoring_runtime_root }}/streaming-monitoring.py", application-rollback]
+          environment:
+            STREAMING_MONITORING_ROOT: "{{ monitoring_runtime_root }}"
+            STREAMING_MONITORING_PROJECT: "{{ monitoring_runtime_project }}"
+            STREAMING_MONITORING_APPLICATION_PROJECT: "{{ monitoring_application_project }}"
+            STREAMING_MONITORING_COMPOSE_FILE: "{{ monitoring_runtime_root }}/docker-compose.runtime.yml"
+            STREAMING_MONITORING_PROMETHEUS_URL: "http://127.0.0.1:{{ monitoring_runtime_prometheus_port }}"
+            STREAMING_MONITORING_GRAFANA_URL: "http://127.0.0.1:{{ monitoring_runtime_grafana_port }}"
+          register: monitoring_runtime_rollback

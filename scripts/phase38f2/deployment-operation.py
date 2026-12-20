@@ -40,11 +40,30 @@ def classify(evidence: dict[str, Any]) -> dict[str, Any]:
         return result("uncertain", "pending journal state was not inspected", backup=True)
 
     if pending is True:
-        if not recover or not isinstance(status, dict) or not isinstance(target, dict):
+        if not recover or not isinstance(target, dict):
             return result("interrupted-deployment-recovery", "pending journal requires explicit recovery", backup=True)
         journal = evidence.get("pendingJournal")
         if not isinstance(journal, dict) or not exact_release(journal, target):
             return result("uncertain", "pending journal does not bind the exact target", backup=True)
+        first_install_journal = (
+            journal.get("fromRelease") == "none"
+            and journal.get("fromSourceRevision") == "none"
+        )
+        first_install_status = status is None or (
+            exact_release(status, target)
+            and status.get("knownGood") is False
+            and status.get("playbackSmoke") == "PENDING"
+        )
+        retrying_unaccepted_first_install = (
+            exact_release(status, target)
+            and status.get("knownGood") is False
+            and status.get("playbackSmoke") == "PENDING"
+            and journal.get("fromRelease") == target.get("releaseVersion")
+            and journal.get("fromSourceRevision") == target.get("sourceRevision")
+        )
+        if (first_install_journal and first_install_status) or retrying_unaccepted_first_install:
+            return result("interrupted-first-install-recovery",
+                          "exact pending first install has no prior release to back up", backup=False)
         return result("interrupted-deployment-recovery", "exact pending release recovery", backup=True)
 
     if project_present is False and status is None and pending is False:

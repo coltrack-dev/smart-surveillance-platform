@@ -19,6 +19,7 @@ class MediaCredentialPropertiesTest {
         assertThrows(IllegalStateException.class, properties::validate);
         properties.setEncryptionKey(java.util.Base64.getEncoder().encodeToString(new byte[32]));
         properties.setCallbackPeerAddress("10.0.0.2");
+        properties.setMediaMtxAuthMethod("http");
         assertDoesNotThrow(properties::validate);
         assertTrue(properties.isScoped());
     }

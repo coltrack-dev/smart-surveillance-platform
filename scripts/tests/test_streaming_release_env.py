@@ -83,7 +83,7 @@ class StreamingReleaseEnvTest(unittest.TestCase):
         return subprocess.run(command,
                               check=False, capture_output=True, text=True)
 
-    def run_validate(self, local=False):
+    def run_validate(self, local=False, repo_digests=None):
         command = [sys.executable, str(VALIDATE), str(self.manifest), str(self.merged)]
         environment = os.environ.copy()
         if local:
@@ -94,7 +94,7 @@ class StreamingReleaseEnvTest(unittest.TestCase):
             fake_docker.write_text(
                 "#!/bin/sh\nprintf '%s\\n' '{\"Id\":\"sha256:" + "a" * 64 +
                 "\",\"Config\":{\"Labels\":{\"org.opencontainers.image.revision\":\"" +
-                self.revision + "\"}}}'\n")
+                self.revision + "\"}},\"RepoDigests\":" + json.dumps(repo_digests or []) + "}'\n")
             fake_docker.chmod(0o700)
             environment["PATH"] = f"{fake_bin}:{environment['PATH']}"
         return subprocess.run(command, check=False, capture_output=True, text=True, env=environment)
@@ -171,7 +171,8 @@ class StreamingReleaseEnvTest(unittest.TestCase):
             "playerBuildConfigSha256": hashlib.sha256(("\n".join(self.urls) + "\n").encode()).hexdigest(),
             "configurationSha256": "d" * 64, "databaseMigrationInventorySha256": "e" * 64,
             "images": records,
-            "thirdPartyImages": [{"name": name, "tag": tag, "imageId": image_id, "registryDigests": []}
+            "thirdPartyImages": [{"name": name, "tag": tag, "imageId": image_id,
+                                  "registryDigests": (["nginx@" + image_id] if name == "external-edge" else [])}
                                  for name, tag in {
                                      "external-edge": "nginx:1.28.0-alpine", "postgres": "postgres:16.13-alpine",
                                      "keycloak": "quay.io/keycloak/keycloak:26.8.2", "kafka": "apache/kafka:3.9.1",
@@ -186,12 +187,29 @@ class StreamingReleaseEnvTest(unittest.TestCase):
         image_env.write_text("".join(f"{key}={value}\n" for key, value in env.items()
                                      if key in IMAGE_VARIABLES.values()))
         image_env.chmod(0o600)
+        player_config = self.directory / "player-build-config.env"
+        player_config.write_text("".join(f"{key}={value}\n" for key, value in zip(
+            ("STREAMING_PUBLIC_API_URL", "STREAMING_OIDC_ISSUER_URI", "STREAMING_OIDC_REDIRECT_URI"),
+            self.urls)))
+        player_config.chmod(0o600)
         (self.directory / "SHA256SUMS").write_text(
             f"{hashlib.sha256(self.manifest.read_bytes()).hexdigest()}  {self.manifest.name}\n"
-            f"{hashlib.sha256(image_env.read_bytes()).hexdigest()}  {image_env.name}\n")
-        result = self.run_validate(local=True)
+            f"{hashlib.sha256(image_env.read_bytes()).hexdigest()}  {image_env.name}\n"
+            f"{hashlib.sha256(player_config.read_bytes()).hexdigest()}  {player_config.name}\n")
+        result = self.run_validate(local=True, repo_digests=[
+            "nginx@" + image_id,
+            "surveillance/offline-external-edge@" + image_id,
+        ])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('"applicationImages": 10', result.stdout)
+
+        player_config.write_text(player_config.read_text() + "# modified\n")
+        tampered_config = self.run_validate(local=True)
+        self.assertNotEqual(tampered_config.returncode, 0)
+        self.assertIn("checksum verification failed", tampered_config.stderr)
+        player_config.write_text("".join(f"{key}={value}\n" for key, value in zip(
+            ("STREAMING_PUBLIC_API_URL", "STREAMING_OIDC_ISSUER_URI", "STREAMING_OIDC_REDIRECT_URI"),
+            self.urls)))
 
         self.manifest.write_text(json.dumps(self.payload) + " ")
         tampered = self.run_validate(local=True)

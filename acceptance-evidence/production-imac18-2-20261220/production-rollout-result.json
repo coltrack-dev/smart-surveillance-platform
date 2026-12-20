@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 1,
+  "capturedAt": "2026-12-20T01:29:09+07:00",
+  "target": {
+    "host": "iMac18-2",
+    "composeProject": "phase426b-imac18-2",
+    "sourceRelease": "v4.2.6-demo.1",
+    "sourceRevision": "3d307707b4165a5862102e20f9b8ae35e503f990",
+    "targetRelease": "v4.4.0-demo.1",
+    "targetRevision": "c5c0df8e72826c99ada6d8b1852a031e2f78f4e1",
+    "manifestSha256": "9f218b5f2154ad2d0e38893a9ce1db68967107eda0d2b824034b8d351d15b6e1",
+    "migrationInventorySha256": "80564fe712f266f30f622d56804aa59911de024212293441472cad65b2692680"
+  },
+  "deployment": {
+    "targetApplicationImagesRunning": true,
+    "applicationImageIdsMatchTargetManifest": {
+      "camera-service": true,
+      "stream-service": true,
+      "identity-service": true,
+      "websocket-service": true,
+      "camera-gateway": true,
+      "video-ingest-agent": true,
+      "broadcast-player": true
+    },
+    "imageRebuild": false,
+    "ansiblePreflight": "PASS",
+    "serviceReadiness": "PASS",
+    "flywayHistories": {
+      "identity": {
+        "rows": 6,
+        "allSuccessful": true,
+        "maxVersion": "6"
+      },
+      "camera": {
+        "rows": 7,
+        "allSuccessful": true,
+        "maxVersion": "6"
+      },
+      "stream": {
+        "rows": 7,
+        "allSuccessful": true,
+        "maxVersion": "6"
+      }
+    },
+    "releaseStatus": {
+      "currentRecordRelease": "v4.4.0-demo.1",
+      "pendingJournalRelease": null,
+      "pendingJournalPhase": null,
+      "acceptanceFinalization": "PASS: supported lock-wrapped Ansible recovery tail recorded acceptance and removed the pending journal"
+    }
+  },
+  "backup": {
+    "mandatoryAnsibleBackup": "PASS",
+    "archives": [
+      {
+        "name": "streaming-20261219T175045Z.tar.gz.gpg",
+        "bytes": 142674
+      },
+      {
+        "name": "streaming-20261219T175949Z.tar.gz.gpg",
+        "bytes": 143365
+      }
+    ],
+    "gpgEncrypted": true,
+    "recipientFingerprint": "7B6438CF8FB4DB39EA4A572417B6110AD767CC3A",
+    "successfulStandaloneInvocation": "/home/tatarino/.local/share/smart-surveillance/production-rollouts/phase44-production-rollout/protected-config/run-logical-backup-8e22b97.sh",
+    "successfulInvocationLog": "/home/tatarino/.local/share/smart-surveillance/production-rollouts/phase44-production-rollout/evidence/logical-backup-8e22b97-success.log"
+  },
+  "preservedApplicationData": {
+    "countsBefore": {
+      "tenants": 1,
+      "users": 5,
+      "memberships": 5,
+      "cameras": 3,
+      "broadcasts": 3
+    },
+    "countsAfter": {
+      "tenants": 1,
+      "users": 5,
+      "memberships": 5,
+      "cameras": 3,
+      "broadcasts": 3
+    },
+    "countsMatch": true,
+    "cameraStatusCountsBefore": {
+      "OFFLINE": 2,
+      "ONLINE": 1
+    },
+    "cameraStatusCountsAfter": {
+      "ERROR": 1,
+      "OFFLINE": 2
+    }
+  },
+  "keycloak": {
+    "streamingRealmEnabled": true,
+    "existingHumanUsers": 2,
+    "serviceAccountUsers": 1,
+    "prometheusClientOauthValidation": "PASS"
+  },
+  "authentication": {
+    "productionAuthorizationCodePkce": "PASS",
+    "productionRefreshGrant": "PASS",
+    "playbackSessionAdmissionHttp": 200,
+    "playbackSessionReleaseHttp": 204
+  },
+  "cameraIngestion": {
+    "videoIngestAgentContainer": "healthy",
+    "activePipelineCount": 1,
+    "pipelineState": "RUNNING",
+    "restartCount": 68,
+    "lastErrorClass": "connection_refused",
+    "result": "PASS: I-287 ingest recovered after operator started its RTSP publisher",
+    "probeObjectPresent": false,
+    "lastOutputTimePresent": true,
+    "cameraStatusCounts": {
+      "ONLINE": 1,
+      "OFFLINE": 2
+    }
+  },
+  "hlsPlayback": {
+    "smokeDurationSeconds": 5.03,
+    "admissionAndRenewalRequests": 3,
+    "playlistRequests": 6,
+    "segmentRequests": 3,
+    "sessionReleaseRequests": 1,
+    "failedRequests": 0,
+    "indexPlaylistHttp": 200,
+    "result": "PASS",
+    "requests": 13,
+    "failureRatePercent": 0.0,
+    "bytesReceived": 255777,
+    "requestLatencyP50Ms": 41.99,
+    "requestLatencyP95Ms": 75.53
+  },
+  "correctedLocalIngressSmokeInputs": {
+    "apiOrigin": "https://browser.phase426b.test",
+    "oidcTokenOrigin": "https://browser.phase426b.test",
+    "hostHeader": "browser.phase426b.test",
+    "oidcIssuer": "https://video.tatarinovlabs.com/realms/streaming",
+    "tlsHostnameValidation": "PASS"
+  },
+  "safety": {
+    "rollbackExecuted": false,
+    "publicVpsConfigurationModified": false,
+    "kafkaDataDeleted": false,
+    "existingVolumesDeleted": false
+  },
+  "overall": "PRODUCTION APPLICATION UPGRADE, CAMERA INGESTION, HLS ACCEPTANCE AND JOURNAL FINALIZATION PASS",
+  "postSourceRecovery": {
+    "oidcRefresh": "PASS",
+    "apiOrigin": "https://browser.phase426b.test",
+    "hostHeader": "browser.phase426b.test",
+    "applicationServicesRestarted": false,
+    "upgradeRepeated": false
+  }
+}

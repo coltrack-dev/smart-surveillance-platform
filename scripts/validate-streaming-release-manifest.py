@@ -44,10 +44,13 @@ def verify_checksums(manifest_path: Path, image_env_path: Path) -> None:
         if not separator or not re.fullmatch(r"[0-9a-f]{64}", digest) or name in entries:
             raise ValueError("release artifact checksum inventory is malformed")
         entries[name] = digest
-    if set(entries) != expected:
+    if set(entries) not in (expected, expected | {"player-build-config.env"}):
         raise ValueError("release artifact checksum inventory does not match release files")
     for name, digest in entries.items():
-        actual = hashlib.sha256((manifest_path.parent / name).read_bytes()).hexdigest()
+        artifact = manifest_path.parent / name
+        if artifact.is_symlink() or not artifact.is_file():
+            raise ValueError("release artifact checksum target is not a regular file")
+        actual = hashlib.sha256(artifact.read_bytes()).hexdigest()
         if actual != digest:
             raise ValueError("release artifact checksum verification failed")
 
@@ -89,6 +92,10 @@ def main() -> int:
         manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
         manifest_path, env_path = Path(sys.argv[1]), Path(sys.argv[2])
         env = read_env(env_path)
+        if build_env_path is None:
+            bundled_build_env = manifest_path.parent / "player-build-config.env"
+            if bundled_build_env.is_file() and not bundled_build_env.is_symlink():
+                build_env_path = bundled_build_env
         build_env = read_env(build_env_path) if build_env_path else env
         legacy_schema = 2 if local else 1
         unified_schema = 3 if local else 2
@@ -184,8 +191,7 @@ def main() -> int:
                     image = {}
                 observed_digests = sorted(image.get("RepoDigests") or [])
                 expected_digests = sorted(registry_digests)
-                digest_mismatch = (not set(expected_digests).issubset(observed_digests)
-                                   if offline_import else expected_digests != observed_digests)
+                digest_mismatch = not set(expected_digests).issubset(observed_digests)
                 if (inspected.returncode or image.get("Id") != record["imageId"]
                         or (expected_digests and observed_digests and digest_mismatch)
                         or (expected_digests and not observed_digests and not offline_import)):

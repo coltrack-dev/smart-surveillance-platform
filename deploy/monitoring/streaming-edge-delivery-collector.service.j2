@@ -1,0 +1,32 @@
+[Unit]
+Description=Streaming final HTTP edge delivery metrics collector
+After=network.target nginx.service
+Wants=nginx.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+SupplementaryGroups=adm
+ExecStart=/usr/bin/python3 /usr/local/libexec/streaming-edge-delivery-collector.py --log-file /var/log/nginx/streaming-delivery.jsonl --listen-address {{ streaming_edge_delivery_collector_address }}:9127 --max-entities 512 --queue-size 4096
+Restart=on-failure
+RestartSec=3s
+CPUQuota=10%
+MemoryMax=64M
+TasksMax=8
+LimitNOFILE=64
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+ReadOnlyPaths=/var/log/nginx
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

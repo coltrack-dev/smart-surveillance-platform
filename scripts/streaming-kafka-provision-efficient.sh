@@ -43,8 +43,9 @@ measure() {
 # One authenticated topic description replaces both a separate list request
 # and dozens of redundant Kafka JVM invocations on a repeat install.
 measure topics-describe "$describe_out" "$topics" --bootstrap-server "$bootstrap" --command-config "$client" --describe
-grep '^Topic: ' "$describe_out" | sed -E 's/^Topic: ([^[:space:]]+).*/\1/' > "$topics_out"
-test -s "$topics_out"
+# A fresh broker can legitimately return no topic rows. Keep an empty
+# inventory so the idempotent ensure_topic loop below provisions the set.
+awk '/^Topic: / { sub(/^Topic: /, ""); sub(/[[:space:]].*$/, ""); print }' "$describe_out" > "$topics_out"
 measure acls-list "$acls_out" "$acls" --bootstrap-server "$bootstrap" --command-config "$client" --list
 
 acl_inventory="$(mktemp /tmp/streaming-kafka-acl-inventory.XXXXXX.txt)"

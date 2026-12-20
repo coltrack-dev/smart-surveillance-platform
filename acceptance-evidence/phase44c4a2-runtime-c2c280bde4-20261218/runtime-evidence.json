@@ -1,0 +1,58 @@
+{
+  "status": "PASS",
+  "application_project": "phase44c4a2-vmware-stream-c2c280bde4",
+  "monitoring_project": "phase44c4a2-vmware-monitor-c2c280bde4",
+  "application_subnets": {
+    "streaming": "10.254.216.0/24",
+    "monitoring": "10.253.216.0/24",
+    "application_observe": "10.252.216.0/24"
+  },
+  "image_ids": {
+    "phase44c2c/stream-service:release-895b538-c2c": "sha256:ae05fab88c36e0a727282a379e7d78f0d3135ca48d360265c2d81135fb9231b7",
+    "surveillance/video-ingest-agent:phase44c3-20261218": "sha256:a3e7e7c721eda2752a5842268d23f333540ae9e027f6993164ef9f0be8b2fab9",
+    "prom/prometheus@sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702": "sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702",
+    "grafana/grafana:11.5.2@sha256:8b37a2f028f164ce7b9889e1765b9d6ee23fec80f871d156fbf436d6198d32b7": "sha256:8b37a2f028f164ce7b9889e1765b9d6ee23fec80f871d156fbf436d6198d32b7",
+    "bluenviron/mediamtx:1.13.1": "sha256:0296ef41522724a35d0be1c42f84824f8aa3e664e4af949cdddc2bdf30b6c364",
+    "postgres:16.13-alpine": "sha256:4e6e670bb069649261c9c18031f0aded7bb249a5b6664ddec29c013a89310d50",
+    "redis:8.12.0-alpine3.23": "sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483",
+    "nginx:1.28.0-alpine": "sha256:30f1c0d78e0ad60901648be663a710bdadf19e4c10ac6782c235200619158284",
+    "python:3.12-alpine": "sha256:cacea6413405af7efdaae645a67f890109dc8a3b5f138162491a2e56e87306a8",
+    "surveillance/camera-gateway:streaming": "sha256:06f1c84d2052a22e3091a9fb6ef2e8b3df86023c037266952845e6054c79ec94"
+  },
+  "checks": {
+    "ansible_monitoring_runtime_deploy": "PASS",
+    "stream_service_oauth_scrape_up": "PASS",
+    "rust_agent_bearer_scrape_up": "PASS",
+    "single_independent_prometheus_both_targets": "PASS",
+    "agent_metrics_bearer_authentication": "PASS",
+    "ffmpeg_metric_samples_scraped": "PASS",
+    "authorized_hls_playback": "PASS",
+    "stream_service_playback_metric_sample": "PASS",
+    "grafana_camera_telemetry_queries": "PASS",
+    "monitoring_network_attachment": "PASS",
+    "playback_during_prometheus_outage": "PASS",
+    "scrape_recovery_after_prometheus_restart": "PASS",
+    "monitoring_configuration_and_network_rollback": "PASS"
+  },
+  "started_at": "2026-12-18T15:46:43.645113+00:00",
+  "grafana_queries": {
+    "Application-served HLS traffic": {
+      "frames": 1,
+      "status": "PASS"
+    },
+    "FFmpeg resident memory": {
+      "frames": 1,
+      "status": "PASS"
+    }
+  },
+  "ffmpeg_camera_id_recorded": false,
+  "authenticated_jobs": [
+    "stream-service",
+    "video-ingest-agent"
+  ],
+  "hls_segment_bytes": 65536,
+  "outage_hls_segment_bytes": 65536,
+  "rollback_application_members_remaining": 0,
+  "volumes_deleted": false,
+  "finished_at": "2026-12-18T15:47:48.925989+00:00"
+}

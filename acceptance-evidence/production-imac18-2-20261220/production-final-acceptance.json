@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "capturedAt": "2026-12-20",
+  "target": {
+    "host": "iMac18-2",
+    "composeProject": "phase426b-imac18-2",
+    "releaseVersion": "v4.4.0-demo.1",
+    "sourceRevision": "c5c0df8e72826c99ada6d8b1852a031e2f78f4e1",
+    "manifestSha256": "9f218b5f2154ad2d0e38893a9ce1db68967107eda0d2b824034b8d351d15b6e1"
+  },
+  "application": {
+    "readiness": "PASS",
+    "runningServices": 13,
+    "missingServices": 0,
+    "databaseMigrations": "PASS",
+    "deploymentJournal": "FINALIZED; pending file absent",
+    "knownGoodHistory": ["v4.2.6-demo.1", "v4.4.0-demo.1"],
+    "usersBeforeAfter": {"before": 5, "after": 5, "preserved": true},
+    "keycloakAuthentication": "PASS",
+    "camera": "I-287 ONLINE after operator restarted the RTSP publisher",
+    "privateHls": {
+      "status": "PASS",
+      "requests": 13,
+      "failedRequests": 0,
+      "playlistRequests": 6,
+      "segmentRequests": 3,
+      "sessionReleaseRequests": 1
+    },
+    "containerIdsDuringMonitoringReconcile": "UNCHANGED"
+  },
+  "monitoring": {
+    "overall": "PASS",
+    "prometheus": "healthy; authenticated API 200; unauthenticated API 401",
+    "grafana": "healthy; datasource OK",
+    "targetsUp": [
+      "host",
+      "cadvisor",
+      "docker-containers",
+      "mediamtx",
+      "prometheus",
+      "stream-service",
+      "camera-gateway",
+      "video-ingest-agent"
+    ],
+    "dashboards": [
+      "streaming-platform-overview",
+      "streaming-infra",
+      "streaming-containers",
+      "streaming-camera-telemetry"
+    ],
+    "hostInterface": "wlp2s0",
+    "cameraTelemetry": "PASS; path ownership, ingress/egress bytes, FFmpeg CPU/RSS/lifecycle and playback metrics queried",
+    "playbackMetricObservation": "authorized session series returned; no active authorized session at telemetry snapshot; HLS smoke passed separately",
+    "containerMetricSource": "restricted read-only Docker API stats exporter supplied CPU, memory and network series for all 13 application containers",
+    "cadvisorLimitation": "cAdvisor service and target are healthy, but its Docker rootfs factory is unavailable with this Engine/containerd setup because the containerd socket is intentionally not mounted",
+    "alertmanager": "DEFERRED",
+    "publicEdgeAccounting": "DEFERRED"
+  },
+  "preservation": {
+    "prometheusVolume": "streaming-monitoring_streaming-monitoring-prometheus-data",
+    "grafanaVolume": "streaming-monitoring_streaming-monitoring-grafana-data",
+    "volumeCreatedAt": "2026-12-17T20:58:21+07:00",
+    "volumesPreserved": true,
+    "imageRebuild": false,
+    "rollback": false,
+    "publicVpsModified": false,
+    "kafkaDataDeleted": false
+  },
+  "verification": {
+    "focusedTests": "14 passed, 0 failed",
+    "ansibleSyntaxCheck": "PASS",
+    "gitDiffCheck": "PASS",
+    "monitoringAcceptanceEvidence": "monitoring-acceptance.json",
+    "cameraTelemetryEvidence": "camera-telemetry-acceptance.json",
+    "releaseStatusEvidence": "final-release-status.json",
+    "volumeEvidence": "monitoring-volumes.json"
+  }
+}

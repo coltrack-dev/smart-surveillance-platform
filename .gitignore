@@ -147,3 +147,16 @@ agents/*/data/
 
 # Locally built release images are recorded in Docker; keep only manifests here.
 /local-releases/
+
+# Local runtime data and generated model output
+/data/
+/services/recording-service/data/
+/services/stream-service/data/
+/yolo11n.pt
+
+# Rust build output and local Gateway diagnostics
+/gateways/*/target/
+/gateways/gateway-transport-core/diagnostics/
+
+# Offline release bundles are generated artifacts
+/release-artifacts/distribution/

@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -55,6 +56,25 @@ class ReleaseTransitionTest(unittest.TestCase):
         result = transition.classify_migrations(self.old_hash, self.old_hash, None, self.current, self.target, True)
         self.assertEqual("no-schema-change", result)
 
+    def test_upgrade_order_requires_higher_semver_and_rejects_the_previous_candidate(self):
+        transition.validate_release_order("v4.2.6-demo.1", "v4.4.0-demo.1", rollback=False)
+        with self.assertRaisesRegex(ValueError, "must be greater"):
+            transition.validate_release_order("v4.2.6-demo.1", "v3.8.0-local.8", rollback=False)
+
+    def test_semver_prerelease_order_uses_numeric_identifiers(self):
+        self.assertGreater(transition.compare_semver("v4.4.0-demo.10", "v4.4.0-demo.2"), 0)
+        self.assertLess(transition.compare_semver("v4.4.0-demo.2", "v4.4.0"), 0)
+        self.assertEqual(0, transition.compare_semver("v4.4.0-demo.1", "v4.4.0-demo.1"))
+
+    def test_rollback_may_target_lower_semver_but_still_uses_rollback_flow(self):
+        transition.validate_release_order("v4.4.0-demo.1", "v4.2.6-demo.1", rollback=True)
+
+    def test_semver_rejects_leading_zero_core_and_numeric_prerelease(self):
+        for value in ("v04.4.0-demo.1", "v4.4.0-demo.01"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "valid SemVer|leading-zero"):
+                    transition.parse_semver(value)
+
     def test_changed_inventory_without_review_fails_closed(self):
         with self.assertRaisesRegex(ValueError, "compatibility review is required"):
             transition.classify_migrations(self.old_hash, self.new_hash, None, self.current, self.target, False)
@@ -86,6 +106,36 @@ class ReleaseTransitionTest(unittest.TestCase):
             return CompletedProcess(args[0], 0, json.dumps({"Id": "sha256:" + "b" * 64}), "")
         with self.assertRaisesRegex(ValueError, "missing or mismatched: gateway-agent"):
             transition.inspect_local_images(manifest, "gateway-agent", runner)
+
+    def test_release_artifact_checksums_accept_player_build_config(self):
+        release = self.root / "release"
+        release.mkdir()
+        artifacts = {
+            "release-manifest.json": json.dumps({
+                "releaseVersion": "v4.4.0-demo.1",
+                "sourceRevision": "c" * 40,
+                "databaseMigrationInventorySha256": self.old_hash,
+                "images": [{"name": "camera", "tag": "camera:v4.4.0-demo.1",
+                            "imageId": "sha256:" + "a" * 64}],
+                "thirdPartyImages": [],
+            }),
+            "streaming-local-images.env": "STREAMING_CAMERA_IMAGE=camera:v4.4.0-demo.1\n",
+            "player-build-config.env": "STREAMING_PUBLIC_API_URL=https://example.invalid/api\n",
+        }
+        for name, content in artifacts.items():
+            (release / name).write_text(content, encoding="utf-8")
+        sums = "".join(
+            f"{hashlib.sha256(content.encode('utf-8')).hexdigest()}  {name}\n"
+            for name, content in artifacts.items()
+        )
+        (release / "SHA256SUMS").write_text(sums, encoding="utf-8")
+
+        result = transition.verify_release_artifacts(release / "release-manifest.json")
+        self.assertEqual("v4.4.0-demo.1", result["releaseVersion"])
+
+        (release / "player-build-config.env").write_text("tampered\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "checksum mismatch: player-build-config.env"):
+            transition.verify_release_artifacts(release / "release-manifest.json")
 
     def test_changed_gateway_agent_pair_requires_contract(self):
         with self.assertRaisesRegex(ValueError, "accepted exact-pair"):

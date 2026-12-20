@@ -26,10 +26,52 @@ SCOPES = {
 MIGRATION_CLASSES = {"proven-backward-compatible", "unverified", "incompatible", "destructive"}
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
+SEMVER = re.compile(
+    r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
+)
 
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def parse_semver(value: str) -> tuple[tuple[int, int, int], tuple[str, ...] | None]:
+    match = SEMVER.fullmatch(value)
+    if not match:
+        raise ValueError(f"release version is not valid SemVer: {value}")
+    prerelease = match.group(4).split(".") if match.group(4) else None
+    if prerelease and any(part.isdigit() and len(part) > 1 and part.startswith("0") for part in prerelease):
+        raise ValueError(f"release version has a leading-zero numeric prerelease identifier: {value}")
+    return tuple(map(int, match.group(1, 2, 3))), tuple(prerelease) if prerelease else None
+
+
+def compare_semver(left: str, right: str) -> int:
+    left_core, left_pre = parse_semver(left)
+    right_core, right_pre = parse_semver(right)
+    if left_core != right_core:
+        return (left_core > right_core) - (left_core < right_core)
+    if left_pre is None or right_pre is None:
+        if left_pre is None and right_pre is None:
+            return 0
+        return 1 if left_pre is None else -1
+    for left_part, right_part in zip(left_pre, right_pre):
+        if left_part == right_part:
+            continue
+        left_numeric, right_numeric = left_part.isdigit(), right_part.isdigit()
+        if left_numeric and right_numeric:
+            return (int(left_part) > int(right_part)) - (int(left_part) < int(right_part))
+        if left_numeric != right_numeric:
+            return -1 if left_numeric else 1
+        return (left_part > right_part) - (left_part < right_part)
+    return (len(left_pre) > len(right_pre)) - (len(left_pre) < len(right_pre))
+
+
+def validate_release_order(current_version: str, target_version: str, *, rollback: bool) -> None:
+    parse_semver(current_version)
+    parse_semver(target_version)
+    if not rollback and compare_semver(target_version, current_version) <= 0:
+        raise ValueError("upgrade target SemVer must be greater than the active release; use explicit reviewed rollback for an older release")
 
 
 def read_json(path: Path, label: str) -> dict[str, Any]:
@@ -60,6 +102,8 @@ def verify_release_artifacts(manifest_path: Path) -> dict[str, Any]:
     for name in ("streaming-local-images.env", "streaming-production-images.env"):
         if (directory / name).is_file():
             required.add(name)
+    if (directory / "player-build-config.env").is_file():
+        required.add("player-build-config.env")
     if set(rows) != required:
         raise ValueError("release SHA256SUMS inventory does not match release metadata")
     for name, digest in rows.items():
@@ -231,6 +275,9 @@ def main() -> int:
             raise ValueError("current status lacks complete release and migration identity; refresh status through the supported installer")
         same_release = (current["releaseVersion"] == target["releaseVersion"]
                         and current["sourceRevision"] == target["sourceRevision"])
+        validate_release_order(current["releaseVersion"], target["releaseVersion"], rollback=args.rollback)
+        if not same_release and not args.rollback and compare_semver(target["releaseVersion"], current["releaseVersion"]) == 0:
+            raise ValueError("a different source revision cannot reuse the active release SemVer")
         if args.rollback:
             if args.known_good_history is None:
                 raise ValueError("rollback requires the preserved known-good release history")

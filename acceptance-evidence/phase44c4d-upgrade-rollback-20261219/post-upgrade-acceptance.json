@@ -1,0 +1,105 @@
+{
+  "acceptance": "phase44c4d-vmware-upgrade-acceptance",
+  "overallStatus": "PARTIAL",
+  "composeProject": "phase44c4d-upg2-20261219",
+  "source": {
+    "releaseVersion": "v4.2.6-demo.1",
+    "sourceRevision": "3d307707b4165a5862102e20f9b8ae35e503f990",
+    "knownGoodBeforeUpgrade": true
+  },
+  "target": {
+    "releaseVersion": "v4.4.0-demo.1",
+    "sourceRevision": "c5c0df8e72826c99ada6d8b1852a031e2f78f4e1",
+    "manifestSha256": "029e9770343e265c032c094e3416b066db5304be8c8f1731b789daf671281da6",
+    "knownGood": true,
+    "playbackSmoke": "PASS",
+    "databaseMigrationState": "verified",
+    "databaseMigrationInventorySha256Unchanged": "80564fe712f266f30f622d56804aa59911de024212293441472cad65b2692680",
+    "pendingJournal": false
+  },
+  "transaction": {
+    "initialTargetAnsibleSeconds": 286,
+    "sameTargetInterruptedJournalRecoverySeconds": 241,
+    "totalAnsibleOperationSeconds": 527,
+    "recoveryRecap": {
+      "ok": 87,
+      "changed": 5,
+      "failed": 0,
+      "skipped": 45
+    },
+    "serviceDowntime": "NOT MEASURED; no continuous outage probe or usable lifecycle event interval was captured",
+    "rollback": "NOT RUN",
+    "secondUpgrade": "NOT RUN"
+  },
+  "preservation": {
+    "tenantId": "bdfc71ee-e21a-4abb-afee-88ba641f658e",
+    "userId": "ae355062-6443-4759-85c2-68886929e4f1",
+    "keycloakSubject": "6481fb37-75ef-4246-919f-cc20263b0568",
+    "cameraId": "ae222035-6e15-40f6-a4f0-806052544983",
+    "broadcastId": "cf9bed34-8f1d-4abb-bb53-ae1934e085cc",
+    "broadcastPublicId": "d5790758-f8f9-4c21-9d00-7e43dc33bfe4",
+    "tenantUserCameraBroadcastRelationships": "PASS; exact IDs and ownership unchanged",
+    "roles": ["ADMIN", "OPERATOR", "OWNER", "VIEWER"],
+    "activeMembership": "OWNER",
+    "keycloakAuthenticationAndSubjectMapping": "PASS",
+    "crossTenantIsolation": "PASS; own camera HTTP 200, foreign tenant HTTP 404",
+    "encryptedCameraCredential": "PASS; stored-credential source probe ONLINE",
+    "cameraIngestionAndPublishedRtsp": "PASS; source probe ONLINE and synthetic source H.264",
+    "privateHls": {
+      "status": "PASS",
+      "viewers": 1,
+      "durationSeconds": 5.01,
+      "requests": 13,
+      "admissionAndRenewalRequests": 3,
+      "playlistRequests": 6,
+      "segmentRequests": 3,
+      "releaseRequests": 1,
+      "failures": 0,
+      "bytes": 5321645,
+      "httpLatencyP50Ms": 26.11,
+      "httpLatencyP95Ms": 50.24
+    },
+    "flywayHistories": "PASS; identity, camera and stream versions successful and migration inventory unchanged",
+    "persistentVolumes": [
+      "phase44c4d-upg2-20261219_streaming-db-data",
+      "phase44c4d-upg2-20261219_streaming-hls-data",
+      "phase44c4d-upg2-20261219_streaming-kafka-data",
+      "phase44c4d-upg2-20261219_streaming-keycloak-db-data"
+    ],
+    "kafkaReadinessAndProvisioning": "PASS",
+    "redisHealth": "PASS",
+    "publicPlayerBuildEndpointsChanged": false,
+    "productionTrafficRouted": false
+  },
+  "backup": {
+    "status": "PASS; encrypted logical backup decrypted in memory and all archived checksums verified",
+    "file": "/tmp/phase44c4d-upgrade-rollback-20261219/encrypted-backups/streaming-20261219T092239Z.tar.gz.gpg",
+    "bytes": 129729,
+    "sha256": "cdd6fa9acddca4b166d7750426ab3866f240a556f5590ecaba40d1fd0bc6a7bc",
+    "archiveFiles": 34,
+    "verifiedChecksumEntries": 33,
+    "contains": ["streaming PostgreSQL logical dump", "Keycloak PostgreSQL logical dump", "Kafka topic, ACL and consumer-group metadata"],
+    "limitations": "logical backup does not contain Kafka records/offsets or volume snapshots; original Kafka volume was preserved"
+  },
+  "monitoringAcceptance": {
+    "status": "NOT RUN / BLOCKED",
+    "reason": "monitoring secret-file validator requires Grafana UID/GID ownership; managed host denied chown, so validator was not bypassed",
+    "prometheusAndGrafanaActivation": "NOT RUN",
+    "hostAndContainerResourceMetrics": "NOT RUN",
+    "mediamtxPerCameraTrafficScrape": "NOT RUN",
+    "agentFfmpegCpuRssLifecycleScrape": "NOT RUN",
+    "streamPlaybackSessionsAndBytesScrape": "NOT RUN",
+    "singleHostEdgeDeliveryMetrics": "NOT RUN",
+    "provisionedDashboardVerification": "NOT RUN",
+    "playbackWithPrometheusStoppedAndScrapeRecovery": "NOT RUN",
+    "monitoringContainersStarted": false
+  },
+  "safety": {
+    "releaseImagesRebuilt": false,
+    "volumesDeleted": false,
+    "dockerPrune": false,
+    "operationalImacAccessed": false,
+    "publicVpsAccessed": false,
+    "secretsPrinted": false
+  }
+}

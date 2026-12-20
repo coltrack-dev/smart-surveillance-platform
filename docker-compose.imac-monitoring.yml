@@ -24,6 +24,8 @@ services:
       - streaming-monitoring-prometheus-data:/prometheus
     secrets:
       - prometheus-operator-password
+      - streaming-monitoring-oidc-client-secret
+      - streaming-agent-metrics-token
     ports:
       - "127.0.0.1:${MONITORING_PROMETHEUS_PORT:-9090}:9090"
     extra_hosts:
@@ -45,7 +47,7 @@ services:
       options:
         max-size: "20m"
         max-file: "5"
-    networks: [monitoring, streaming-observe]
+    networks: [monitoring, application-observe]
 
   grafana:
     image: grafana/grafana:11.5.2@sha256:8b37a2f028f164ce7b9889e1765b9d6ee23fec80f871d156fbf436d6198d32b7
@@ -176,7 +178,11 @@ services:
       start_period: 15s
     restart: unless-stopped
     logging: *rotating_logs
-    networks: [monitoring, docker-collector]
+    networks:
+      monitoring:
+        aliases: [docker-container-exporter]
+      docker-collector:
+        aliases: [docker-container-exporter]
     depends_on:
       docker-api-filter:
         condition: service_healthy
@@ -237,13 +243,18 @@ services:
     restart: unless-stopped
     logging: *rotating_logs
     networks:
-      - monitoring
+      monitoring:
+        aliases: [cadvisor]
 
 secrets:
   prometheus-operator-password:
     file: ./secrets/prometheus-operator-password
   grafana-admin-password:
     file: ./secrets/grafana-admin-password
+  streaming-monitoring-oidc-client-secret:
+    file: ./secrets/streaming-monitoring-oidc-client-secret
+  streaming-agent-metrics-token:
+    file: ./secrets/streaming-agent-metrics-token
 
 volumes:
   streaming-monitoring-prometheus-data: {}
@@ -258,9 +269,13 @@ networks:
       config:
         - subnet: ${MONITORING_SUBNET:-10.253.240.0/24}
           gateway: ${MONITORING_HOST_BRIDGE_IP:-10.253.240.1}
-  streaming-observe:
-    external: true
-    name: phase426b-imac18-2_default
+  application-observe:
+    name: streaming-monitoring-application-observe
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${MONITORING_APPLICATION_SUBNET:-10.253.241.0/24}
   docker-api:
     name: streaming-monitoring-docker-api
     internal: true

@@ -1,0 +1,30 @@
+[
+    {
+        "CreatedAt": "2026-12-17T20:58:21+07:00",
+        "Driver": "local",
+        "Labels": {
+            "com.docker.compose.config-hash": "771c4334958b05994190b3037104340a02a69030bcb2fe749637d92eb73122a2",
+            "com.docker.compose.project": "streaming-monitoring",
+            "com.docker.compose.version": "5.8.1",
+            "com.docker.compose.volume": "streaming-monitoring-prometheus-data"
+        },
+        "Mountpoint": "/var/lib/docker/volumes/streaming-monitoring_streaming-monitoring-prometheus-data/_data",
+        "Name": "streaming-monitoring_streaming-monitoring-prometheus-data",
+        "Options": null,
+        "Scope": "local"
+    },
+    {
+        "CreatedAt": "2026-12-17T20:58:21+07:00",
+        "Driver": "local",
+        "Labels": {
+            "com.docker.compose.config-hash": "f6f84dadf77814bc69583cf02dfda05057e48e835e2a6690fd27cd4f43077474",
+            "com.docker.compose.project": "streaming-monitoring",
+            "com.docker.compose.version": "5.8.1",
+            "com.docker.compose.volume": "streaming-monitoring-grafana-data"
+        },
+        "Mountpoint": "/var/lib/docker/volumes/streaming-monitoring_streaming-monitoring-grafana-data/_data",
+        "Name": "streaming-monitoring_streaming-monitoring-grafana-data",
+        "Options": null,
+        "Scope": "local"
+    }
+]
