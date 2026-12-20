@@ -45,11 +45,13 @@ class MediaMtxCameraTelemetryDashboardTest(unittest.TestCase):
             self.assertEqual(variable["allValue"], "[0-9a-fA-F-]{36}")
         self.assertIn("video_ingest_camera_process_running", camera["query"]["query"])
         self.assertNotIn("tenant_id", camera["query"]["query"])
-        self.assertIn("streaming_playback_delivery_bytes_total", tenant["query"]["query"])
+        self.assertIn("streaming_playback_authorized_sessions", tenant["query"]["query"])
+        self.assertNotIn("streaming_playback_delivery_bytes_total", tenant["query"]["query"])
         self.assertIn('tenant_id=~"[0-9a-fA-F-]{36}"', tenant["query"]["query"])
         self.assertNotIn("unattributed", tenant["query"]["query"])
         self.assertIn("do not depend on playback", camera["description"])
         self.assertIn("Agent metrics do not carry tenant_id", tenant["description"])
+        self.assertIn("database-backed session snapshot", tenant["description"])
 
     def test_camera_selector_accepts_only_camera_uuid_not_tenant_path(self):
         variable = self.dashboard["templating"]["list"][0]
@@ -110,7 +112,7 @@ class MediaMtxCameraTelemetryDashboardTest(unittest.TestCase):
             "FFmpeg resident memory": "video_ingest_camera_process_resident_memory_bytes",
             "FFmpeg process uptime": "video_ingest_camera_process_uptime_seconds",
             "FFmpeg process running": "video_ingest_camera_process_running",
-            "FFmpeg processing progress": "video_ingest_camera_last_progress_timestamp_seconds",
+            "Seconds since FFmpeg progress": "time() - video_ingest_camera_last_progress_timestamp_seconds",
             "Published output readiness": "video_ingest_camera_published_output_ready",
             "Automatic restart rate": "rate(video_ingest_camera_process_restarts_total",
             "Automatic restarts in range": "increase(video_ingest_camera_process_restarts_total",
@@ -127,10 +129,81 @@ class MediaMtxCameraTelemetryDashboardTest(unittest.TestCase):
             expression = " ".join(target["expr"] for target in panel["targets"])
             self.assertIn(metric, expression, title)
             self.assertIn('camera_id=~"${camera_id}"', expression, title)
-            self.assertEqual(panel["fieldConfig"]["defaults"]["noValue"], "No data", title)
+            expected_no_value = (
+                "Unknown — no progress timestamp" if title == "Seconds since FFmpeg progress"
+                else "Unknown" if title in ("FFmpeg process running", "Published output readiness", "Recovery in progress")
+                else "No data"
+            )
+            self.assertEqual(panel["fieldConfig"]["defaults"]["noValue"], expected_no_value, title)
         self.assertIn("video_ingest_camera_published_output_ready", panels["Output readiness and recovery timeline"]["targets"][0]["expr"])
         self.assertIn("video_ingest_camera_recovery_in_progress", panels["Output readiness and recovery timeline"]["targets"][1]["expr"])
-        self.assertIn("does not prove physical camera packet reception", panels["FFmpeg processing progress"]["description"])
+        self.assertIn("not physical camera packet reception", panels["Seconds since FFmpeg progress"]["description"])
+
+    def test_path_and_process_statuses_distinguish_ready_stopped_and_unknown(self):
+        panels = {panel["title"]: panel for panel in self.panels}
+        availability = panels["Camera path availability"]
+        self.assertIn('state="ready"', availability["targets"][0]["expr"])
+        self.assertIn("paths_bytes_received", availability["targets"][0]["expr"])
+        self.assertEqual(
+            availability["targets"][0]["expr"].count("("),
+            availability["targets"][0]["expr"].count(")"),
+            "Camera availability PromQL must have balanced parentheses",
+        )
+        self.assertEqual(availability["fieldConfig"]["defaults"]["noValue"], "Unknown")
+        self.assertEqual(availability["fieldConfig"]["defaults"]["mappings"][0]["options"]["0"]["text"], "Not ready")
+        self.assertEqual(availability["fieldConfig"]["defaults"]["mappings"][0]["options"]["1"]["text"], "Ready")
+        expected = {
+            "FFmpeg process running": {"0": "Stopped", "1": "Running"},
+            "Published output readiness": {"0": "Not ready", "1": "Ready"},
+            "Recovery in progress": {"0": "Idle", "1": "Recovering"},
+        }
+        for title, labels in expected.items():
+            defaults = panels[title]["fieldConfig"]["defaults"]
+            self.assertEqual(defaults["noValue"], "Unknown", title)
+            mapped = defaults["mappings"][0]["options"]
+            for value, text in labels.items():
+                self.assertEqual(mapped[value]["text"], text, title)
+
+    def test_delivery_sessions_are_distinct_and_hidden_when_tracker_is_unreliable(self):
+        panels = {panel["title"]: panel for panel in self.panels}
+        authorized = panels["Authorized playback sessions"]["targets"][0]["expr"]
+        delivery = panels["Recent media delivery sessions"]["targets"][0]["expr"]
+        health = panels["Playback telemetry health"]["targets"][0]["expr"]
+        self.assertIn("streaming_playback_authorized_sessions", authorized)
+        self.assertIn("streaming_playback_active_delivery_sessions", delivery)
+        self.assertIn("streaming_playback_telemetry_failures_total", delivery)
+        self.assertIn('up{job="stream-service"}', delivery)
+        self.assertNotIn("streaming_playback_authorized_sessions", delivery)
+        self.assertIn("streaming_playback_telemetry_failures_total", health)
+        self.assertIn("up{job=\"stream-service\"}", health)
+        self.assertIn("never replaced by the authorized-session count", panels["Recent media delivery sessions"]["description"])
+
+    def test_units_are_correct_and_informational_panels_have_no_thresholds(self):
+        panels = {panel["title"]: panel for panel in self.panels}
+        expected_units = {
+            "Incoming bitrate at MediaMTX": "bps",
+            "Outgoing bitrate from MediaMTX": "bps",
+            "Received during selected time range": "bytes",
+            "Transmitted during selected time range": "bytes",
+            "FFmpeg CPU utilization": "percentunit",
+            "FFmpeg resident memory": "bytes",
+            "FFmpeg process uptime": "s",
+            "Seconds since FFmpeg progress": "s",
+        }
+        for title, unit in expected_units.items():
+            defaults = panels[title]["fieldConfig"]["defaults"]
+            self.assertEqual(defaults["unit"], unit, title)
+            self.assertNotIn("thresholds", defaults, title)
+
+    def test_dashboard_panel_layout_is_compact_and_has_no_overlaps(self):
+        for index, first in enumerate(self.panels):
+            x, y, width, height = (first["gridPos"][key] for key in ("x", "y", "w", "h"))
+            self.assertLessEqual(x + width, 24, first["title"])
+            for second in self.panels[index + 1:]:
+                sx, sy, sw, sh = (second["gridPos"][key] for key in ("x", "y", "w", "h"))
+                overlaps = x < sx + sw and sx < x + width and y < sy + sh and sy < y + height
+                self.assertFalse(overlaps, f"{first['title']} overlaps {second['title']}")
+        self.assertLessEqual(max(panel["gridPos"]["h"] for panel in self.panels), 4)
 
     def test_agent_scrape_uses_bearer_secret_file_on_internal_target(self):
         config = (ROOT / "deploy/monitoring/streaming-production.yml").read_text(encoding="utf-8")

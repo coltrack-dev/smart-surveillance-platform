@@ -1,0 +1,110 @@
+{
+  "phase": "4.6A.3",
+  "observed_at_utc": "2026-12-20T05:26:20Z",
+  "production_target": "iMac18-2, v4.4.0-demo.1",
+  "sanitization": "No UUIDs, credentials, customer identifiers, or raw Redis values are recorded.",
+  "grafana_proxy": {
+    "datasource_uid": "prometheus",
+    "all_camera_variable_equivalent": {
+      "status": "PASS",
+      "camera_options": 1,
+      "tenant_options_from_previous_delivery_metric": 0,
+      "tenant_options_from_db_backed_authorized_session_metric": 1,
+      "specific_tenant_authorized_session_series": 1
+    },
+    "all_camera_path_availability": {
+      "status": "PASS",
+      "series": 1,
+      "value": 1,
+      "meaning": "Ready"
+    },
+    "selected_camera_path_availability_repeat": {
+      "before_fix": "FAIL",
+      "http_status": 400,
+      "sanitized_error": "Prometheus parse error: unclosed left parenthesis",
+      "root_cause": "The Camera path availability expression was missing the final closing parenthesis for the historical-counter fallback.",
+      "fix": "Added the closing parenthesis and a focused balanced-parenthesis regression assertion.",
+      "after_fix": {
+        "status": "PASS",
+        "grafana_proxy_series": 1,
+        "value": 1,
+        "meaning": "Ready"
+      }
+    },
+    "playback_and_agent_samples": {
+      "stream_service_scrape": "UP",
+      "playback_telemetry_failures_increase_5m": 20,
+      "authorized_playback_sessions": 1,
+      "application_served_hls_positive_rate_series": 1,
+      "guarded_recent_delivery_session_series": 0,
+      "application_served_hls_rate_series": 2,
+      "mediamtx_incoming_bitrate_positive_series": 1,
+      "mediamtx_outgoing_bitrate_positive_series": 1,
+      "mediamtx_selected_range_rx_bytes_series": 1,
+      "mediamtx_selected_range_tx_bytes_series": 1,
+      "ffmpeg_cpu_series": 1,
+      "ffmpeg_progress_seconds_series": 1,
+      "ffmpeg_rss_series": 1,
+      "ffmpeg_uptime_series": 1,
+      "published_output_readiness_series": 1,
+      "lifecycle_promql_queries_returned_http_success": true,
+      "restart_failure_and_recovery_event_series": 0,
+      "recovery_in_progress_series": 0,
+      "output_readiness_timeline_series": 1
+    }
+  },
+  "redis_acl_diagnosis": {
+    "method": "Read-only ACL metadata and command probes; no password or key contents recorded.",
+    "app_key_patterns_include_telemetry_namespace": false,
+    "telemetry_namespace": "streaming:playback:telemetry:v1:*",
+    "required_operations_missing_from_observed_acl": [
+      "HGETALL",
+      "HDEL",
+      "DEL"
+    ],
+    "read_only_hgetall_probe": "NOPERM",
+    "conclusion": "The active delivery tracker cannot reliably persist/read its Redis state under the observed production ACL. Tracker refresh failures explain why the active delivery gauge is suppressed while authorized-session and application-served-byte telemetry are independent."
+  },
+  "implementation_defaults_confirmed_from_source": {
+    "successful_segment_required_to_mark_delivery": true,
+    "refresh_interval_seconds": 15,
+    "inactivity_ttl_seconds": 90,
+    "redis_state_ttl_seconds_minimum": 180
+  },
+  "camera_display_name": {
+    "trusted_metric_label_available": false,
+    "future_work": "Provide a trusted metadata join/source; do not infer tenant or camera names from path strings or untrusted request labels."
+  },
+  "runtime_acceptance": {
+    "active_camera_without_viewers": "NOT RUN in this phase",
+    "authorized_hls_viewer": "Production proxy snapshot observed one authorized session and positive application-served HLS bytes; no controlled viewer was started because no fresh authorized smoke token was available and credential refresh is prohibited",
+    "delivery_activity_refresh_and_expiry": "NOT RUN; blocked by observed Redis ACL and lack of authorized viewer token",
+    "application_or_monitoring_service_restart": "NOT PERFORMED",
+    "application_image_build": "NOT PERFORMED",
+    "redis_acl_or_credentials_change": "NOT PERFORMED",
+    "monitoring_volume_change": "NOT PERFORMED"
+  },
+  "dashboard_provisioning": {
+    "mechanism": "Existing Ansible camera-telemetry action",
+    "dashboard_copy": "CHANGED",
+    "read_only_acceptance": "PASS",
+    "grafana_dashboard_api_provisioned": true,
+    "selected_tenant_variable_source": "streaming_playback_authorized_sessions",
+    "selected_camera_availability_query": "PASS",
+    "scope_note": "The final run started at the dashboard copy task. Two earlier broad action runs also refreshed /opt/streaming-monitoring/state/camera-telemetry-baseline.json before copying the dashboard. No container/service was restarted; the baseline write was not reverted because that would require another production state write.",
+    "application_or_monitoring_service_restart_or_recreate": "NOT PERFORMED",
+    "evidence_log": "provisioning.log"
+  },
+  "focused_checks": {
+    "scripts.tests.test_mediamtx_camera_telemetry_dashboard": {
+      "status": "PASS",
+      "test_methods": 16,
+      "executed": 16,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "dashboard_json_parse": "PASS",
+    "git_diff_check": "PASS"
+  }
+}

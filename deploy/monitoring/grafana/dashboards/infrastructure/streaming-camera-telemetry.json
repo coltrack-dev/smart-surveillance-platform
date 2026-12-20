@@ -22,12 +22,12 @@
       "id": 1,
       "type": "stat",
       "title": "Camera path availability",
-      "description": "1 means the selected MediaMTX path is ready; 0 means it was seen in the last 30 days but is not currently ready. No data means no retained path counter sample is available.",
+      "description": "Ready means MediaMTX reports the selected path as ready. Not ready means a retained path counter exists but the ready path is absent. Unknown means no retained path counter or the MediaMTX query is unavailable.",
       "gridPos": {
         "x": 0,
         "y": 0,
         "w": 6,
-        "h": 5
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -35,7 +35,7 @@
       },
       "targets": [
         {
-          "expr": "max by(camera_id) (label_replace(paths{job=\"mediamtx\",state=\"ready\",name=~\"^([0-9a-fA-F-]{36}/)?${camera_id}$\"}, \"camera_id\", \"$2\", \"name\", \"^([0-9a-fA-F-]{36}/)?([0-9a-fA-F-]{36})$\")) or on(camera_id) (0 * max by(camera_id) (label_replace(last_over_time(paths_bytes_received{job=\"mediamtx\",name=~\"^([0-9a-fA-F-]{36}/)?${camera_id}$\"}[30d]), \"camera_id\", \"$2\", \"name\", \"^([0-9a-fA-F-]{36}/)?([0-9a-fA-F-]{36})$\"))",
+          "expr": "max by(camera_id) (label_replace(paths{job=\"mediamtx\",state=\"ready\",name=~\"^([0-9a-fA-F-]{36}/)?${camera_id}$\"}, \"camera_id\", \"$2\", \"name\", \"^([0-9a-fA-F-]{36}/)?([0-9a-fA-F-]{36})$\")) or on(camera_id) (0 * max by(camera_id) (label_replace(last_over_time(paths_bytes_received{job=\"mediamtx\",name=~\"^([0-9a-fA-F-]{36}/)?${camera_id}$\"}[30d]), \"camera_id\", \"$2\", \"name\", \"^([0-9a-fA-F-]{36}/)?([0-9a-fA-F-]{36})$\")))",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": true
@@ -52,29 +52,17 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "Unavailable",
-                  "color": "red"
+                  "text": "Not ready",
+                  "color": "gray"
                 },
                 "1": {
-                  "text": "Available",
+                  "text": "Ready",
                   "color": "green"
                 }
               }
             }
           ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          }
+          "noValue": "Unknown"
         },
         "overrides": []
       },
@@ -88,7 +76,7 @@
         },
         "orientation": "auto",
         "textMode": "value",
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center"
       }
@@ -102,7 +90,7 @@
         "x": 6,
         "y": 0,
         "w": 9,
-        "h": 5
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -156,7 +144,7 @@
         "x": 15,
         "y": 0,
         "w": 9,
-        "h": 5
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -208,9 +196,9 @@
       "description": "MediaMTX path bytes received during the selected dashboard range. increase() compensates for counter resets; missing samples remain No data.",
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 4,
         "w": 6,
-        "h": 5
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -254,9 +242,9 @@
       "description": "MediaMTX path bytes sent during the selected dashboard range. This counts MediaMTX readers collectively and is not customer-billable egress.",
       "gridPos": {
         "x": 6,
-        "y": 5,
+        "y": 4,
         "w": 6,
-        "h": 5
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -300,9 +288,9 @@
       "description": "Counter increases over one day. RX is path ingress; TX is aggregate path egress. These are not physical network or billable traffic totals.",
       "gridPos": {
         "x": 12,
-        "y": 5,
-        "w": 12,
-        "h": 5
+        "y": 4,
+        "w": 6,
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -345,10 +333,10 @@
       "title": "Rolling 24-hour MediaMTX egress",
       "description": "Aggregate bytes sent to MediaMTX path readers over one day. Does not identify reader class and is not viewer-only or billable traffic.",
       "gridPos": {
-        "x": 0,
-        "y": 10,
-        "w": 12,
-        "h": 5
+        "x": 18,
+        "y": 4,
+        "w": 6,
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -391,10 +379,10 @@
       "title": "Historical received and transmitted data",
       "description": "Counter increase per Prometheus rate interval, separated by direction. Counter resets are handled by increase(); gaps stay empty rather than being reported as zero.",
       "gridPos": {
-        "x": 12,
-        "y": 10,
+        "x": 0,
+        "y": 7,
         "w": 12,
-        "h": 5
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -450,10 +438,10 @@
       "title": "Active readers: unavailable",
       "description": "This MediaMTX build does not expose paths_readers. Its collected RTSP session series do not carry a path label, so reader counts cannot be safely assigned to a camera.",
       "gridPos": {
-        "x": 0,
-        "y": 15,
-        "w": 24,
-        "h": 3
+        "x": 12,
+        "y": 7,
+        "w": 12,
+        "h": 4
       },
       "options": {
         "mode": "markdown",
@@ -467,9 +455,9 @@
       "description": "Active viewer_sessions leases from the Stream Service database. This is an authorization/quota count, not proof that media segments are currently being delivered. Replicated shared gauges are reduced with max, not summed.",
       "gridPos": {
         "x": 0,
-        "y": 18,
-        "w": 6,
-        "h": 4
+        "y": 11,
+        "w": 5,
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -511,12 +499,12 @@
       "id": 11,
       "type": "stat",
       "title": "Recent media delivery sessions",
-      "description": "Unique authorized logical sessions with a successfully processed, non-empty HLS segment within the configured inactivity TTL. A session ID is used only as an ephemeral Redis key and is never a Prometheus label. This is application-side activity, not public edge delivery.",
+      "description": "Unique authorized logical sessions with a successfully processed, non-empty HLS segment within the configured inactivity TTL. A session ID is used only as an ephemeral Redis key and is never a Prometheus label. This is application-side activity, not public edge delivery. The value is suppressed to Unknown when the Stream Service telemetry failure counter increases in the last five minutes or its scrape is unavailable; it is never replaced by the authorized-session count.",
       "gridPos": {
-        "x": 6,
-        "y": 18,
-        "w": 6,
-        "h": 4
+        "x": 5,
+        "y": 11,
+        "w": 5,
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -524,7 +512,7 @@
       },
       "targets": [
         {
-          "expr": "max by(camera_id) (streaming_playback_active_delivery_sessions{camera_id=~\"${camera_id}\"})",
+          "expr": "max by(camera_id) (streaming_playback_active_delivery_sessions{camera_id=~\"${camera_id}\"}) and on() ((max(up{job=\"stream-service\"}) == 1) and on() ((sum(increase(streaming_playback_telemetry_failures_total[5m])) or vector(0)) == 0))",
           "legendFormat": "Recent segment sessions",
           "refId": "A",
           "instant": true
@@ -535,7 +523,7 @@
           "unit": "short",
           "min": 0,
           "decimals": 0,
-          "noValue": "No segment samples"
+          "noValue": "Unknown; check Playback telemetry health"
         },
         "overrides": []
       },
@@ -560,10 +548,10 @@
       "title": "Application-served HLS traffic",
       "description": "Bytes prepared and returned by Stream Service after successful HLS processing. This is not public edge body_bytes_sent, confirmed client receipt, physical network traffic or billable usage.",
       "gridPos": {
-        "x": 12,
-        "y": 18,
-        "w": 12,
-        "h": 4
+        "x": 15,
+        "y": 11,
+        "w": 9,
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -614,9 +602,9 @@
       "description": "Successful and failed requests reaching the Stream Service. Retries are separate HTTP requests; the media-kind labels are a fixed enum.",
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 14,
         "w": 12,
-        "h": 5
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -667,9 +655,9 @@
       "description": "Stream Service request errors using bounded reason labels. Invalid or cross-tenant grants are counted without tenant/camera labels because those requests are not trusted for attribution.",
       "gridPos": {
         "x": 12,
-        "y": 22,
+        "y": 14,
         "w": 12,
-        "h": 5
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -720,9 +708,9 @@
       "description": "Response body bytes counted by the one final public HTTP boundary after the response was sent toward the client. This is HTTP payload only; it excludes TCP/TLS overhead and does not confirm browser receipt or playback.",
       "gridPos": {
         "x": 0,
-        "y": 27,
+        "y": 18,
         "w": 24,
-        "h": 5
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -773,9 +761,9 @@
       "description": "Counter increase for successfully delivered attributed HTTP response bodies. Range responses and client disconnects contribute only the body bytes Nginx actually sent. Retries are separate responses.",
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 22,
         "w": 8,
-        "h": 4
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -819,9 +807,9 @@
       "description": "Attributed final-edge response body bytes over one day. This operational counter is reset on collector restart and is not a durable billing record.",
       "gridPos": {
         "x": 8,
-        "y": 32,
+        "y": 22,
         "w": 8,
-        "h": 4
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -865,9 +853,9 @@
       "description": "Operational HTTP response-body volume grouped by persisted camera identity. Unattributed errors and bodies are not assigned to a camera.",
       "gridPos": {
         "x": 0,
-        "y": 36,
+        "y": 25,
         "w": 12,
-        "h": 5
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -918,9 +906,9 @@
       "description": "Operational HTTP response-body volume grouped by the tenant resolved by Stream Service. This administrative dashboard is not exposed directly to customers.",
       "gridPos": {
         "x": 12,
-        "y": 36,
+        "y": 25,
         "w": 12,
-        "h": 5
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -971,7 +959,7 @@
       "description": "Final-edge request rate includes all media-route methods/statuses. Errors are deliberately unattributed unless a separate trusted response context is available.",
       "gridPos": {
         "x": 0,
-        "y": 41,
+        "y": 29,
         "w": 24,
         "h": 4
       },
@@ -1028,7 +1016,7 @@
       "title": "Agent and FFmpeg Resources",
       "gridPos": {
         "x": 0,
-        "y": 47,
+        "y": 33,
         "w": 24,
         "h": 1
       }
@@ -1039,9 +1027,9 @@
       "title": "FFmpeg CPU utilization",
       "gridPos": {
         "x": 0,
-        "y": 48,
-        "w": 12,
-        "h": 5
+        "y": 34,
+        "w": 8,
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -1062,6 +1050,9 @@
           "unit": "percentunit"
         },
         "overrides": []
+      },
+      "options": {
+        "colorMode": "value"
       }
     },
     {
@@ -1069,10 +1060,10 @@
       "type": "stat",
       "title": "FFmpeg resident memory",
       "gridPos": {
-        "x": 12,
-        "y": 48,
-        "w": 12,
-        "h": 5
+        "x": 8,
+        "y": 34,
+        "w": 8,
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -1093,6 +1084,9 @@
           "unit": "bytes"
         },
         "overrides": []
+      },
+      "options": {
+        "colorMode": "value"
       }
     },
     {
@@ -1100,10 +1094,10 @@
       "type": "timeseries",
       "title": "FFmpeg process uptime",
       "gridPos": {
-        "x": 0,
-        "y": 48,
-        "w": 12,
-        "h": 5
+        "x": 16,
+        "y": 34,
+        "w": 8,
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -1131,10 +1125,10 @@
       "type": "stat",
       "title": "FFmpeg process running",
       "gridPos": {
-        "x": 12,
-        "y": 48,
-        "w": 12,
-        "h": 5
+        "x": 0,
+        "y": 38,
+        "w": 8,
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -1151,9 +1145,38 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "noValue": "No data"
+          "noValue": "Unknown",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Stopped",
+                  "color": "gray"
+                },
+                "1": {
+                  "text": "Running",
+                  "color": "green"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center"
       }
     },
     {
@@ -1162,7 +1185,7 @@
       "title": "Agent Ingest Lifecycle",
       "gridPos": {
         "x": 0,
-        "y": 54,
+        "y": 42,
         "w": 24,
         "h": 1
       }
@@ -1170,21 +1193,21 @@
     {
       "id": 48,
       "type": "timeseries",
-      "title": "FFmpeg processing progress",
+      "title": "Seconds since FFmpeg progress",
       "gridPos": {
-        "x": 12,
-        "y": 55,
-        "w": 12,
-        "h": 5
+        "x": 16,
+        "y": 38,
+        "w": 8,
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "Agent metric; absent series are shown as No data. Process existence, FFmpeg progress and published output availability are independent signals. Progress does not prove physical camera packet reception.",
+      "description": "Seconds since the Agent last reported FFmpeg progress. This is process progress, not physical camera packet reception. No data means no progress timestamp is available.",
       "targets": [
         {
-          "expr": "video_ingest_camera_last_progress_timestamp_seconds{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}",
+          "expr": "time() - video_ingest_camera_last_progress_timestamp_seconds{job=\"video-ingest-agent\",camera_id=~\"${camera_id}\"}",
           "legendFormat": "Camera {{camera_id}}",
           "refId": "A",
           "instant": false
@@ -1192,7 +1215,9 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "noValue": "No data"
+          "noValue": "Unknown — no progress timestamp",
+          "unit": "s",
+          "decimals": 1
         },
         "overrides": []
       }
@@ -1202,10 +1227,10 @@
       "type": "stat",
       "title": "Published output readiness",
       "gridPos": {
-        "x": 0,
-        "y": 55,
-        "w": 12,
-        "h": 5
+        "x": 8,
+        "y": 38,
+        "w": 8,
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -1222,9 +1247,38 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "noValue": "No data"
+          "noValue": "Unknown",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Not ready",
+                  "color": "gray"
+                },
+                "1": {
+                  "text": "Ready",
+                  "color": "green"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center"
       }
     },
     {
@@ -1232,10 +1286,10 @@
       "type": "timeseries",
       "title": "Automatic restart rate",
       "gridPos": {
-        "x": 12,
-        "y": 55,
+        "x": 0,
+        "y": 43,
         "w": 12,
-        "h": 5
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -1263,9 +1317,9 @@
       "title": "Automatic restarts in range",
       "gridPos": {
         "x": 0,
-        "y": 55,
-        "w": 12,
-        "h": 5
+        "y": 47,
+        "w": 8,
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -1286,6 +1340,9 @@
           "unit": "short"
         },
         "overrides": []
+      },
+      "options": {
+        "colorMode": "value"
       }
     },
     {
@@ -1293,10 +1350,10 @@
       "type": "stat",
       "title": "FFmpeg start failures",
       "gridPos": {
-        "x": 12,
-        "y": 55,
-        "w": 12,
-        "h": 5
+        "x": 8,
+        "y": 47,
+        "w": 8,
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -1317,6 +1374,9 @@
           "unit": "short"
         },
         "overrides": []
+      },
+      "options": {
+        "colorMode": "value"
       }
     },
     {
@@ -1324,10 +1384,10 @@
       "type": "timeseries",
       "title": "FFmpeg exit reasons",
       "gridPos": {
-        "x": 0,
-        "y": 55,
+        "x": 12,
+        "y": 43,
         "w": 12,
-        "h": 5
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -1355,7 +1415,7 @@
       "title": "Agent Recovery",
       "gridPos": {
         "x": 0,
-        "y": 61,
+        "y": 50,
         "w": 24,
         "h": 1
       }
@@ -1366,9 +1426,9 @@
       "title": "Recovery in progress",
       "gridPos": {
         "x": 0,
-        "y": 62,
-        "w": 12,
-        "h": 5
+        "y": 51,
+        "w": 6,
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -1385,9 +1445,38 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "noValue": "No data"
+          "noValue": "Unknown",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Idle",
+                  "color": "gray"
+                },
+                "1": {
+                  "text": "Recovering",
+                  "color": "blue"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center"
       }
     },
     {
@@ -1395,10 +1484,10 @@
       "type": "stat",
       "title": "Recovery events",
       "gridPos": {
-        "x": 12,
-        "y": 62,
-        "w": 12,
-        "h": 5
+        "x": 6,
+        "y": 51,
+        "w": 6,
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -1419,6 +1508,9 @@
           "unit": "short"
         },
         "overrides": []
+      },
+      "options": {
+        "colorMode": "value"
       }
     },
     {
@@ -1426,10 +1518,10 @@
       "type": "timeseries",
       "title": "Recovery duration",
       "gridPos": {
-        "x": 0,
-        "y": 62,
-        "w": 12,
-        "h": 5
+        "x": 12,
+        "y": 51,
+        "w": 6,
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -1457,10 +1549,10 @@
       "type": "stat",
       "title": "Time since last detected failure",
       "gridPos": {
-        "x": 12,
-        "y": 62,
-        "w": 12,
-        "h": 5
+        "x": 18,
+        "y": 51,
+        "w": 6,
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -1481,6 +1573,9 @@
           "unit": "s"
         },
         "overrides": []
+      },
+      "options": {
+        "colorMode": "value"
       }
     },
     {
@@ -1489,9 +1584,9 @@
       "title": "Time since last successful recovery",
       "gridPos": {
         "x": 0,
-        "y": 62,
+        "y": 55,
         "w": 12,
-        "h": 5
+        "h": 3
       },
       "datasource": {
         "type": "prometheus",
@@ -1512,6 +1607,9 @@
           "unit": "s"
         },
         "overrides": []
+      },
+      "options": {
+        "colorMode": "value"
       }
     },
     {
@@ -1520,9 +1618,9 @@
       "title": "Output readiness and recovery timeline",
       "gridPos": {
         "x": 12,
-        "y": 62,
+        "y": 55,
         "w": 12,
-        "h": 5
+        "h": 4
       },
       "datasource": {
         "type": "prometheus",
@@ -1547,6 +1645,74 @@
           "noValue": "No data"
         },
         "overrides": []
+      }
+    },
+    {
+      "id": 61,
+      "type": "stat",
+      "title": "Playback telemetry health",
+      "description": "Stream Service telemetry failure count over 5 minutes. Failures include Redis tracker operations, tracker queue saturation, and bounded entity-meter allocation. Any increase makes Recent media delivery sessions Unknown. No data means the Stream Service scrape is unavailable.",
+      "gridPos": {
+        "x": 10,
+        "y": 11,
+        "w": 5,
+        "h": 3
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "(sum(increase(streaming_playback_telemetry_failures_total[5m])) or vector(0)) and on() (max(up{job=\"stream-service\"}) == 1)",
+          "legendFormat": "Telemetry failures / 5m",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 1,
+          "noValue": "Unknown — Stream Service unavailable",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Healthy",
+                  "color": "green"
+                }
+              }
+            },
+            {
+              "type": "range",
+              "options": {
+                "from": 1e-09,
+                "to": 1000000000,
+                "result": {
+                  "text": "Degraded",
+                  "color": "red"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center"
       }
     }
   ],
@@ -1595,9 +1761,9 @@
           "type": "prometheus",
           "uid": "prometheus"
         },
-        "definition": "label_values(streaming_playback_delivery_bytes_total{tenant_id=~\"[0-9a-fA-F-]{36}\"}, tenant_id)",
+        "definition": "label_values(streaming_playback_authorized_sessions{tenant_id=~\"[0-9a-fA-F-]{36}\"}, tenant_id)",
         "query": {
-          "query": "label_values(streaming_playback_delivery_bytes_total{tenant_id=~\"[0-9a-fA-F-]{36}\"}, tenant_id)",
+          "query": "label_values(streaming_playback_authorized_sessions{tenant_id=~\"[0-9a-fA-F-]{36}\"}, tenant_id)",
           "refId": "PrometheusVariableQueryEditor-VariableQuery"
         },
         "refresh": 1,
@@ -1620,7 +1786,7 @@
         "regex": "/^[0-9a-fA-F-]{36}$/",
         "allValue": "[0-9a-fA-F-]{36}",
         "skipUrlSync": false,
-        "description": "Tenant IDs appear only when trusted tenant-attributed playback delivery samples exist. Agent metrics do not carry tenant_id."
+        "description": "Trusted tenant IDs are listed from Stream Service authorized playback session metrics, whose tenant labels come from the database-backed session snapshot. Agent metrics do not carry tenant_id; no tenant is inferred from an Agent series or MediaMTX path. Edge panels can remain No data when no edge telemetry exists."
       }
     ]
   },
