@@ -10,7 +10,7 @@ The phase 4.5A report and a historical-status update were added. The update pres
 
 ## Backup and preservation
 
-Before the merge, a mode-0700 directory was created at `/home/tatarino/projects3/backups/phase45b-20261220`. It contains a mode-0600 binary patch of all tracked unstaged changes on main, a refs snapshot, and copies of the untracked collector source/config, collector test, reset helper and Phase 4.5A report. `SHA256SUMS` was checked successfully for all eight payload files plus the refs snapshot and patch. Runtime data, model weights, recordings, acceptance evidence, diagnostics and release artifacts were not copied or changed. The main worktree remains dirty exactly as before this consolidation, plus its pre-existing Phase 4.5A report.
+Before the merge, a mode-0700 directory was created at `/home/tatarino/projects3/backups/phase45b-20261220`. It contains a mode-0600 binary patch of all tracked unstaged changes on main, a refs snapshot, and copies of the untracked collector source/config, collector test, reset helper and Phase 4.5A report. `SHA256SUMS` was checked successfully for all eight entries: six copied files, the refs snapshot, and the tracked diff patch. Runtime data, model weights, recordings, acceptance evidence, diagnostics and release artifacts were not copied or changed. The main worktree remains dirty exactly as before this consolidation, plus its pre-existing Phase 4.5A report.
 
 ## Local change reclassification against the merged tree
 
@@ -20,7 +20,7 @@ All 16 modified tracked main files were compared with the integration tree:
 - **7 superseded/replaced:** the old `deploy-streaming.yml` collector edits are superseded by the production implementation; local release procedure and two observability document edits are superseded by the production docs; `BroadcastPlaybackController.java` is superseded by the production version, which also guards legacy playback with missing tenant/camera IDs; the local delivery test is superseded by the production test plus a legacy-playback regression; and the MediaMTX HTTP fixture UUID-only differences have no unique behavioral change.
 - **4 unique but incomplete and not transferred:** `external-gateway-browser-allowlist.conf.j2`, `external-gateway-edge.conf.j2`, `customer-routes.conf.j2`, and `local-ingress.conf.j2`. These retain local final-edge hooks without collector lifecycle/scrape/runtime integration in their deployment playbooks. They remain only in the main worktree and its protected backup.
 
-The untracked single-host collector Python/service/logrotate files and collector test from main are already represented in the production merge. They were not copied from main into integration. `scripts/reset-surveillance-test-data.sh` was backed up but excluded from Git. No local source edits outside the accepted production implementation were introduced by the merge.
+The three untracked single-host collector Python/service/logrotate files from main are byte-identical to the production merge. The untracked collector test differs: it adds assertions for the unintegrated Customer Ingress and External Gateway templates. That local variant was preserved in the backup but not copied; the production-branch collector test was run. `scripts/reset-surveillance-test-data.sh` was backed up but excluded from Git. No local source edits outside the accepted production implementation were introduced by the merge.
 
 ## Verification
 
