@@ -1,6 +1,6 @@
 # Customer Camera Connectivity: Architecture Decisions
 
-**Status:** Phase A.1 and A.1.1 investigations accepted as completed; production media transport qualification remains open. No product implementation is authorized by this document.
+**Status:** Phase A.1.1 and Phase A.1.2 are accepted as completed qualification phases. A.1.2 passed its real-session MediaMTX lifecycle checks and Customer Edge VM credential-store checks. Supplemental VM inspection confirmed that the reported `unit_stop` cleanup error followed an already-unloaded transient unit; the test identity, unit, processes, runtime paths and synthetic encrypted files were absent. Phase A.2 performance and network qualification is the next gate. No product implementation is authorized by this document.
 **Basis:** repository `fcf4031a0a91eb6e3eae46098d584323c3c9feef`; roadmap inspected at `docs/saas/PHASE_3_ROADMAP.md`. No numerical project phase assigned.
 
 ## Decisions
@@ -27,6 +27,11 @@
 | CC-ADR-18 | Explicit credential revocation and active session termination are separate operations. | On pinned MediaMTX 1.13.1, callback state change rejected fresh connections but left the admitted publisher active. The private Control API kick terminated that session; the measured kick-to-client-exit latency was 0.313 s in the bounded test. Product revocation must combine authorization denial with exact session fencing/termination and reconciliation. |
 | CC-ADR-19 | Do not rely on MediaMTX callback `expireAt` to terminate active publication on pinned 1.13.1. | The isolated callback returned an 18-second expiry value; the publisher remained active beyond the deadline, although a fresh connection using the expired credential was denied. The Agent must enforce a local bounded execution lease, and platform revocation must explicitly terminate sessions. |
 | CC-ADR-20 | Do not add a local media relay or dedicated Media Ingress Gateway based on current evidence. | Direct MediaMTX provided path authorization and private exact-session kick in the isolated test. A local relay was not needed to qualify secret handling because the isolated libavformat prototype supplied the credential channel. Reopen only if a specific reviewed isolation or protocol requirement cannot be met directly. |
+| CC-ADR-21 | Extend existing media credential authorization with Agent identity, server-derived tenant, assignment, action, generation, expiry and revocation. | Reuse `MediaCredentialService` and its MediaMTX callback path; persist Agent registration/assignment/lease authority in the proposed Agent Manager. Manager mutations go through a narrow internal media-credential API. The callback remains fail-closed and does not trust tenant claims from the Agent. |
+| CC-ADR-22 | Give Agent Manager durable ownership of publisher desired state, but execute media-session reconciliation in the existing Stream Service. | The Stream Service already owns `MediaCredentialService` and the MediaMTX callback. Its reconciliation worker persists current media grants/expiry/revocation, enumerates sessions and issues exact-ID kicks independently of Agent Manager availability. This reuses an existing service rather than adding a microservice. Agent local lease expiry remains a separate safety limit. |
+| CC-ADR-23 | Use 90-second publisher leases renewed every 30 seconds as the initial qualification profile. | Bounded defaults allow an Agent to continue across short control interruptions while limiting offline publication. Qualify clock skew and recovery. Agent stops locally by expiry plus at most 5 seconds skew allowance; server reconciliation must terminate revoked/expired publication within 5 seconds. |
+| CC-ADR-24 | Use systemd encrypted credentials on Linux as the minimum local source-credential store. | Store only ciphertext in a root-managed `0700` directory, owner root, mode `0600`; use systemd `LoadCredentialEncrypted=` to expose plaintext only in the unit's protected runtime credential directory to a dedicated non-login service identity. Do not put source credentials in command arguments, environment, unit text, logs or diagnostics. |
+| CC-ADR-25 | Fence all session-changing commands by Agent session epoch, per-camera generation, MediaMTX session ID and command expiry. | A path-only delayed kick could terminate a newly authorized publisher. A stale session ID or generation is a no-op. Rotation is serialized per camera: revoke and fence old generation, verify session gone, then admit the new generation. |
 
 ## Control command contract
 
@@ -39,7 +44,7 @@ If the control plane is unavailable, existing pipeline operation is bounded by t
 ## Open decisions before implementation
 
 - Confirm primary/alternate media transport after Phase A.2 NAT, UDP-blocked, interruption/reconnect and bounded expiry/revocation checks.
-- Define how the platform auth callback issues and rotates per-Agent/per-Camera media capabilities.
+- Implement and qualify the callback's Agent/tenant/camera/action/generation binding and explicit credential revoke/rotation.
 - Qualify the direct `.135 -> .128` transport under an actual routed/NAT path; current media tests were on a shared L2 subnet.
 - Choose initial lease values and allowed clock skew from observed control-loss and revocation tests.
 - Specify certificate issuance, renewal, recovery and offline bootstrap-token operations.
@@ -47,5 +52,6 @@ If the control plane is unavailable, existing pipeline operation is bounded by t
 - Define whether the production publisher is implemented with libavformat in-process or as an isolated helper with a protected IPC contract; do not assume FFmpeg CLI has a secure RTSP credential channel.
 - Define supported camera APIs/HLS source behavior after the initial RTSP path.
 - Define Recording/Analytics ownership and service leases for tenant mode.
-- Select the production secret handoff and protected local credential storage after reviewing the Phase A.1.1 libavformat prototype; the existing FFmpeg CLI path is rejected for credentials in arguments.
-- Define active-session enumeration, fencing and kick/reconciliation ownership for dynamic credential expiry and revocation.
+- Integrate the secure libavformat credential channel with the Agent's systemd credential directory; qualify secret lifetime in memory and crash handling.
+- Qualify exact-session enumeration, fencing, delayed commands and server-side reconciliation under manager/auth outages and restart.
+- Review backup/restore of host-bound encrypted credentials. Back up ciphertext only with separately protected host-key recovery, or rotate local camera credentials after device rebuild; never include plaintext in customer backup exports.

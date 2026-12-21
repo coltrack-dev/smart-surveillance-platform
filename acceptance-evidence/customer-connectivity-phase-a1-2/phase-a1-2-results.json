@@ -1,0 +1,100 @@
+{
+  "acceptance_targets": {
+    "agent_stop_skew_limit_seconds": 5,
+    "publisher_lease_seconds": 90,
+    "reconciliation_interval_seconds": 2,
+    "renewal_interval_seconds": 30,
+    "restart_session_classification_limit_seconds": 15,
+    "revoke_or_expiry_session_termination_limit_seconds": 5,
+    "same_path_concurrent_publishers": 1
+  },
+  "counts": {
+    "current_blocked": 0,
+    "current_fail": 0,
+    "current_not_run": 0,
+    "current_pass": 21,
+    "historical_a1_1_fail": 1,
+    "historical_a1_1_pass": 25,
+    "reference_model_pass": 8,
+    "runtime_pass": 12
+  },
+  "current_results": {
+    "customer_edge_vm": {
+      "cleanup": {
+        "credential_directory_present": false,
+        "encrypted_test_directory_present": false,
+        "encrypted_test_file_present": false,
+        "runtime_directory_present": false,
+        "temporary_user_present": false,
+        "test_processes": 0,
+        "unit_active_state": "inactive",
+        "unit_list_matches": 0,
+        "unit_load_state": "not-found",
+        "unit_main_pid": 0,
+        "unit_sub_state": "dead"
+      },
+      "cleanup_resolution": "PASS; exact transient unit was already unloaded after run_unit stopped it; supplemental read-only inspection confirmed no residual resources",
+      "credential_store_checks": "PASS",
+      "diagnostics_secret_free": true,
+      "host_credential_key": {
+        "created_during_test": false,
+        "existed_before_test": true,
+        "exists_after_test": true,
+        "removed": false
+      },
+      "initial_sanitized_evidence": "customer-vm-storage-results.json (preserved with original FAIL aggregate and unit_stop cleanup error)",
+      "os": "Ubuntu 26.04.1 LTS",
+      "runtime_credential_access": {
+        "directory_mode": "0o550",
+        "file_mode": "0o440",
+        "mount": "read-only tmpfs; noswap",
+        "same_namespace_path_confirmed_present": true,
+        "service_read": true,
+        "service_write_denied": true,
+        "unrelated_uid_read_denied_in_live_unit_mount_namespace": true
+      },
+      "status": "PASS",
+      "supplemental_cleanup_evidence": "customer-vm-cleanup-supplemental.json",
+      "systemd_version": "259.5-0ubuntu3.4"
+    },
+    "pinned_mediamtx_runtime": {
+      "api_outage_recovery_seconds": 0.821,
+      "blocked": 0,
+      "evidence": "phase-a1-2-runtime-results.json",
+      "explicit_revoke_seconds": 0.746,
+      "fail": 0,
+      "lease_expiry_seconds": 0.627,
+      "limits": "isolated adapter prototype with synthetic credentials and short test leases; no production application integration",
+      "not_run": 0,
+      "pass": 12,
+      "real_session_checks": 12,
+      "status": "PASS",
+      "version": "1.13.1",
+      "worker_restart_recovery_seconds": 0.482
+    },
+    "reference_model": {
+      "covers": [
+        "bounded renewal by current epoch/generation",
+        "lease expiry and explicit revoke",
+        "stale session identifiers",
+        "delayed termination after newer publisher claim",
+        "reconnect during revocation",
+        "manager/authorization outage and lease expiry",
+        "restart recovery model"
+      ],
+      "errors": 0,
+      "executed_cases": 8,
+      "failures": 0,
+      "limitations": "reference state machine only; not Agent Manager, Agent or MediaMTX adapter implementation",
+      "skipped": 0,
+      "status": "PASS",
+      "test_methods": 8
+    }
+  },
+  "date": "2026-12-21",
+  "disposition": "Phase A.1.2 accepted. Real-session MediaMTX lifecycle/fencing checks and Customer VM credential-store security checks passed. The initial VM result's unit_stop error was a redundant stop after the transient unit had already unloaded; supplemental read-only inspection confirmed no remaining unit, process, identity, runtime directory, encrypted test directory or test file. The existing systemd host credential key was preserved. Phase A.2 performance and network qualification is recommended next; those checks are NOT RUN in A.1.2. No production application or service changes were made.",
+  "no_production_changes": true,
+  "phase": "A.1.2",
+  "repository_revision_before_phase_a1_2": "c5807b1",
+  "scope": "authorization/lifecycle architecture, reference model, real MediaMTX 1.13.1 publisher-session reconciliation prototype, Customer VM encrypted credential store qualification, and supplemental transient-unit cleanup inspection"
+}

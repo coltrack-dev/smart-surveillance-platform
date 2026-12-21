@@ -1,0 +1,91 @@
+{
+  "all_exact_secret_scans_zero": true,
+  "checks": {
+    "authorization_service_unavailable_fails_closed_and_reconciles_expiry": {
+      "detail": "new publisher result=no output; exit=1; denied=true; active session removed by lease=true",
+      "status": "PASS"
+    },
+    "concurrent_same_path_publisher_rejected_without_displacing_owner": {
+      "detail": "second publisher denied=true; original remained=true",
+      "status": "PASS"
+    },
+    "credential_rotation_admits_new_generation_and_rejects_old": {
+      "detail": "new publisher admitted after old session closure; old credential reconnect denied=true",
+      "status": "PASS"
+    },
+    "explicit_revoke_terminates_active_publisher_within_5_seconds": {
+      "detail": "exact session removed; revoke-to-exit=0.746s",
+      "status": "PASS"
+    },
+    "lease_expiry_kicks_real_publisher_within_5_seconds": {
+      "detail": "session removed and process exited; expiry-to-exit=0.627s",
+      "status": "PASS"
+    },
+    "lease_renewal_keeps_real_publisher_past_prior_deadline": {
+      "detail": "renewal status=RENEWED; prior session remained active=true",
+      "status": "PASS"
+    },
+    "reconciler_restart_recovers_durable_revocation": {
+      "detail": "fresh worker loaded durable state and removed session in 0.482s",
+      "status": "PASS"
+    },
+    "reconciliation_api_failure_keeps_revocation_pending_and_retries": {
+      "detail": "revoked state remained durable and session was not falsely marked closed=true",
+      "status": "PASS"
+    },
+    "reconciliation_recovers_after_media_api_outage": {
+      "detail": "worker restart retried exact session termination in 0.821s",
+      "status": "PASS"
+    },
+    "revoked_credential_reconnection_denied": {
+      "detail": "fresh connection after state change returned generic denial=true",
+      "status": "PASS"
+    },
+    "stale_session_and_delayed_termination_cannot_stop_new_publisher": {
+      "detail": "both stale commands were no-ops; current generation remained active=true",
+      "status": "PASS"
+    },
+    "synthetic_credentials_absent_from_publisher_argv_and_runtime_diagnostics": {
+      "detail": "exact value matches across captured argv/environment/log/output bytes=0",
+      "status": "PASS"
+    }
+  },
+  "counts": {
+    "blocked": 0,
+    "fail": 0,
+    "not run": 0,
+    "pass": 12
+  },
+  "ended_epoch": 1797831754.074956,
+  "runtime": {
+    "all_test_containers_project_isolated": true,
+    "compose_project": "customer-connectivity-phase-a1-2-runtime",
+    "host_ports": [],
+    "mediamtx_image": "bluenviron/mediamtx:1.13.1",
+    "network": "customer-connectivity-phase-a1-2-runtime",
+    "reconcile_db_mode": "0o600",
+    "reconciler_poll_seconds": 2
+  },
+  "security_scan": {
+    "all_exact_matches_zero": true,
+    "exact_secret_matches_in_argv_env_logs_output": 0,
+    "publisher_credentials_in_docker_exec_argv": false,
+    "publisher_credentials_passed_over_stdin": true,
+    "synthetic_credential_values": 14
+  },
+  "started_epoch": 1797831679.6217523,
+  "timings_seconds": {
+    "api_outage_recovery_to_exit": 0.821,
+    "explicit_revoke_to_exit": 0.746,
+    "lease_expiry_to_publisher_exit": 0.627,
+    "restart_recovery_to_exit": 0.482
+  },
+  "worker_events": [
+    "{\"status\": \"CLOSED\"}",
+    "{\"status\": \"CLOSED\"}",
+    "{\"status\": \"CLOSED\"}",
+    "{\"status\": \"CLOSED\"}",
+    "{\"status\": \"RETRY_PENDING\"}\n{\"status\": \"RETRY_PENDING\"}",
+    "{\"status\": \"CLOSED\"}"
+  ]
+}

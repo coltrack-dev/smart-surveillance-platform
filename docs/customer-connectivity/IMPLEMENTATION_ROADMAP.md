@@ -6,7 +6,7 @@ This is a proposed sequence after architecture review. It intentionally does not
 
 The seven audit documents were refined under the in-principle decisions recorded in [Architecture Decisions](ARCHITECTURE_DECISIONS.md). Phase A.1 now verified native FFmpeg 8 RTSPS identity checks, SRT/RTSPS per-path MediaMTX authorization and active session kick. It also found FFmpeg CLI credential exposure. A customer VM exists, but its media route to the central endpoint was same-L2; NAT, UDP-block, loss and reconnect qualification remain open. Keep transport/network qualification ahead of implementation work. No numerical phase is assigned because `docs/saas/PHASE_3_ROADMAP.md` was reviewed and has its own current sequence; Customer Connectivity is not yet placed in it.
 
-Phase A.1 deliverables and current statuses are in [transport matrix](MEDIA_TRANSPORT_TEST_MATRIX.md). Do not begin shared Rust media-core extraction or Agent Manager implementation until the transport and architecture results receive review and explicit approval.
+Phase A.1 and A.1.1 deliverables are recorded in [transport matrix](MEDIA_TRANSPORT_TEST_MATRIX.md). Phase A.1.2 passed 12 real-publisher MediaMTX lifecycle/fencing/outage checks and Customer VM encrypted credential storage. A read-only follow-up confirmed all temporary VM resources were absent; the original `unit_stop` was a redundant stop of an already-unloaded transient unit. A.1.2 is accepted and is ready to proceed to Phase A.2 performance and network qualification. Do not begin shared Rust media-core extraction or Agent Manager implementation until the architecture results receive review and explicit approval.
 
 ## Work packages
 
@@ -85,3 +85,13 @@ Contracts/security decisions precede shared-core extraction. Enrollment identity
 ## Rollback approach
 
 Keep existing Video Ingest Agent API, config defaults and Compose profiles operational. Customer connectivity remains opt-in and tenant assignments can be disabled centrally. Revoke media/control credentials and stop only explicitly assigned customer pipelines. Do not require schema rollback or modify Surveillance rows/volumes. Maintain tested version compatibility for Agent and control protocol during staged rollout.
+
+## Phase A.1.2 — Authorization, Publisher Lease and Session Lifecycle Qualification
+
+1. Extend the existing media authorization model with registered Agent identity, server-owned tenant membership, Agent-to-Camera assignment, publish-only action, generation, expiry and explicit revoke. Keep the MediaMTX callback fail-closed and reuse `MediaCredentialService`; do not introduce a new auth microservice.
+2. Keep Agent Manager as owner of desired publisher state, session epoch and generation; keep 90-second/30-second media grants and lease reconciliation in the existing Stream Service. Agent stops locally at expiry, while the Stream Service reconciler lists MediaMTX sessions and performs exact-ID termination on expiry, revocation and recovery independently of Agent Manager.
+3. Qualify same-path duplicate publication, rotation, stale IDs, delayed termination, revoke/reconnect races, auth/manager outages and restart recovery. Require exact match of epoch + generation + MediaMTX session ID before any kick or local stop is accepted.
+4. Qualify a Linux local store on the Customer Edge VM with a dedicated non-login service identity, root-only encrypted host credential at rest, `LoadCredentialEncrypted=` runtime delivery and no plaintext in argv/environment/logs/diagnostics. Document host-root limitations and recovery/rotation policy.
+5. Acceptance targets: 90-second lease, 30-second renewal, Agent stop within 5 seconds of lease deadline, new publish denial on revoke/outage, server revoke/expiry convergence within 5 seconds, reconciliation every 2 seconds, restart classification within 15 seconds. Record measured results separately from thresholds.
+
+**Exit:** real-session security/lifecycle/fencing rows passed on isolated pinned MediaMTX, and customer VM encrypted credential storage passed with effective ACL, mount, service read/write and same-namespace unrelated-user evidence. Supplemental inspection confirmed cleanup. Phase A.1.2 is accepted. Stream Service outage plus Agent outage remains a production recovery limit documented for later design review. Proceed to Phase A.2 performance and network qualification; those checks remain NOT RUN here.

@@ -1,0 +1,23 @@
+logLevel: warn
+logDestinations: [stdout]
+rtsp: yes
+rtspAddress: :8554
+rtspTransports: [tcp]
+hls: no
+srt: no
+api: yes
+apiAddress: :9997
+metrics: no
+pprof: no
+authMethod: http
+authHTTPAddress: http://auth:8080/authorize
+authHTTPExclude:
+  - action: api
+  - action: metrics
+  - action: pprof
+  - action: publish
+    path: synthetic-camera
+paths:
+  all_others:
+    source: publisher
+    overridePublisher: false

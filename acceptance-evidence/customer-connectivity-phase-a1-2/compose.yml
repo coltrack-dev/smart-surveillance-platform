@@ -1,0 +1,62 @@
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:1.13.1
+    container_name: cc-a12-runtime-mediamtx
+    restart: "no"
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+    networks: [cc-a12-runtime]
+
+  auth:
+    image: python:3.12-alpine
+    container_name: cc-a12-runtime-auth
+    restart: "no"
+    command: ["python", "-u", "/app/auth_server.py"]
+    environment:
+      CC_A12_STATE_FILE: /run/cc-a12/state.json
+    volumes:
+      - ./auth_server.py:/app/auth_server.py:ro
+      - /tmp/cc-a12-runtime/state:/run/cc-a12:ro
+    networks: [cc-a12-runtime]
+
+  publisher-lab:
+    image: customer-connectivity-a11-publisher:local
+    container_name: cc-a12-runtime-publisher-lab
+    restart: "no"
+    command: ["sleep", "infinity"]
+    networks: [cc-a12-runtime]
+
+  synthetic-camera:
+    image: linuxserver/ffmpeg:7.1.1
+    container_name: cc-a12-runtime-synthetic-camera
+    restart: "no"
+    command:
+      - -hide_banner
+      - -loglevel
+      - warning
+      - -re
+      - -f
+      - lavfi
+      - -i
+      - testsrc2=size=640x360:rate=10
+      - -an
+      - -c:v
+      - libx264
+      - -preset
+      - ultrafast
+      - -tune
+      - zerolatency
+      - -g
+      - "10"
+      - -f
+      - rtsp
+      - -rtsp_transport
+      - tcp
+      - rtsp://mediamtx:8554/synthetic-camera
+    depends_on: [mediamtx]
+    networks: [cc-a12-runtime]
+
+networks:
+  cc-a12-runtime:
+    name: customer-connectivity-phase-a1-2-runtime
+    driver: bridge

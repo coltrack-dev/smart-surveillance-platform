@@ -1,0 +1,39 @@
+{
+  "cleanup_disposition": "PASS",
+  "identity": "cc-a12-store-b42a143bdb12",
+  "observed_at_utc": "2026-12-21T07:51:58Z",
+  "paths_absent": {
+    "encrypted_credential_directory": true,
+    "encrypted_credential_file": true,
+    "systemd_credential_directory": true,
+    "systemd_runtime_directory": true
+  },
+  "remaining_test_processes": 0,
+  "runtime_credential_access_observed": {
+    "credential_mount_filesystem": "tmpfs",
+    "credential_mount_read_only": true,
+    "credential_superblock_read_only": true,
+    "file_acl_grants_read_to_service_uid": true,
+    "file_mode": "0o440",
+    "file_owner": "root:root",
+    "service_uid": 999,
+    "service_write_denied_errno": 30,
+    "unrelated_uid_read_denied_errno": 13,
+    "unrelated_uid_path_root_confirmed_inside_same_mount_namespace": true,
+    "unrelated_uid": 65534,
+    "directory_acl_grants_traverse_to_service_uid": true,
+    "directory_mode": "0o550",
+    "directory_owner": "root:root"
+  },
+  "runtime_unit": {
+    "active_state": "inactive",
+    "load_state": "not-found",
+    "main_pid": 0,
+    "sub_state": "dead",
+    "systemctl_list_units_matches": []
+  },
+  "source": "read-only SSH inspection of Customer VM 192.168.13.135; scanner and its SSH ancestors excluded from exact-identity process scan",
+  "temporary_service_user_present": false,
+  "unit_name": "cc-a12-store-b42a143bdb12-service.service",
+  "unit_stop_error_interpretation": "cleanup attempted a second stop after run_unit had already stopped the transient unit; systemd had unloaded it, so systemctl stop returned nonzero although final state was clean"
+}
