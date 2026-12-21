@@ -1,0 +1,45 @@
+{
+  "phase": "A.2",
+  "status": "BLOCKED_BEFORE_RUNTIME",
+  "timestamp_utc": "2026-12-21T08:07:38Z",
+  "synthetic_credentials_used": false,
+  "workload_started": false,
+  "production_resources_modified": false,
+  "hosts": {
+    "customer_edge_vm": {
+      "address": "192.168.13.135",
+      "ssh_read_only": "PASS",
+      "cpu_logical": 2,
+      "memory_total_kib": 3430996,
+      "memory_available_kib": 2776320,
+      "root_filesystem": {
+        "size": "18G",
+        "used": "4.0G",
+        "available": "13G"
+      },
+      "docker_available": false
+    },
+    "platform_test_host": {
+      "address": "192.168.13.128",
+      "ssh_read_only": "BLOCKED",
+      "reason": "Available VMware SSH identity was rejected with Permission denied (publickey,password).",
+      "docker_inventory": "NOT RUN"
+    },
+    "local_executor": {
+      "docker_socket": "BLOCKED",
+      "reason": "Permission denied connecting to unix:///var/run/docker.sock."
+    }
+  },
+  "results": {
+    "pass": 1,
+    "fail": 0,
+    "blocked": 2,
+    "not_run": 11
+  },
+  "notes": [
+    "No Compose project or container was started.",
+    "The .135 inspection used read-only commands only.",
+    "The secure SRT publisher prerequisite was unavailable; no insecure FFmpeg CLI benchmark was attempted.",
+    "NAT, CGNAT, UDP blocking, and packet-loss qualification remain Phase A.3 scope."
+  ]
+}

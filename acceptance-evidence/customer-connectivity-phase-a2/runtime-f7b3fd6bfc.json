@@ -1,0 +1,30 @@
+{
+  "checks": {
+    "direct_vmware_host_and_customer_vm": "PASS"
+  },
+  "cleanup": {
+    "builder_image": "NOT_CREATED",
+    "compose": "NOT_REQUIRED"
+  },
+  "customer_vm": {
+    "ffmpeg": "8.0.1",
+    "hostname": "customer-edge-test",
+    "libraries": [
+      "libavcodec62:amd64\t7:8.0.1-3ubuntu2",
+      "libavformat62:amd64\t7:8.0.1-3ubuntu2",
+      "libavutil60:amd64\t7:8.0.1-3ubuntu2"
+    ],
+    "memory_available_kib": 2772644,
+    "memory_total_kib": 3430996
+  },
+  "failure": "synthetic source did not match H.264 640x360 15fps GOP30",
+  "failure_class": "runtime_or_preflight",
+  "media_mtx": "1.13.1",
+  "overall": "BLOCKED",
+  "phase": "A.2",
+  "profiles": {},
+  "project": "customer-connectivity-a2-f7b3fd6bfc",
+  "run_id": "f7b3fd6bfc",
+  "synthetic_only": true,
+  "transport": "RTSPS/TCP"
+}

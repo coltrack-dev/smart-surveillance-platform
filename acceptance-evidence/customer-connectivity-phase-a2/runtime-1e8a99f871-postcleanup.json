@@ -1,0 +1,11 @@
+{
+  "run_id": "1e8a99f871",
+  "check_type": "read_only_customer_vm_postcleanup",
+  "checked_at_utc": "2026-12-21T09:57:57Z",
+  "customer_vm_hostname": "customer-edge-test",
+  "matching_test_publisher_process": "NOT FOUND",
+  "run_owned_temporary_directory": "ABSENT",
+  "current_cleanup_state": "PASS",
+  "original_shutdown_cause": "INDETERMINATE",
+  "limitations": "This post-run check confirms the current process and directory state only. It cannot determine whether the earlier publisher exited after the first SIGTERM or during the cleanup retry."
+}

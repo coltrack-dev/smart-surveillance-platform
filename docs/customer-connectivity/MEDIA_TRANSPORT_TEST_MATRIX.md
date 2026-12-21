@@ -113,3 +113,40 @@ Reproduction is limited to an isolated Compose project `customer-connectivity-ph
 | CC-A12-13 | Performance and routed/NAT/network qualification | NOT RUN | A.1.2 did not change transport or run performance/network tests. |
 
 The real-session results are in `acceptance-evidence/customer-connectivity-phase-a1-2/phase-a1-2-runtime-results.json`: 12 PASS, 0 FAIL, 0 BLOCKED and 0 NOT RUN. The project used pinned MediaMTX 1.13.1 with no host port mappings and was removed after the run. Customer VM evidence is split between the preserved initial `customer-vm-storage-results.json` and `customer-vm-cleanup-supplemental.json`; the first retains its FAIL aggregate and `unit_stop`, while the latter verifies the final clean state. The reference model and regression tests are in the same directory. A.1.2 is accepted; performance and network qualification remains NOT RUN for Phase A.2. Runtime prototype PASS does not claim production platform integration.
+
+## Phase A.2 performance and stability qualification
+
+The workload, thresholds, measurement method and capacity formula are declared in [PERFORMANCE_QUALIFICATION.md](PERFORMANCE_QUALIFICATION.md). Evidence is in `acceptance-evidence/customer-connectivity-phase-a2/environment-check.json`.
+
+| ID | Test | Result | Evidence / limitation |
+| --- | --- | --- | --- |
+| CC-A2-01 | Verify harness host location | PASS | VMware virtualization and shared PID/network/mount namespaces confirm the process is on the `.128` VM. SSH to the same host is unnecessary. The current sandbox blocks bind calls. |
+| CC-A2-01b | Docker API access for current unprivileged process | BLOCKED | `/var/run/docker.sock` is `0660 nobody:nogroup`; Docker returned permission denied. No permission or sudoers change was made. Operator harness supports an existing authorized `sudo -n docker` path. |
+| CC-A2-02 | Customer VM baseline and FFmpeg library check | PASS | Read-only SSH from VMware host to `.135`: 2 vCPU, 3,430,996 KiB total, 2,776,320 KiB available; FFmpeg and libavformat/libavcodec/libavutil packages are `8.0.1-3ubuntu2`. Earlier A.1.1 publisher binary is absent. |
+| CC-A2-03 | RTSPS 1 publisher / 1 HLS viewer | NOT RUN | Central isolated MediaMTX could not be provisioned. |
+| CC-A2-04 | RTSPS 5 publishers / 5 HLS viewers | NOT RUN | Central isolated MediaMTX could not be provisioned. |
+| CC-A2-05 | RTSPS 10 publishers / 20 HLS viewers | NOT RUN | No actual HLS media delivery or resource data collected. |
+| CC-A2-06 | 30-minute sustained workload | NOT RUN | Workload did not start. |
+| CC-A2-07 | 60-minute stability workload | NOT RUN | Workload did not start. |
+| CC-A2-08 | Repeated publisher disconnect and recovery | NOT RUN | No publisher sessions were created. |
+| CC-A2-09 | Publisher/customer VM/MediaMTX CPU and RSS | NOT RUN | No runtime processes were started. |
+| CC-A2-10 | Input/output bitrate, RTSPS/TCP overhead and actual HLS bytes | NOT RUN | Requires isolated publisher and HLS sessions. |
+| CC-A2-11 | Frame continuity/loss, HLS startup and recovery latency | NOT RUN | Requires actual decoded media delivery. |
+| CC-A2-12 | Socket/FD counts, memory growth and traffic cessation | NOT RUN | No runtime interval was available to measure. |
+| CC-A2-13 | Comparable secure SRT/UDP performance | BLOCKED | The A.1.1 publisher has no previously qualified SRT passphrase channel; FFmpeg CLI credentials were exposed in A.1. Do not benchmark through that path. |
+| CC-A2-14 | NAT/CGNAT/UDP-block qualification | NOT RUN | Explicitly deferred to Phase A.3; no same-subnet result is represented as traversal. |
+
+Phase A.2 runtime qualification remains NOT RUN and is not accepted. The direct-host and Customer VM read-only prerequisites passed; Docker invocation remains BLOCKED for the current unprivileged process. The operator harness and exact execution command are documented in [PERFORMANCE_QUALIFICATION.md](PERFORMANCE_QUALIFICATION.md). The earlier [`environment-check.json`](../../acceptance-evidence/customer-connectivity-phase-a2/environment-check.json) is preserved; [`resume-environment-check.json`](../../acceptance-evidence/customer-connectivity-phase-a2/resume-environment-check.json) records the direct-host discovery. No load was launched, so no runtime PASS or measured FAIL is claimed. SRT remains optional and BLOCKED.
+
+**Resume update — 2026-12-21:** the historical rows above are preserved. Direct Docker execution succeeded in the authorized host context without sudo. Smoke evidence `runtime-62c636fb6c.json` is `SMOKE_PASS`, including actual HLS segment decode, shutdown, traffic cessation, PID namespace FD/socket sampler preflight and run-owned cleanup. Full qualification is running in unique project `customer-connectivity-a2-f8403631c4`; current status is in [PERFORMANCE_QUALIFICATION.md](PERFORMANCE_QUALIFICATION.md) and `runtime-f8403631c4.json`.
+
+**Final direct-host execution update — 2026-12-22:** the historical NOT RUN/BLOCKED rows above are preserved as the earlier environment state. Docker was run directly on VMware-Ryzen without sudo; SSH was used only for read-only checks on the Customer VM `.135`, not the local `.128` host. Latest smoke [`runtime-4cf92ea190.json`](../../acceptance-evidence/customer-connectivity-phase-a2/runtime-4cf92ea190.json) is `SMOKE_PASS`; run-owned Compose, image, VM temp and local temp cleanup passed for every completed runtime.
+
+| Profile | Result | Measured outcome |
+| --- | --- | --- |
+| A2-S1, `runtime-ce51c007cf.json` | FAIL | 600 s; HLS continuity, segment delivery, bitrate, session and traffic checks passed. Customer VM total CPU p95 was 100% against 85%. Full resource gate is NOT RUN because the secure publisher's FD count is hidden by its non-dumpable setting. |
+| A2-S5, `runtime-ce51c007cf.json` | FAIL | 600 s; three media-segment HTTP 404s. Frame ratio 1.00436 and recovery p95 4.132 s. Customer VM CPU p95 was 100%; full resource gate is NOT RUN for unavailable publisher FDs. |
+| A2-S10, `runtime-8c7f75263e.json` | FAIL | 1800 s and 50 reconnects completed. Twenty media-segment HTTP 404s and maximum timestamp gap 2.133 s exceeded continuity limits. Frame ratio 1.00160, startup p95 4.137 s, recovery p95 4.589 s. Customer VM CPU p95 was 100%; full resource gate is NOT RUN for unavailable publisher FDs. |
+| A2-STABILITY, `runtime-d18ece69cd.json` | FAIL | 3600 s, 20 viewers; 0 segment/decode errors and 0 sequence gaps, but max timestamp gap was 2.400 s. Frame ratio 0.99902; startup p95 4.169 s. Customer VM CPU p95 was 100%; full resource gate is NOT RUN for unavailable publisher FDs. |
+
+The overall A.2 qualification is FAIL. Capacity estimate is NOT RUN because no 10-camera profile passed every delivery/resource threshold. Secure SRT remains BLOCKED; NAT/CGNAT, UDP-block and packet-loss cases remain deferred to A.3.

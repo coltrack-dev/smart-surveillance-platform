@@ -1,0 +1,1224 @@
+{
+  "capacity_estimate": {
+    "reason": "10-camera sustained and stability profiles must both pass",
+    "status": "NOT RUN"
+  },
+  "checks": {
+    "direct_vmware_host_and_customer_vm": "PASS",
+    "isolated_compose_and_pinned_mediamtx": "PASS",
+    "mediamtx_fd_socket_sampler": "PASS"
+  },
+  "cleanup": {
+    "builder_image": "PASS",
+    "compose": "PASS",
+    "customer_vm_temp": "PASS",
+    "local_temp": "PASS"
+  },
+  "customer_vm": {
+    "ffmpeg": "8.0.1",
+    "hostname": "customer-edge-test",
+    "libraries": [
+      "libavcodec62:amd64\t7:8.0.1-3ubuntu2",
+      "libavformat62:amd64\t7:8.0.1-3ubuntu2",
+      "libavutil60:amd64\t7:8.0.1-3ubuntu2"
+    ],
+    "memory_available_kib": 2761016,
+    "memory_total_kib": 3430996
+  },
+  "media_mtx": "1.13.1",
+  "overall": "FAIL",
+  "phase": "A.2",
+  "profiles": {
+    "A2-S10": {
+      "checks": {
+        "actual_hls_delivery_and_continuity": "FAIL",
+        "per_camera_input_bitrate": "PASS",
+        "publisher_sessions_zero": "PASS",
+        "publisher_startup": "PASS",
+        "resource_thresholds": "NOT RUN",
+        "rtsps_tcp_overhead": "PASS",
+        "source_bitrate": "PASS",
+        "traffic_cessation": "PASS"
+      },
+      "customer_vm": {
+        "estimated_rtsps_tcp_overhead_pct": 7.059,
+        "fd_count_final": null,
+        "fd_count_initial": null,
+        "fd_count_status": "NOT RUN: non-dumpable publisher hides /proc/<pid>/fd",
+        "mem_available_min_mib": 2517.83,
+        "net_rx_bytes_delta": 1040367208,
+        "net_tx_bytes_delta": 1029074947,
+        "publisher_cpu_mean_pct_one_core": 5.015,
+        "publisher_cpu_p95_pct_one_core": 7.998,
+        "publisher_rss_peak_mib": 390.35,
+        "single_publisher_cpu_p95_pct_one_core": 2.998,
+        "socket_count_final": 0,
+        "socket_count_initial": 20,
+        "source_h264_payload_kbit_s": 427.211,
+        "vm_total_cpu_mean_pct_capacity": 34.701,
+        "vm_total_cpu_p95_pct_capacity": 100.0
+      },
+      "failed_requests_or_decode_errors": 20,
+      "fd_delta": null,
+      "fd_sampling_status": "NOT RUN: non-dumpable publisher hides /proc/<pid>/fd",
+      "hls_output_kbit_s_aggregate": 8428.29,
+      "hls_output_kbit_s_per_camera_viewer_average": {
+        "1": 420.832,
+        "10": 421.318,
+        "2": 421.34,
+        "3": 422.255,
+        "4": 420.34,
+        "5": 421.292,
+        "6": 421.295,
+        "7": 422.265,
+        "8": 422.291,
+        "9": 420.918
+      },
+      "hls_sequence_gaps": 0,
+      "hls_viewers": 20,
+      "max_concurrent_publisher_sessions_per_path": {
+        "1": 1,
+        "10": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1,
+        "5": 1,
+        "6": 1,
+        "7": 1,
+        "8": 1,
+        "9": 1
+      },
+      "maximum_hls_startup_seconds": 4.162,
+      "maximum_media_timestamp_gap_seconds": 2.133,
+      "maximum_recovery_seconds": 5.933,
+      "media_sequence_resets": 100,
+      "media_traffic_counters_stopped_within_5s": true,
+      "mediamtx": {
+        "cgroup_memory_peak_mib": null,
+        "cpu_mean_pct_one_core": 15.154,
+        "cpu_p95_pct_one_core": 17.769,
+        "fd_count_final": 18,
+        "fd_count_initial": 38,
+        "rss_peak_mib": 82.43,
+        "socket_count_final": 10,
+        "socket_count_initial": 30
+      },
+      "mediamtx_fd_delta": 20,
+      "mediamtx_rss_growth_mib": 4.96,
+      "mediamtx_samples": 1768,
+      "mediamtx_socket_delta": 20,
+      "minimum_frame_ratio": 1.0016,
+      "overhead_threshold_pass": true,
+      "p95_hls_startup_seconds": 4.137,
+      "p95_recovery_seconds": 4.589,
+      "per_camera_input_bitrate_windows": {
+        "1": {
+          "median_kbit_s": 405.223,
+          "windows": 20
+        },
+        "10": {
+          "median_kbit_s": 405.12,
+          "windows": 20
+        },
+        "2": {
+          "median_kbit_s": 405.207,
+          "windows": 21
+        },
+        "3": {
+          "median_kbit_s": 405.057,
+          "windows": 20
+        },
+        "4": {
+          "median_kbit_s": 405.207,
+          "windows": 19
+        },
+        "5": {
+          "median_kbit_s": 405.057,
+          "windows": 18
+        },
+        "6": {
+          "median_kbit_s": 404.887,
+          "windows": 18
+        },
+        "7": {
+          "median_kbit_s": 405.005,
+          "windows": 18
+        },
+        "8": {
+          "median_kbit_s": 404.925,
+          "windows": 18
+        },
+        "9": {
+          "median_kbit_s": 404.941,
+          "windows": 18
+        }
+      },
+      "planned_recovery_seconds_excluded_from_frame_denominator": 179.884,
+      "playlist_failures_including_warmup": 608,
+      "publisher_rss_growth_mib": -8.28,
+      "publisher_sessions_zero_after_termination": true,
+      "publishers": 10,
+      "recovery_count": 50,
+      "recovery_samples": [
+        {
+          "camera": 1,
+          "seconds": 4.25
+        },
+        {
+          "camera": 2,
+          "seconds": 2.945
+        },
+        {
+          "camera": 3,
+          "seconds": 3.465
+        },
+        {
+          "camera": 4,
+          "seconds": 4.205
+        },
+        {
+          "camera": 5,
+          "seconds": 2.95
+        },
+        {
+          "camera": 6,
+          "seconds": 3.712
+        },
+        {
+          "camera": 7,
+          "seconds": 2.456
+        },
+        {
+          "camera": 8,
+          "seconds": 3.206
+        },
+        {
+          "camera": 9,
+          "seconds": 3.704
+        },
+        {
+          "camera": 10,
+          "seconds": 4.595
+        },
+        {
+          "camera": 1,
+          "seconds": 3.771
+        },
+        {
+          "camera": 2,
+          "seconds": 4.206
+        },
+        {
+          "camera": 3,
+          "seconds": 2.663
+        },
+        {
+          "camera": 4,
+          "seconds": 3.787
+        },
+        {
+          "camera": 5,
+          "seconds": 4.218
+        },
+        {
+          "camera": 6,
+          "seconds": 2.801
+        },
+        {
+          "camera": 7,
+          "seconds": 3.703
+        },
+        {
+          "camera": 8,
+          "seconds": 4.312
+        },
+        {
+          "camera": 9,
+          "seconds": 3.192
+        },
+        {
+          "camera": 10,
+          "seconds": 3.706
+        },
+        {
+          "camera": 1,
+          "seconds": 4.557
+        },
+        {
+          "camera": 2,
+          "seconds": 3.053
+        },
+        {
+          "camera": 3,
+          "seconds": 3.76
+        },
+        {
+          "camera": 4,
+          "seconds": 4.589
+        },
+        {
+          "camera": 5,
+          "seconds": 3.573
+        },
+        {
+          "camera": 6,
+          "seconds": 3.754
+        },
+        {
+          "camera": 7,
+          "seconds": 2.714
+        },
+        {
+          "camera": 8,
+          "seconds": 3.302
+        },
+        {
+          "camera": 9,
+          "seconds": 5.933
+        },
+        {
+          "camera": 10,
+          "seconds": 2.735
+        },
+        {
+          "camera": 1,
+          "seconds": 3.352
+        },
+        {
+          "camera": 2,
+          "seconds": 3.955
+        },
+        {
+          "camera": 3,
+          "seconds": 2.72
+        },
+        {
+          "camera": 4,
+          "seconds": 3.443
+        },
+        {
+          "camera": 5,
+          "seconds": 4.185
+        },
+        {
+          "camera": 6,
+          "seconds": 2.907
+        },
+        {
+          "camera": 7,
+          "seconds": 3.657
+        },
+        {
+          "camera": 8,
+          "seconds": 4.199
+        },
+        {
+          "camera": 9,
+          "seconds": 2.948
+        },
+        {
+          "camera": 10,
+          "seconds": 3.695
+        },
+        {
+          "camera": 1,
+          "seconds": 2.446
+        },
+        {
+          "camera": 2,
+          "seconds": 2.952
+        },
+        {
+          "camera": 3,
+          "seconds": 3.712
+        },
+        {
+          "camera": 4,
+          "seconds": 4.457
+        },
+        {
+          "camera": 5,
+          "seconds": 3.212
+        },
+        {
+          "camera": 6,
+          "seconds": 3.944
+        },
+        {
+          "camera": 7,
+          "seconds": 3.111
+        },
+        {
+          "camera": 8,
+          "seconds": 3.751
+        },
+        {
+          "camera": 9,
+          "seconds": 4.26
+        },
+        {
+          "camera": 10,
+          "seconds": 3.161
+        }
+      ],
+      "resource_samples": 1810,
+      "scored_seconds": 1800.0,
+      "session_admission_and_reconciliation": "PASS",
+      "socket_delta": 20,
+      "status": "FAIL",
+      "traffic_cessation_seconds": 0.881,
+      "viewer_bytes": 1896366152,
+      "viewer_request_diagnostics": {
+        "1": {
+          "init_segment": {
+            "attempts": 0,
+            "failure_categories": {},
+            "outcomes": {},
+            "status_codes": {}
+          },
+          "playlist": {
+            "attempts": 5504,
+            "failure_categories": {
+              "http_404": 34
+            },
+            "outcomes": {
+              "http_2xx": 5470
+            },
+            "status_codes": {
+              "200": 5470,
+              "404": 34
+            }
+          },
+          "segment": {
+            "attempts": 953,
+            "failure_categories": {
+              "http_404": 1
+            },
+            "outcomes": {
+              "http_2xx": 952
+            },
+            "status_codes": {
+              "200": 952,
+              "404": 1
+            }
+          }
+        },
+        "10": {
+          "init_segment": {
+            "attempts": 0,
+            "failure_categories": {},
+            "outcomes": {},
+            "status_codes": {}
+          },
+          "playlist": {
+            "attempts": 5983,
+            "failure_categories": {
+              "http_404": 33
+            },
+            "outcomes": {
+              "http_2xx": 5950
+            },
+            "status_codes": {
+              "200": 5950,
+              "404": 33
+            }
+          },
+          "segment": {
+            "attempts": 952,
+            "failure_categories": {},
+            "outcomes": {
+              "http_2xx": 952
+            },
+            "status_codes": {
+              "200": 952
+            }
+          }
+        },
+        "2": {
+          "init_segment": {
+            "attempts": 0,
+            "failure_categories": {},
+            "outcomes": {},
+            "status_codes": {}
+          },
+          "playlist": {
+            "attempts": 5167,
+            "failure_categories": {
+              "http_404": 29
+            },
+            "outcomes": {
+              "http_2xx": 5138
+            },
+            "status_codes": {
+              "200": 5138,
+              "404": 29
+            }
+          },
+          "segment": {
+            "attempts": 954,
+            "failure_categories": {
+              "http_404": 1
+            },
+            "outcomes": {
+              "http_2xx": 953
+            },
+            "status_codes": {
+              "200": 953,
+              "404": 1
+            }
+          }
+        },
+        "3": {
+          "init_segment": {
+            "attempts": 0,
+            "failure_categories": {},
+            "outcomes": {},
+            "status_codes": {}
+          },
+          "playlist": {
+            "attempts": 4806,
+            "failure_categories": {
+              "http_404": 23
+            },
+            "outcomes": {
+              "http_2xx": 4783
+            },
+            "status_codes": {
+              "200": 4783,
+              "404": 23
+            }
+          },
+          "segment": {
+            "attempts": 956,
+            "failure_categories": {
+              "http_404": 1
+            },
+            "outcomes": {
+              "http_2xx": 955
+            },
+            "status_codes": {
+              "200": 955,
+              "404": 1
+            }
+          }
+        },
+        "4": {
+          "init_segment": {
+            "attempts": 0,
+            "failure_categories": {},
+            "outcomes": {},
+            "status_codes": {}
+          },
+          "playlist": {
+            "attempts": 4453,
+            "failure_categories": {
+              "http_404": 38
+            },
+            "outcomes": {
+              "http_2xx": 4415
+            },
+            "status_codes": {
+              "200": 4415,
+              "404": 38
+            }
+          },
+          "segment": {
+            "attempts": 953,
+            "failure_categories": {
+              "http_404": 2
+            },
+            "outcomes": {
+              "http_2xx": 951
+            },
+            "status_codes": {
+              "200": 951,
+              "404": 2
+            }
+          }
+        },
+        "5": {
+          "init_segment": {
+            "attempts": 0,
+            "failure_categories": {},
+            "outcomes": {},
+            "status_codes": {}
+          },
+          "playlist": {
+            "attempts": 4129,
+            "failure_categories": {
+              "http_404": 29
+            },
+            "outcomes": {
+              "http_2xx": 4100
+            },
+            "status_codes": {
+              "200": 4100,
+              "404": 29
+            }
+          },
+          "segment": {
+            "attempts": 954,
+            "failure_categories": {
+              "http_404": 1
+            },
+            "outcomes": {
+              "http_2xx": 953
+            },
+            "status_codes": {
+              "200": 953,
+              "404": 1
+            }
+          }
+        },
+        "6": {
+          "init_segment": {
+            "attempts": 0,
+            "failure_categories": {},
+            "outcomes": {},
+            "status_codes": {}
+          },
+          "playlist": {
+            "attempts": 3808,
+            "failure_categories": {
+              "http_404": 30
+            },
+            "outcomes": {
+              "http_2xx": 3778
+            },
+            "status_codes": {
+              "200": 3778,
+              "404": 30
+            }
+          },
+          "segment": {
+            "attempts": 954,
+            "failure_categories": {
+              "http_404": 1
+            },
+            "outcomes": {
+              "http_2xx": 953
+            },
+            "status_codes": {
+              "200": 953,
+              "404": 1
+            }
+          }
+        },
+        "7": {
+          "init_segment": {
+            "attempts": 0,
+            "failure_categories": {},
+            "outcomes": {},
+            "status_codes": {}
+          },
+          "playlist": {
+            "attempts": 4495,
+            "failure_categories": {
+              "http_404": 27
+            },
+            "outcomes": {
+              "http_2xx": 4468
+            },
+            "status_codes": {
+              "200": 4468,
+              "404": 27
+            }
+          },
+          "segment": {
+            "attempts": 956,
+            "failure_categories": {
+              "http_404": 1
+            },
+            "outcomes": {
+              "http_2xx": 955
+            },
+            "status_codes": {
+              "200": 955,
+              "404": 1
+            }
+          }
+        },
+        "8": {
+          "init_segment": {
+            "attempts": 0,
+            "failure_categories": {},
+            "outcomes": {},
+            "status_codes": {}
+          },
+          "playlist": {
+            "attempts": 4349,
+            "failure_categories": {
+              "http_404": 30
+            },
+            "outcomes": {
+              "http_2xx": 4319
+            },
+            "status_codes": {
+              "200": 4319,
+              "404": 30
+            }
+          },
+          "segment": {
+            "attempts": 955,
+            "failure_categories": {
+              "http_404": 1
+            },
+            "outcomes": {
+              "http_2xx": 954
+            },
+            "status_codes": {
+              "200": 954,
+              "404": 1
+            }
+          }
+        },
+        "9": {
+          "init_segment": {
+            "attempts": 0,
+            "failure_categories": {},
+            "outcomes": {},
+            "status_codes": {}
+          },
+          "playlist": {
+            "attempts": 5054,
+            "failure_categories": {
+              "http_404": 31
+            },
+            "outcomes": {
+              "http_2xx": 5023
+            },
+            "status_codes": {
+              "200": 5023,
+              "404": 31
+            }
+          },
+          "segment": {
+            "attempts": 952,
+            "failure_categories": {
+              "http_404": 1
+            },
+            "outcomes": {
+              "http_2xx": 951
+            },
+            "status_codes": {
+              "200": 951,
+              "404": 1
+            }
+          }
+        }
+      },
+      "warmup_frames_excluded": true
+    }
+  },
+  "project": "customer-connectivity-a2-8c7f75263e",
+  "publisher_library_versions": [
+    "libavcodec62:amd64\t7:8.0.1-3ubuntu2",
+    "libavformat62:amd64\t7:8.0.1-3ubuntu2",
+    "libavutil60:amd64\t7:8.0.1-3ubuntu2"
+  ],
+  "run_id": "8c7f75263e",
+  "run_mode": "profile_validation",
+  "smoke_test": {
+    "checks": {
+      "publisher_startup": {
+        "secure_publisher_ready": true,
+        "startup_marker": "received",
+        "status": "PASS"
+      }
+    },
+    "operations": [
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      }
+    ]
+  },
+  "source": {
+    "codec": "h264",
+    "container": "mpegts",
+    "fps": 15,
+    "frames": 180,
+    "gop_frames": 30,
+    "height": 360,
+    "payload_kbit_s": 427.211,
+    "width": 640
+  },
+  "source_fixture_diagnostics": {
+    "actual": {
+      "avg_frame_rate": "15/1",
+      "codec": "h264",
+      "container": "mpegts",
+      "duration_seconds": 12.0,
+      "fixture_file_bytes": 712896,
+      "frame_count": 180,
+      "gop_intervals_frames": [
+        30,
+        30,
+        30,
+        30,
+        30
+      ],
+      "h264_packet_payload_bytes": 640816,
+      "h264_payload_bitrate_kbit_s": 427.211,
+      "height": 360,
+      "keyframe_indices": [
+        0,
+        30,
+        60,
+        90,
+        120,
+        150
+      ],
+      "max_frame_interval_seconds": 0.066667,
+      "r_frame_rate": "15/1",
+      "transport_stream_bitrate_kbit_s": 475.264,
+      "width": 640
+    },
+    "checks": {
+      "codec": true,
+      "duration": true,
+      "frame_cadence": true,
+      "frame_count": true,
+      "frame_rate_timestamps": true,
+      "gop_intervals": true,
+      "gop_positions": true,
+      "payload_bitrate": true,
+      "resolution": true
+    },
+    "diagnostic": "Raw Annex-B H.264 has no timestamps; MPEG-TS preserves timestamps so ffprobe can verify 15 fps.",
+    "expected": {
+      "codec": "h264",
+      "container": "mpegts",
+      "duration_seconds": 12.0,
+      "fps": 15,
+      "frame_count": 180,
+      "gop_frames": 30,
+      "height": 360,
+      "payload_bitrate_kbit_s_range": [
+        360.0,
+        440.0
+      ],
+      "width": 640
+    },
+    "status": "PASS"
+  },
+  "srt": "BLOCKED_OPTIONAL_NO_QUALIFIED_SECURE_PUBLISHER",
+  "synthetic_only": true,
+  "transport": "RTSPS/TCP"
+}

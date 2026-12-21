@@ -1,0 +1,26 @@
+{
+  "checks": {},
+  "cleanup": {
+    "builder_image": "NOT_CREATED",
+    "compose": "NOT_REQUIRED",
+    "local_temp": "PASS"
+  },
+  "failure": "local process is not bound to VMware-Ryzen address .128",
+  "failure_class": "runtime_or_preflight",
+  "media_mtx": "1.13.1",
+  "overall": "SMOKE_BLOCKED",
+  "performance_qualification": "NOT RUN",
+  "phase": "A.2",
+  "profiles": {},
+  "project": "customer-connectivity-a2-e271a8b4cc",
+  "run_id": "e271a8b4cc",
+  "run_mode": "smoke",
+  "smoke_test": {
+    "checks": {},
+    "failure": "local process is not bound to VMware-Ryzen address .128",
+    "performance_qualification": "NOT RUN",
+    "status": "BLOCKED"
+  },
+  "synthetic_only": true,
+  "transport": "RTSPS/TCP"
+}

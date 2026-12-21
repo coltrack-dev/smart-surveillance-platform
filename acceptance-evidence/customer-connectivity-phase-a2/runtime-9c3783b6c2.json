@@ -1,0 +1,17 @@
+{
+  "checks": {},
+  "cleanup": {
+    "builder_image": "NOT_CREATED",
+    "compose": "NOT_REQUIRED"
+  },
+  "failure": "Docker API is unavailable; run with A2_DOCKER_PREFIX='sudo -n' after sudo -v",
+  "failure_class": "runtime_or_preflight",
+  "media_mtx": "1.13.1",
+  "overall": "BLOCKED",
+  "phase": "A.2",
+  "profiles": {},
+  "project": "customer-connectivity-a2-9c3783b6c2",
+  "run_id": "9c3783b6c2",
+  "synthetic_only": true,
+  "transport": "RTSPS/TCP"
+}

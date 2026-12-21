@@ -1,0 +1,281 @@
+{
+  "checks": {
+    "direct_vmware_host_and_customer_vm": "PASS",
+    "isolated_compose_and_pinned_mediamtx": "PASS",
+    "mediamtx_fd_socket_sampler": "PASS"
+  },
+  "cleanup": {
+    "builder_image": "PASS",
+    "compose": "PASS",
+    "customer_vm_temp": "PASS",
+    "local_temp": "PASS"
+  },
+  "customer_vm": {
+    "ffmpeg": "8.0.1",
+    "hostname": "customer-edge-test",
+    "libraries": [
+      "libavcodec62:amd64\t7:8.0.1-3ubuntu2",
+      "libavformat62:amd64\t7:8.0.1-3ubuntu2",
+      "libavutil60:amd64\t7:8.0.1-3ubuntu2"
+    ],
+    "memory_available_kib": 2779584,
+    "memory_total_kib": 3430996
+  },
+  "failure": "qualification interrupted before active profile completion",
+  "failure_class": "operator_interrupted",
+  "media_mtx": "1.13.1",
+  "overall": "BLOCKED",
+  "phase": "A.2",
+  "profiles": {
+    "A2-S1": {
+      "checks": {
+        "actual_hls_delivery_and_continuity": "FAIL",
+        "per_camera_input_bitrate": "FAIL",
+        "publisher_sessions_zero": "PASS",
+        "resource_thresholds": "NOT RUN",
+        "rtsps_tcp_overhead": "PASS",
+        "source_bitrate": "PASS",
+        "traffic_cessation": "NOT RUN"
+      },
+      "customer_vm": {
+        "estimated_rtsps_tcp_overhead_pct": 14.311,
+        "fd_count_final": 0,
+        "fd_count_initial": 0,
+        "mem_available_min_mib": 2691.14,
+        "net_rx_bytes_delta": 36783819,
+        "net_tx_bytes_delta": 36626273,
+        "publisher_cpu_mean_pct_one_core": 0,
+        "publisher_cpu_p95_pct_one_core": 0,
+        "publisher_rss_peak_mib": 0.0,
+        "single_publisher_cpu_p95_pct_one_core": 0,
+        "socket_count_final": 0,
+        "socket_count_initial": 0,
+        "source_h264_payload_kbit_s": 427.211,
+        "vm_total_cpu_mean_pct_capacity": 10.081,
+        "vm_total_cpu_p95_pct_capacity": 100.0
+      },
+      "failed_requests_or_decode_errors": 36,
+      "fd_delta": 0,
+      "hls_output_kbit_s_aggregate": 77.06,
+      "hls_output_kbit_s_per_camera_viewer_average": {
+        "1": 77.062
+      },
+      "hls_sequence_gaps": 0,
+      "hls_viewers": 1,
+      "max_concurrent_publisher_sessions_per_path": {
+        "1": 1
+      },
+      "maximum_hls_startup_seconds": 6.104,
+      "maximum_media_timestamp_gap_seconds": 5.533,
+      "maximum_recovery_seconds": 3.558,
+      "media_traffic_counters_stopped_within_5s": false,
+      "mediamtx": {
+        "cgroup_memory_peak_mib": 20.55,
+        "cpu_mean_pct_one_core": 3.195,
+        "cpu_p95_pct_one_core": 4.02,
+        "fd_count_final": 18,
+        "fd_count_initial": 20,
+        "rss_peak_mib": 37.73,
+        "socket_count_final": 10,
+        "socket_count_initial": 12
+      },
+      "mediamtx_fd_delta": 2,
+      "mediamtx_rss_growth_mib": 2.45,
+      "mediamtx_samples": 291,
+      "mediamtx_socket_delta": 2,
+      "minimum_frame_ratio": 0.17411,
+      "overhead_threshold_pass": true,
+      "per_camera_input_bitrate_windows": {
+        "1": {
+          "median_kbit_s": 145.315,
+          "windows": 2
+        }
+      },
+      "publisher_rss_growth_mib": 0.0,
+      "publisher_sessions_zero_after_termination": true,
+      "publishers": 1,
+      "recovery_count": 5,
+      "resource_samples": 615,
+      "scored_seconds": 600.0,
+      "session_admission_and_reconciliation": "PASS",
+      "socket_delta": 0,
+      "status": "FAIL",
+      "viewer_bytes": 5779684,
+      "warmup_frames_excluded": true
+    },
+    "A2-S5": {
+      "hls_viewers": 5,
+      "publishers": 5,
+      "reason": "execution ended before scored profile completed",
+      "scored_seconds_target": 600,
+      "status": "BLOCKED"
+    }
+  },
+  "project": "customer-connectivity-a2-f8403631c4",
+  "publisher_library_versions": [
+    "libavcodec62:amd64\t7:8.0.1-3ubuntu2",
+    "libavformat62:amd64\t7:8.0.1-3ubuntu2",
+    "libavutil60:amd64\t7:8.0.1-3ubuntu2"
+  ],
+  "run_id": "f8403631c4",
+  "run_mode": "full_acceptance",
+  "smoke_test": {
+    "checks": {
+      "publisher_startup": {
+        "secure_publisher_ready": true,
+        "startup_marker": "received",
+        "status": "PASS"
+      }
+    },
+    "operations": [
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      }
+    ]
+  },
+  "source": {
+    "codec": "h264",
+    "container": "mpegts",
+    "fps": 15,
+    "frames": 180,
+    "gop_frames": 30,
+    "height": 360,
+    "payload_kbit_s": 427.211,
+    "width": 640
+  },
+  "source_fixture_diagnostics": {
+    "actual": {
+      "avg_frame_rate": "15/1",
+      "codec": "h264",
+      "container": "mpegts",
+      "duration_seconds": 12.0,
+      "fixture_file_bytes": 712896,
+      "frame_count": 180,
+      "gop_intervals_frames": [
+        30,
+        30,
+        30,
+        30,
+        30
+      ],
+      "h264_packet_payload_bytes": 640816,
+      "h264_payload_bitrate_kbit_s": 427.211,
+      "height": 360,
+      "keyframe_indices": [
+        0,
+        30,
+        60,
+        90,
+        120,
+        150
+      ],
+      "max_frame_interval_seconds": 0.066667,
+      "r_frame_rate": "15/1",
+      "transport_stream_bitrate_kbit_s": 475.264,
+      "width": 640
+    },
+    "checks": {
+      "codec": true,
+      "duration": true,
+      "frame_cadence": true,
+      "frame_count": true,
+      "frame_rate_timestamps": true,
+      "gop_intervals": true,
+      "gop_positions": true,
+      "payload_bitrate": true,
+      "resolution": true
+    },
+    "diagnostic": "Raw Annex-B H.264 has no timestamps; MPEG-TS preserves timestamps so ffprobe can verify 15 fps.",
+    "expected": {
+      "codec": "h264",
+      "container": "mpegts",
+      "duration_seconds": 12.0,
+      "fps": 15,
+      "frame_count": 180,
+      "gop_frames": 30,
+      "height": 360,
+      "payload_bitrate_kbit_s_range": [
+        360.0,
+        440.0
+      ],
+      "width": 640
+    },
+    "status": "PASS"
+  },
+  "synthetic_only": true,
+  "transport": "RTSPS/TCP"
+}

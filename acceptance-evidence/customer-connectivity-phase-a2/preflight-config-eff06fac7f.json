@@ -1,0 +1,11 @@
+{
+  "checks": {},
+  "cleanup": {
+    "status": "NOT_REQUIRED"
+  },
+  "failure": "A2_DOCKER_PREFIX must be exactly 'docker' or 'sudo -n docker'",
+  "failure_class": "configuration",
+  "overall": "BLOCKED",
+  "phase": "A.2",
+  "profiles": {}
+}

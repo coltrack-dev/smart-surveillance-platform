@@ -1,0 +1,161 @@
+{
+  "checks": {
+    "direct_vmware_host_and_customer_vm": "PASS",
+    "isolated_compose_and_pinned_mediamtx": "PASS"
+  },
+  "cleanup": {
+    "builder_image": "PASS",
+    "compose": "PASS",
+    "customer_vm_temp": "PASS",
+    "local_temp": "PASS"
+  },
+  "customer_vm": {
+    "ffmpeg": "8.0.1",
+    "hostname": "customer-edge-test",
+    "libraries": [
+      "libavcodec62:amd64\t7:8.0.1-3ubuntu2",
+      "libavformat62:amd64\t7:8.0.1-3ubuntu2",
+      "libavutil60:amd64\t7:8.0.1-3ubuntu2"
+    ],
+    "memory_available_kib": 2773916,
+    "memory_total_kib": 3430996
+  },
+  "media_mtx": "1.13.1",
+  "overall": "SMOKE_FAIL",
+  "performance_qualification": "NOT RUN",
+  "phase": "A.2",
+  "profiles": {},
+  "project": "customer-connectivity-a2-99040434d3",
+  "publisher_library_versions": [
+    "libavcodec62:amd64\t7:8.0.1-3ubuntu2",
+    "libavformat62:amd64\t7:8.0.1-3ubuntu2",
+    "libavutil60:amd64\t7:8.0.1-3ubuntu2"
+  ],
+  "run_id": "99040434d3",
+  "run_mode": "smoke",
+  "smoke_test": {
+    "checks": {
+      "active_publisher_session": {
+        "status": "NOT RUN"
+      },
+      "hls_delivery_and_decode": {
+        "status": "NOT RUN"
+      },
+      "hls_viewer_termination": {
+        "status": "NOT RUN"
+      },
+      "media_traffic_cessation": {
+        "status": "NOT RUN"
+      },
+      "mediamtx_publisher_removal": {
+        "status": "NOT RUN"
+      },
+      "mediamtx_state_before_shutdown": {
+        "status": "NOT RUN"
+      },
+      "process_termination": {
+        "status": "NOT RUN"
+      },
+      "publisher_identity_before_stop": {
+        "status": "NOT RUN"
+      },
+      "publisher_startup": {
+        "secure_publisher_ready": true,
+        "startup_marker": "received",
+        "status": "PASS"
+      },
+      "signal_delivery": {
+        "status": "NOT RUN"
+      },
+      "tcp_connection_closure": {
+        "status": "NOT RUN"
+      }
+    },
+    "elapsed_seconds": 3.09,
+    "failure": "publisher PID identity probe failed",
+    "operations": [
+      {
+        "error_detail": "remote user cannot read process identity",
+        "exception_type": "PermissionError",
+        "exit_code": 1,
+        "operation": "publisher_pid_identity_probe",
+        "pid_identity_verification": "FAIL",
+        "stage": "after_rtsps_start_marker"
+      }
+    ],
+    "performance_qualification": "NOT RUN",
+    "shutdown_limit_seconds": 5,
+    "status": "FAIL"
+  },
+  "source": {
+    "codec": "h264",
+    "container": "mpegts",
+    "fps": 15,
+    "frames": 180,
+    "gop_frames": 30,
+    "height": 360,
+    "payload_kbit_s": 427.211,
+    "width": 640
+  },
+  "source_fixture_diagnostics": {
+    "actual": {
+      "avg_frame_rate": "15/1",
+      "codec": "h264",
+      "container": "mpegts",
+      "duration_seconds": 12.0,
+      "fixture_file_bytes": 712896,
+      "frame_count": 180,
+      "gop_intervals_frames": [
+        30,
+        30,
+        30,
+        30,
+        30
+      ],
+      "h264_packet_payload_bytes": 640816,
+      "h264_payload_bitrate_kbit_s": 427.211,
+      "height": 360,
+      "keyframe_indices": [
+        0,
+        30,
+        60,
+        90,
+        120,
+        150
+      ],
+      "max_frame_interval_seconds": 0.066667,
+      "r_frame_rate": "15/1",
+      "transport_stream_bitrate_kbit_s": 475.264,
+      "width": 640
+    },
+    "checks": {
+      "codec": true,
+      "duration": true,
+      "frame_cadence": true,
+      "frame_count": true,
+      "frame_rate_timestamps": true,
+      "gop_intervals": true,
+      "gop_positions": true,
+      "payload_bitrate": true,
+      "resolution": true
+    },
+    "diagnostic": "Raw Annex-B H.264 has no timestamps; MPEG-TS preserves timestamps so ffprobe can verify 15 fps.",
+    "expected": {
+      "codec": "h264",
+      "container": "mpegts",
+      "duration_seconds": 12.0,
+      "fps": 15,
+      "frame_count": 180,
+      "gop_frames": 30,
+      "height": 360,
+      "payload_bitrate_kbit_s_range": [
+        360.0,
+        440.0
+      ],
+      "width": 640
+    },
+    "status": "PASS"
+  },
+  "synthetic_only": true,
+  "transport": "RTSPS/TCP"
+}

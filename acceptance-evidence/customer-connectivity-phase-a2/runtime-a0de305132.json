@@ -1,0 +1,583 @@
+{
+  "checks": {
+    "direct_vmware_host_and_customer_vm": "PASS",
+    "isolated_compose_and_pinned_mediamtx": "PASS",
+    "mediamtx_fd_socket_sampler": "PASS"
+  },
+  "cleanup": {
+    "builder_image": "PASS",
+    "compose": "PASS",
+    "customer_vm_temp": "PASS",
+    "local_temp": "PASS"
+  },
+  "customer_vm": {
+    "ffmpeg": "8.0.1",
+    "hostname": "customer-edge-test",
+    "libraries": [
+      "libavcodec62:amd64\t7:8.0.1-3ubuntu2",
+      "libavformat62:amd64\t7:8.0.1-3ubuntu2",
+      "libavutil60:amd64\t7:8.0.1-3ubuntu2"
+    ],
+    "memory_available_kib": 2759744,
+    "memory_total_kib": 3430996
+  },
+  "failure": "secure publisher did not establish the synthetic RTSPS session",
+  "failure_class": "runtime_or_preflight",
+  "media_mtx": "1.13.1",
+  "overall": "FAIL",
+  "phase": "A.2",
+  "profiles": {
+    "A2-S10": {
+      "hls_viewers": 20,
+      "publisher_shutdown_checks": [
+        {
+          "camera": 1,
+          "checks": [
+            {
+              "check": "publisher_identity_before_stop",
+              "process_identity_method": "live direct Popen child handle held by original SSH supervisor",
+              "process_identity_status": "verified",
+              "publisher_connection_count": 1,
+              "publisher_connection_fingerprints": [
+                "adc183b5dd4d9880"
+              ],
+              "publisher_session_count": 1,
+              "publisher_session_fingerprints": [
+                "d56326d71c6c2dea"
+              ],
+              "publisher_session_state": "publish",
+              "status": "PASS"
+            },
+            {
+              "check": "signal_delivery",
+              "reason": "publisher is a live direct child held by the original SSH supervisor",
+              "signal": "SIGTERM",
+              "signal_command_elapsed_ms": 0.095,
+              "signal_delivery_result": "REQUESTED_BY_DIRECT_CHILD_SUPERVISOR",
+              "status": "PASS"
+            },
+            {
+              "check": "process_termination",
+              "signal_to_process_termination_upper_bound_ms": 653.405,
+              "status": "PASS",
+              "supervisor_child_exit_status": "PASS",
+              "terminated": true,
+              "termination_mode": "graceful"
+            },
+            {
+              "check": "publisher_ssh_client_exit",
+              "local_ssh_client_exited": true,
+              "status": "PASS"
+            },
+            {
+              "check": "tcp_connection_closure",
+              "publisher_connection_count_before_stop": 1,
+              "publisher_connection_fingerprints_before_stop": [
+                "adc183b5dd4d9880"
+              ],
+              "publisher_rtsps_connection_closed": true,
+              "signal_to_connection_closure_ms": 834.593,
+              "status": "PASS"
+            },
+            {
+              "check": "mediamtx_publisher_removal",
+              "publish_state_session_removed": true,
+              "remaining_publish_state_sessions": 0,
+              "signal_to_publisher_removal_ms": 834.588,
+              "status": "PASS"
+            },
+            {
+              "cessation_evidence_method": null,
+              "check": "media_traffic_cessation",
+              "hls_viewer_stopped_before_publisher": true,
+              "metric_delta_after_stop": null,
+              "signal_to_traffic_cessation_ms": null,
+              "signal_to_traffic_cessation_within_5s": false,
+              "status": "NOT RUN",
+              "two_stable_post_stop_metric_samples": false
+            }
+          ],
+          "cycle": 1,
+          "stage": "planned_reconnect",
+          "status": "PASS"
+        },
+        {
+          "camera": 2,
+          "checks": [
+            {
+              "check": "publisher_identity_before_stop",
+              "process_identity_method": "live direct Popen child handle held by original SSH supervisor",
+              "process_identity_status": "verified",
+              "publisher_connection_count": 1,
+              "publisher_connection_fingerprints": [
+                "6eee2588a1b29e2d"
+              ],
+              "publisher_session_count": 1,
+              "publisher_session_fingerprints": [
+                "f498a3b7f0a2ef5c"
+              ],
+              "publisher_session_state": "publish",
+              "status": "PASS"
+            },
+            {
+              "check": "signal_delivery",
+              "reason": "publisher is a live direct child held by the original SSH supervisor",
+              "signal": "SIGTERM",
+              "signal_command_elapsed_ms": 0.034,
+              "signal_delivery_result": "REQUESTED_BY_DIRECT_CHILD_SUPERVISOR",
+              "status": "PASS"
+            },
+            {
+              "check": "process_termination",
+              "signal_to_process_termination_upper_bound_ms": 16.544,
+              "status": "PASS",
+              "supervisor_child_exit_status": "PASS",
+              "terminated": true,
+              "termination_mode": "graceful"
+            },
+            {
+              "check": "publisher_ssh_client_exit",
+              "local_ssh_client_exited": true,
+              "status": "PASS"
+            },
+            {
+              "check": "tcp_connection_closure",
+              "publisher_connection_count_before_stop": 1,
+              "publisher_connection_fingerprints_before_stop": [
+                "6eee2588a1b29e2d"
+              ],
+              "publisher_rtsps_connection_closed": true,
+              "signal_to_connection_closure_ms": 23.063,
+              "status": "PASS"
+            },
+            {
+              "check": "mediamtx_publisher_removal",
+              "publish_state_session_removed": true,
+              "remaining_publish_state_sessions": 0,
+              "signal_to_publisher_removal_ms": 23.059,
+              "status": "PASS"
+            },
+            {
+              "cessation_evidence_method": null,
+              "check": "media_traffic_cessation",
+              "hls_viewer_stopped_before_publisher": true,
+              "metric_delta_after_stop": null,
+              "signal_to_traffic_cessation_ms": null,
+              "signal_to_traffic_cessation_within_5s": false,
+              "status": "NOT RUN",
+              "two_stable_post_stop_metric_samples": false
+            }
+          ],
+          "cycle": 2,
+          "stage": "planned_reconnect",
+          "status": "PASS"
+        },
+        {
+          "camera": 3,
+          "checks": [
+            {
+              "check": "publisher_identity_before_stop",
+              "process_identity_method": "live direct Popen child handle held by original SSH supervisor",
+              "process_identity_status": "verified",
+              "publisher_connection_count": 1,
+              "publisher_connection_fingerprints": [
+                "9fbc4ba77018a83a"
+              ],
+              "publisher_session_count": 1,
+              "publisher_session_fingerprints": [
+                "0555968563d3a79b"
+              ],
+              "publisher_session_state": "publish",
+              "status": "PASS"
+            },
+            {
+              "check": "signal_delivery",
+              "reason": "publisher is a live direct child held by the original SSH supervisor",
+              "signal": "SIGTERM",
+              "signal_command_elapsed_ms": 0.009,
+              "signal_delivery_result": "REQUESTED_BY_DIRECT_CHILD_SUPERVISOR",
+              "status": "PASS"
+            },
+            {
+              "check": "process_termination",
+              "signal_to_process_termination_upper_bound_ms": 35.595,
+              "status": "PASS",
+              "supervisor_child_exit_status": "PASS",
+              "terminated": true,
+              "termination_mode": "graceful"
+            },
+            {
+              "check": "publisher_ssh_client_exit",
+              "local_ssh_client_exited": true,
+              "status": "PASS"
+            },
+            {
+              "check": "tcp_connection_closure",
+              "publisher_connection_count_before_stop": 1,
+              "publisher_connection_fingerprints_before_stop": [
+                "9fbc4ba77018a83a"
+              ],
+              "publisher_rtsps_connection_closed": true,
+              "signal_to_connection_closure_ms": 43.041,
+              "status": "PASS"
+            },
+            {
+              "check": "mediamtx_publisher_removal",
+              "publish_state_session_removed": true,
+              "remaining_publish_state_sessions": 0,
+              "signal_to_publisher_removal_ms": 43.037,
+              "status": "PASS"
+            },
+            {
+              "cessation_evidence_method": null,
+              "check": "media_traffic_cessation",
+              "hls_viewer_stopped_before_publisher": true,
+              "metric_delta_after_stop": null,
+              "signal_to_traffic_cessation_ms": null,
+              "signal_to_traffic_cessation_within_5s": false,
+              "status": "NOT RUN",
+              "two_stable_post_stop_metric_samples": false
+            }
+          ],
+          "cycle": 3,
+          "stage": "planned_reconnect",
+          "status": "PASS"
+        },
+        {
+          "camera": 4,
+          "checks": [
+            {
+              "check": "publisher_identity_before_stop",
+              "process_identity_method": "live direct Popen child handle held by original SSH supervisor",
+              "process_identity_status": "verified",
+              "publisher_connection_count": 1,
+              "publisher_connection_fingerprints": [
+                "fb39cb0e45b05857"
+              ],
+              "publisher_session_count": 1,
+              "publisher_session_fingerprints": [
+                "0075a52962ad2e55"
+              ],
+              "publisher_session_state": "publish",
+              "status": "PASS"
+            },
+            {
+              "check": "signal_delivery",
+              "reason": "publisher is a live direct child held by the original SSH supervisor",
+              "signal": "SIGTERM",
+              "signal_command_elapsed_ms": 0.033,
+              "signal_delivery_result": "REQUESTED_BY_DIRECT_CHILD_SUPERVISOR",
+              "status": "PASS"
+            },
+            {
+              "check": "process_termination",
+              "signal_to_process_termination_upper_bound_ms": 16.489,
+              "status": "PASS",
+              "supervisor_child_exit_status": "PASS",
+              "terminated": true,
+              "termination_mode": "graceful"
+            },
+            {
+              "check": "publisher_ssh_client_exit",
+              "local_ssh_client_exited": true,
+              "status": "PASS"
+            },
+            {
+              "check": "tcp_connection_closure",
+              "publisher_connection_count_before_stop": 1,
+              "publisher_connection_fingerprints_before_stop": [
+                "fb39cb0e45b05857"
+              ],
+              "publisher_rtsps_connection_closed": true,
+              "signal_to_connection_closure_ms": 22.627,
+              "status": "PASS"
+            },
+            {
+              "check": "mediamtx_publisher_removal",
+              "publish_state_session_removed": true,
+              "remaining_publish_state_sessions": 0,
+              "signal_to_publisher_removal_ms": 22.623,
+              "status": "PASS"
+            },
+            {
+              "cessation_evidence_method": null,
+              "check": "media_traffic_cessation",
+              "hls_viewer_stopped_before_publisher": true,
+              "metric_delta_after_stop": null,
+              "signal_to_traffic_cessation_ms": null,
+              "signal_to_traffic_cessation_within_5s": false,
+              "status": "NOT RUN",
+              "two_stable_post_stop_metric_samples": false
+            }
+          ],
+          "cycle": 4,
+          "stage": "planned_reconnect",
+          "status": "PASS"
+        },
+        {
+          "camera": 5,
+          "checks": [
+            {
+              "check": "publisher_identity_before_stop",
+              "process_identity_method": "live direct Popen child handle held by original SSH supervisor",
+              "process_identity_status": "verified",
+              "publisher_connection_count": 1,
+              "publisher_connection_fingerprints": [
+                "6b22c37771316296"
+              ],
+              "publisher_session_count": 1,
+              "publisher_session_fingerprints": [
+                "8af37c07772cf6a6"
+              ],
+              "publisher_session_state": "publish",
+              "status": "PASS"
+            },
+            {
+              "check": "signal_delivery",
+              "reason": "publisher is a live direct child held by the original SSH supervisor",
+              "signal": "SIGTERM",
+              "signal_command_elapsed_ms": 0.091,
+              "signal_delivery_result": "REQUESTED_BY_DIRECT_CHILD_SUPERVISOR",
+              "status": "PASS"
+            },
+            {
+              "check": "process_termination",
+              "signal_to_process_termination_upper_bound_ms": 16.321,
+              "status": "PASS",
+              "supervisor_child_exit_status": "PASS",
+              "terminated": true,
+              "termination_mode": "graceful"
+            },
+            {
+              "check": "publisher_ssh_client_exit",
+              "local_ssh_client_exited": true,
+              "status": "PASS"
+            },
+            {
+              "check": "tcp_connection_closure",
+              "publisher_connection_count_before_stop": 1,
+              "publisher_connection_fingerprints_before_stop": [
+                "6b22c37771316296"
+              ],
+              "publisher_rtsps_connection_closed": true,
+              "signal_to_connection_closure_ms": 22.9,
+              "status": "PASS"
+            },
+            {
+              "check": "mediamtx_publisher_removal",
+              "publish_state_session_removed": true,
+              "remaining_publish_state_sessions": 0,
+              "signal_to_publisher_removal_ms": 22.897,
+              "status": "PASS"
+            },
+            {
+              "cessation_evidence_method": null,
+              "check": "media_traffic_cessation",
+              "hls_viewer_stopped_before_publisher": true,
+              "metric_delta_after_stop": null,
+              "signal_to_traffic_cessation_ms": null,
+              "signal_to_traffic_cessation_within_5s": false,
+              "status": "NOT RUN",
+              "two_stable_post_stop_metric_samples": false
+            }
+          ],
+          "cycle": 5,
+          "stage": "planned_reconnect",
+          "status": "PASS"
+        }
+      ],
+      "publishers": 10,
+      "reason": "execution ended before scored profile completed",
+      "scored_seconds_target": 1800,
+      "status": "BLOCKED"
+    }
+  },
+  "project": "customer-connectivity-a2-a0de305132",
+  "publisher_library_versions": [
+    "libavcodec62:amd64\t7:8.0.1-3ubuntu2",
+    "libavformat62:amd64\t7:8.0.1-3ubuntu2",
+    "libavutil60:amd64\t7:8.0.1-3ubuntu2"
+  ],
+  "run_id": "a0de305132",
+  "run_mode": "profile_validation",
+  "smoke_test": {
+    "checks": {
+      "publisher_startup": {
+        "secure_publisher_ready": true,
+        "startup_marker": "received",
+        "status": "PASS"
+      }
+    },
+    "operations": [
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      },
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      }
+    ]
+  },
+  "source": {
+    "codec": "h264",
+    "container": "mpegts",
+    "fps": 15,
+    "frames": 180,
+    "gop_frames": 30,
+    "height": 360,
+    "payload_kbit_s": 427.211,
+    "width": 640
+  },
+  "source_fixture_diagnostics": {
+    "actual": {
+      "avg_frame_rate": "15/1",
+      "codec": "h264",
+      "container": "mpegts",
+      "duration_seconds": 12.0,
+      "fixture_file_bytes": 712896,
+      "frame_count": 180,
+      "gop_intervals_frames": [
+        30,
+        30,
+        30,
+        30,
+        30
+      ],
+      "h264_packet_payload_bytes": 640816,
+      "h264_payload_bitrate_kbit_s": 427.211,
+      "height": 360,
+      "keyframe_indices": [
+        0,
+        30,
+        60,
+        90,
+        120,
+        150
+      ],
+      "max_frame_interval_seconds": 0.066667,
+      "r_frame_rate": "15/1",
+      "transport_stream_bitrate_kbit_s": 475.264,
+      "width": 640
+    },
+    "checks": {
+      "codec": true,
+      "duration": true,
+      "frame_cadence": true,
+      "frame_count": true,
+      "frame_rate_timestamps": true,
+      "gop_intervals": true,
+      "gop_positions": true,
+      "payload_bitrate": true,
+      "resolution": true
+    },
+    "diagnostic": "Raw Annex-B H.264 has no timestamps; MPEG-TS preserves timestamps so ffprobe can verify 15 fps.",
+    "expected": {
+      "codec": "h264",
+      "container": "mpegts",
+      "duration_seconds": 12.0,
+      "fps": 15,
+      "frame_count": 180,
+      "gop_frames": 30,
+      "height": 360,
+      "payload_bitrate_kbit_s_range": [
+        360.0,
+        440.0
+      ],
+      "width": 640
+    },
+    "status": "PASS"
+  },
+  "synthetic_only": true,
+  "transport": "RTSPS/TCP"
+}

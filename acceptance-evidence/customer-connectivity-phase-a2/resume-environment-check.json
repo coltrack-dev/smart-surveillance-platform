@@ -1,0 +1,40 @@
+{
+  "phase": "A.2",
+  "observed_at_utc": "2026-12-21T08:36:04Z",
+  "updated_at_utc": "2026-12-21T08:47:38Z",
+  "status": "HARNESS_PREPARED_OPERATOR_EXECUTION_REQUIRED",
+  "process_location": {
+    "hostname": "VMware-Ryzen",
+    "virtualization": "vmware",
+    "same_pid_net_mount_namespace_as_pid1": true,
+    "root_filesystem": "/dev/sda2 ext4",
+    "same_host_ssh_required": false,
+    "bind_probe_from_current_sandbox": "BLOCKED_OPERATION_NOT_PERMITTED"
+  },
+  "docker": {
+    "status_for_current_unprivileged_process": "BLOCKED",
+    "socket_mode_owner_group": "0660 nobody:nogroup",
+    "observed_error": "permission denied connecting to /var/run/docker.sock",
+    "permissions_or_sudoers_modified": false
+  },
+  "customer_vm": {
+    "address": "192.168.13.135",
+    "ssh_from_vmware_host": "PASS_READ_ONLY",
+    "hostname": "customer-edge-test",
+    "cpu_logical": 2,
+    "memory_total_kib": 3430996,
+    "memory_available_kib": 2776320,
+    "ffmpeg": "8.0.1-3ubuntu2",
+    "packages": {
+      "libavformat62": "7:8.0.1-3ubuntu2",
+      "libavcodec62": "7:8.0.1-3ubuntu2",
+      "libavutil60": "7:8.0.1-3ubuntu2"
+    },
+    "previous_a11_publisher_binary": "ABSENT"
+  },
+  "runtime_workload_started": false,
+  "credentials_used": false,
+  "production_resources_modified": false,
+  "operator_harness": "run_phase_a2_acceptance.py",
+  "srt": "OPTIONAL_BLOCKED_NO_PREVIOUSLY_QUALIFIED_SECURE_PUBLISHER"
+}

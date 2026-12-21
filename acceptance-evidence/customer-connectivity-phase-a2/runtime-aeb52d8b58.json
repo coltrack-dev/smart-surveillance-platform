@@ -1,0 +1,270 @@
+{
+  "checks": {
+    "direct_vmware_host_and_customer_vm": "PASS",
+    "isolated_compose_and_pinned_mediamtx": "PASS",
+    "mediamtx_fd_socket_sampler": "PASS"
+  },
+  "cleanup": {
+    "builder_image": "PASS",
+    "compose": "PASS",
+    "customer_vm_temp": "PASS",
+    "local_temp": "PASS"
+  },
+  "customer_vm": {
+    "ffmpeg": "8.0.1",
+    "hostname": "customer-edge-test",
+    "libraries": [
+      "libavcodec62:amd64\t7:8.0.1-3ubuntu2",
+      "libavformat62:amd64\t7:8.0.1-3ubuntu2",
+      "libavutil60:amd64\t7:8.0.1-3ubuntu2"
+    ],
+    "memory_available_kib": 2757360,
+    "memory_total_kib": 3430996
+  },
+  "media_mtx": "1.13.1",
+  "overall": "SMOKE_PASS",
+  "performance_qualification": "NOT RUN",
+  "phase": "A.2",
+  "profiles": {},
+  "project": "customer-connectivity-a2-aeb52d8b58",
+  "publisher_library_versions": [
+    "libavcodec62:amd64\t7:8.0.1-3ubuntu2",
+    "libavformat62:amd64\t7:8.0.1-3ubuntu2",
+    "libavutil60:amd64\t7:8.0.1-3ubuntu2"
+  ],
+  "run_id": "aeb52d8b58",
+  "run_mode": "smoke",
+  "smoke_test": {
+    "checks": {
+      "active_publisher_session": {
+        "associated_rtsps_connection_count": 1,
+        "publish_state_session_count": 1,
+        "publisher_session_fingerprints": [
+          "3e752270e336bae6"
+        ],
+        "publisher_session_state": "publish",
+        "status": "PASS"
+      },
+      "hls_delivery_and_decode": {
+        "decode_errors": 0,
+        "decode_status": "PASS",
+        "decoded_frames": 23,
+        "decoder_input_errors": 0,
+        "delivery_status": "PASS",
+        "fetch_errors": 0,
+        "first_decoded_frame_seconds": 4.934,
+        "first_decoded_frame_status": "OBSERVED",
+        "ll_hls_partial_segments_seen": 0,
+        "playlist_types_seen": {
+          "master": 1,
+          "media": 24
+        },
+        "probe_elapsed_seconds": 9.333,
+        "request_diagnostics": {
+          "init_segment": {
+            "attempts": 0,
+            "failure_categories": {},
+            "outcomes": {},
+            "status_codes": {}
+          },
+          "playlist": {
+            "attempts": 25,
+            "failure_categories": {},
+            "outcomes": {
+              "http_2xx": 25
+            },
+            "status_codes": {
+              "200": 25
+            }
+          },
+          "segment": {
+            "attempts": 3,
+            "failure_categories": {},
+            "outcomes": {
+              "http_2xx": 3
+            },
+            "status_codes": {
+              "200": 3
+            }
+          }
+        },
+        "segment_bytes_downloaded": 315088,
+        "segments_downloaded": 3,
+        "status": "PASS"
+      },
+      "hls_viewer_termination": {
+        "decoder_closed": true,
+        "status": "PASS",
+        "viewer_thread_stopped": true
+      },
+      "media_traffic_cessation": {
+        "cessation_evidence_method": "publisher path and HLS muxer removed; both byte counters absent in consecutive samples",
+        "hls_viewer_stopped_before_publisher": true,
+        "metric_delta_after_stop": null,
+        "signal_to_traffic_cessation_ms": 140.743,
+        "signal_to_traffic_cessation_within_5s": true,
+        "status": "PASS",
+        "two_stable_post_stop_metric_samples": true
+      },
+      "mediamtx_publisher_removal": {
+        "publish_state_session_removed": true,
+        "remaining_publish_state_sessions": 0,
+        "signal_to_publisher_removal_ms": 29.361,
+        "status": "PASS"
+      },
+      "mediamtx_state_before_shutdown": {
+        "api_error": null,
+        "hls_muxer_count": 1,
+        "hls_viewer_stopped_before_publisher": true,
+        "media_counters_available": true,
+        "metrics_diagnostics": {
+          "families_present": [
+            "hls_muxers_bytes_sent",
+            "paths_bytes_received"
+          ],
+          "missing_families": [],
+          "missing_path_labels": {
+            "tenant-a/camera-1": []
+          },
+          "schema_version": "MediaMTX-1.13.1",
+          "unmatched_path_label_count": 2
+        },
+        "rtsps_session_counts_by_state": {
+          "idle": 0,
+          "publish": 1,
+          "read": 0
+        },
+        "status": "PASS"
+      },
+      "process_termination": {
+        "signal_to_process_termination_upper_bound_ms": 19.593,
+        "status": "PASS",
+        "supervisor_child_exit_status": "PASS",
+        "terminated": true,
+        "termination_mode": "graceful"
+      },
+      "publisher_identity_before_stop": {
+        "process_identity_method": "live direct Popen child handle held by original SSH supervisor",
+        "process_identity_status": "verified",
+        "publisher_connection_count": 1,
+        "publisher_connection_fingerprints": [
+          "df9a09b49311fb12"
+        ],
+        "publisher_session_count": 1,
+        "publisher_session_fingerprints": [
+          "3e752270e336bae6"
+        ],
+        "publisher_session_state": "publish",
+        "status": "PASS"
+      },
+      "publisher_ssh_client_exit": {
+        "local_ssh_client_exited": true,
+        "status": "PASS"
+      },
+      "publisher_startup": {
+        "secure_publisher_ready": true,
+        "status": "PASS"
+      },
+      "signal_delivery": {
+        "reason": "publisher is a live direct child held by the original SSH supervisor",
+        "signal": "SIGTERM",
+        "signal_command_elapsed_ms": 0.03,
+        "signal_delivery_result": "REQUESTED_BY_DIRECT_CHILD_SUPERVISOR",
+        "status": "PASS"
+      },
+      "tcp_connection_closure": {
+        "publisher_connection_count_before_stop": 1,
+        "publisher_connection_fingerprints_before_stop": [
+          "df9a09b49311fb12"
+        ],
+        "publisher_rtsps_connection_closed": true,
+        "signal_to_connection_closure_ms": 29.363,
+        "status": "PASS"
+      }
+    },
+    "elapsed_seconds": 10.773,
+    "operations": [
+      {
+        "identity_method": "direct supervisor Popen child handle",
+        "operation": "publisher_child_handle_verification",
+        "pid_identity_verification": "PASS",
+        "process_dumpability_changed": false,
+        "stage": "after_rtsps_start_marker"
+      }
+    ],
+    "performance_qualification": "NOT RUN",
+    "shutdown_limit_seconds": 5,
+    "status": "PASS"
+  },
+  "source": {
+    "codec": "h264",
+    "container": "mpegts",
+    "fps": 15,
+    "frames": 180,
+    "gop_frames": 30,
+    "height": 360,
+    "payload_kbit_s": 427.211,
+    "width": 640
+  },
+  "source_fixture_diagnostics": {
+    "actual": {
+      "avg_frame_rate": "15/1",
+      "codec": "h264",
+      "container": "mpegts",
+      "duration_seconds": 12.0,
+      "fixture_file_bytes": 712896,
+      "frame_count": 180,
+      "gop_intervals_frames": [
+        30,
+        30,
+        30,
+        30,
+        30
+      ],
+      "h264_packet_payload_bytes": 640816,
+      "h264_payload_bitrate_kbit_s": 427.211,
+      "height": 360,
+      "keyframe_indices": [
+        0,
+        30,
+        60,
+        90,
+        120,
+        150
+      ],
+      "max_frame_interval_seconds": 0.066667,
+      "r_frame_rate": "15/1",
+      "transport_stream_bitrate_kbit_s": 475.264,
+      "width": 640
+    },
+    "checks": {
+      "codec": true,
+      "duration": true,
+      "frame_cadence": true,
+      "frame_count": true,
+      "frame_rate_timestamps": true,
+      "gop_intervals": true,
+      "gop_positions": true,
+      "payload_bitrate": true,
+      "resolution": true
+    },
+    "diagnostic": "Raw Annex-B H.264 has no timestamps; MPEG-TS preserves timestamps so ffprobe can verify 15 fps.",
+    "expected": {
+      "codec": "h264",
+      "container": "mpegts",
+      "duration_seconds": 12.0,
+      "fps": 15,
+      "frame_count": 180,
+      "gop_frames": 30,
+      "height": 360,
+      "payload_bitrate_kbit_s_range": [
+        360.0,
+        440.0
+      ],
+      "width": 640
+    },
+    "status": "PASS"
+  },
+  "synthetic_only": true,
+  "transport": "RTSPS/TCP"
+}
