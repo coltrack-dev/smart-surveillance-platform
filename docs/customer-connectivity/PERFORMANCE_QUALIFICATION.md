@@ -4,7 +4,7 @@
 
 Execution is directly on VMware-Ryzen; SSH to `.128` is unnecessary. The sandbox blocks host socket access, so authorized host execution is required for Docker and network operations. Docker is invoked directly without sudo. Read-only SSH to the Customer Edge VM (`192.168.13.135`) confirmed 2 vCPU, 3.27 GiB RAM and FFmpeg/libavformat 8.0.1. The A.1.1 publisher is rebuilt from its preserved source and transferred only to a run-owned temporary directory. No permissions, sudoers, SSH settings, deployments or networking were changed. The earlier environment record is preserved; the newer [resume check](../../acceptance-evidence/customer-connectivity-phase-a2/resume-environment-check.json) supersedes its same-host SSH conclusion.
 
-The thresholds below were declared before measurement. Direct-host execution has now completed A2-S1 and A2-S5 in the initial full matrix and completed A2-S10 in a later isolated run. A2-STABILITY is currently running. Results and failures are reported separately below; no capacity estimate is claimed.
+The thresholds below were declared before measurement. Direct-host execution completed all four profiles. Phase A.2 is closed as a completed performance investigation; the predeclared full performance qualification did not pass. The measured limitations are accepted as inputs to MVP development, not as a production performance approval. No capacity estimate is claimed.
 
 ## Qualified inputs and topology
 
@@ -90,4 +90,17 @@ The default run is bounded to the four documented profiles (about two hours of s
 | BLOCKED | SRT comparison: no previously qualified secure SRT publisher implementation. |
 | NOT RUN | Capacity estimate, because no 10-camera profile has passed every delivery and resource threshold. NAT/CGNAT/UDP-block qualification is deferred to A.3. |
 
-The corrected central live source, timestamp-based bitrate calculation, one-second MediaMTX sampler, reconnect shutdown handling and lower-latency decoder passed repeated smoke runs. All four performance profiles completed and cleaned up. A2-S5 and A2-S10 show HLS segment 404s under reconnect workload; A2-S10 and A2-STABILITY exceeded the 2-second timestamp-gap limit. Every 10-camera profile measured VM CPU p95 at 100%, above the 85% limit. The complete resource gate remains NOT RUN because the accepted non-dumpable publisher prevents FD sampling. Overall A.2 status is FAIL; capacity estimate remains NOT RUN. SRT remains BLOCKED and A.3 network cases remain deferred.
+The corrected central live source, timestamp-based bitrate calculation, one-second MediaMTX sampler, reconnect shutdown handling and lower-latency decoder passed repeated smoke runs. All four performance profiles completed and cleaned up. A2-S5 and A2-S10 show HLS segment 404s under reconnect workload; A2-S10 and A2-STABILITY exceeded the 2-second timestamp-gap limit. Every 10-camera profile measured VM CPU p95 at 100%, above the 85% limit. The complete resource gate remains NOT RUN because the accepted non-dumpable publisher prevents FD sampling. Overall performance qualification is FAIL; capacity estimate remains NOT RUN. SRT remains BLOCKED and A.3 network cases remain deferred.
+
+## Closeout disposition and deferred technical debt
+
+Phase A.2 is **closed as a completed performance investigation**, with its measured limitations accepted for MVP development. It is **not** a passed full performance qualification and does not establish production performance readiness.
+
+Deferred technical debt:
+
+- Eliminate HLS media-segment 404s during reconnect workloads (3 in A2-S5 and 20 in A2-S10) and reduce timestamp gaps to the declared ≤2 s limit (2.133 s in A2-S10 and 2.400 s in A2-STABILITY).
+- Resolve the measured Customer VM total CPU p95 of 100% against the 85% threshold before making a capacity claim.
+- Define a publisher FD measurement method compatible with the publisher's non-dumpable security boundary. Until then, FD stability and the complete resource gate remain NOT RUN.
+- Rerun performance qualification only after separately authorized optimization or instrumentation work; this closeout does not convert any FAIL, BLOCKED or NOT RUN result into PASS.
+
+Production release remains blocked by the outstanding security requirements in [SECURITY_MODEL.md](SECURITY_MODEL.md): production Agent certificate enrollment and identity binding; server-derived tenant ownership and persisted Agent-to-Camera assignment in the authorization path; the production secure publisher credential interface and customer-side encrypted credential-store integration; exact-session fencing, explicit active-session revocation and reconciliation; bounded local publisher leases during control outages; and security review/failure-injection acceptance. Do not send camera credentials through FFmpeg CLI arguments or environment. The A.1.1 publisher and A.1.2 credential-store results are prototypes, not completed production integrations. Routed/NAT, CGNAT, UDP-block and packet-loss behavior remains unqualified for Phase A.3.

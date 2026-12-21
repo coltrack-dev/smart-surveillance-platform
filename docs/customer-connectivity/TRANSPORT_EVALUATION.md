@@ -64,3 +64,11 @@ The Phase A.1 test matrix and runtime artifacts are documented in [MEDIA_TRANSPO
 - Observed reconnect and reconciliation after control outage, media outage, Agent restart and platform restart.
 - Stream-copy path for compatible codecs; only transcode under explicit policy and resource limits.
 - Compose and VMware VM acceptance with synthetic input and central MediaMTX/ingress isolated from maintained deployments.
+
+## Phase A.2 performance and stability qualification
+
+Phase A.2 is closed as a completed performance investigation. All four declared profiles completed on VMware-Ryzen with direct Docker invocation; the full performance qualification did not pass. See the measured rows, preserved FAIL/BLOCKED/NOT RUN outcomes and runtime links in [PERFORMANCE_QUALIFICATION.md](PERFORMANCE_QUALIFICATION.md). Limitations are accepted as inputs to MVP development, not as a production performance approval. RTSPS remains the primary candidate, not a production-qualified transport selection.
+
+Deferred performance debt includes media-segment HTTP 404s under reconnect workload, timestamp gaps above the 2-second limit, VM CPU p95 of 100% against the 85% limit, and unavailable publisher FD sampling. Capacity estimate remains NOT RUN. Secure SRT comparison remains BLOCKED because the A.1.1 publisher has no qualified SRT passphrase channel. NAT/CGNAT, UDP-block, routed-network and packet-loss qualification remain Phase A.3 work.
+
+Production release remains blocked by production Agent identity/enrollment and tenant-camera assignment, secure publisher credential integration, customer-side encrypted credential-store integration, active-session revocation/fencing/reconciliation, bounded lease enforcement, and security review. See [SECURITY_MODEL.md](SECURITY_MODEL.md); these requirements and the FFmpeg CLI credential prohibition are unchanged by the A.2 MVP disposition.

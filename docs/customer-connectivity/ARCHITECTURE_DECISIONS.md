@@ -1,6 +1,6 @@
 # Customer Camera Connectivity: Architecture Decisions
 
-**Status:** Phase A.1.1 and Phase A.1.2 are accepted as completed qualification phases. A.1.2 passed its real-session MediaMTX lifecycle checks and Customer Edge VM credential-store checks. Supplemental VM inspection confirmed that the reported `unit_stop` cleanup error followed an already-unloaded transient unit; the test identity, unit, processes, runtime paths and synthetic encrypted files were absent. Phase A.2 performance and network qualification is the next gate. No product implementation is authorized by this document.
+**Status:** Phase A.1.1 and Phase A.1.2 are accepted as completed qualification phases. A.1.2 passed its real-session MediaMTX lifecycle checks and Customer Edge VM credential-store checks. Supplemental VM inspection confirmed that the reported `unit_stop` cleanup error followed an already-unloaded transient unit; the test identity, unit, processes, runtime paths and synthetic encrypted files were absent. Phase A.2 is closed as a completed performance investigation. Its limitations are accepted as inputs to MVP development, but the predeclared full performance qualification did not pass and no production release is approved. Production security requirements below remain blockers.
 **Basis:** repository `fcf4031a0a91eb6e3eae46098d584323c3c9feef`; roadmap inspected at `docs/saas/PHASE_3_ROADMAP.md`. No numerical project phase assigned.
 
 ## Decisions
@@ -41,9 +41,9 @@ Acknowledgements are `RECEIVED`, `ACCEPTED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `
 
 If the control plane is unavailable, existing pipeline operation is bounded by the active lease. At expiry the Agent stops central publishing and marks state `CONTROL_LEASE_EXPIRED`; it does not infer that the platform has accepted a stop. Reconnect uses exponential backoff with jitter, fresh mTLS validation, session fencing, state report, then a manager snapshot and reconciliation. Commands are never replayed past their expiry. The platform marks an unresponsive Agent `OFFLINE/UNKNOWN`, not stopped.
 
-## Open decisions before implementation
+## Outstanding MVP design and production release requirements
 
-- Confirm primary/alternate media transport after Phase A.2 NAT, UDP-blocked, interruption/reconnect and bounded expiry/revocation checks.
+- Keep RTSPS as the primary candidate for MVP development only. Confirm production transport/fallback after Phase A.3 routed/NAT, UDP-blocked, interruption/reconnect and bounded expiry/revocation checks; Phase A.2 did not qualify those network cases.
 - Implement and qualify the callback's Agent/tenant/camera/action/generation binding and explicit credential revoke/rotation.
 - Qualify the direct `.135 -> .128` transport under an actual routed/NAT path; current media tests were on a shared L2 subnet.
 - Choose initial lease values and allowed clock skew from observed control-loss and revocation tests.
