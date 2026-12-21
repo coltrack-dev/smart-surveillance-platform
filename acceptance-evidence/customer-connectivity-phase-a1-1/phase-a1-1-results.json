@@ -1,0 +1,158 @@
+{
+  "build": {
+    "customer_vm_runtime": [
+      "ffmpeg version 8.0.1-3ubuntu2 Copyright (c) 2000-2025 the FFmpeg developers",
+      "libavcodec62 7:8.0.1-3ubuntu2",
+      "libavformat62 7:8.0.1-3ubuntu2",
+      "libavutil60 7:8.0.1-3ubuntu2"
+    ],
+    "libavformat_client_links": [
+      "62.3.100",
+      "62.11.100",
+      "60.8.100"
+    ]
+  },
+  "checks": {
+    "agent_tenant_binding_mismatch_rejected": {
+      "detail": "denied with generic application result; exit=1",
+      "status": "PASS"
+    },
+    "auth_offline_internal": {
+      "detail": "denied with generic application result; exit=1",
+      "status": "PASS"
+    },
+    "authorization_service_503_fails_closed": {
+      "detail": "callback 503 did not admit publication",
+      "status": "PASS"
+    },
+    "authorization_service_offline_fails_closed": {
+      "detail": "stopped callback did not admit publication",
+      "status": "PASS"
+    },
+    "camera_read_credential_cannot_publish": {
+      "detail": "denied with generic application result; exit=1",
+      "status": "PASS"
+    },
+    "concurrent_publisher_admission": {
+      "detail": "second publisher rejected while first session remained active",
+      "status": "PASS"
+    },
+    "credential_bearing_malformed_url_rejected": {
+      "detail": "rejected in the library wrapper before any network call; generic result only",
+      "status": "PASS"
+    },
+    "credential_expiry_terminates_active_session": {
+      "detail": "active publisher close after MediaMTX callback expireAt; build release behavior measured",
+      "status": "FAIL"
+    },
+    "credential_input_via_stdin_and_stream_copy": {
+      "detail": "libavformat returned an active publish session",
+      "status": "PASS"
+    },
+    "credential_revocation_vs_session_termination": {
+      "detail": "revocation denied future auth but active session required explicit private API kick",
+      "status": "PASS"
+    },
+    "credential_rotation_new_generation": {
+      "detail": "new generation admission after old session kick and session-list fence",
+      "status": "PASS"
+    },
+    "credentials_absent_from_argv_environment_logs_diagnostics_metrics_and_evidence": {
+      "detail": "exact synthetic username/password scan; values not emitted or retained",
+      "status": "PASS"
+    },
+    "cross_tenant_publisher_rejected": {
+      "detail": "denied with generic application result; exit=1",
+      "status": "PASS"
+    },
+    "expired_credential_reconnection_denied": {
+      "detail": "fresh publish attempt after credential expiry denied",
+      "status": "PASS"
+    },
+    "expired_reconnect_internal": {
+      "detail": "denied with generic application result; exit=1",
+      "status": "PASS"
+    },
+    "http_503_internal": {
+      "detail": "denied with generic application result; exit=1",
+      "status": "PASS"
+    },
+    "native_ffmpeg_8_libavformat_prototype_build": {
+      "detail": "compiled in Ubuntu 26.04 against libavformat 62; transferred to Customer VM and linked to installed runtime",
+      "status": "PASS"
+    },
+    "protected_hls_from_customer_vm": {
+      "detail": "Customer VM authenticated HLS response HTTP 200",
+      "status": "PASS"
+    },
+    "publish_only_credential_cannot_read": {
+      "detail": "denied with generic application result; exit=1",
+      "status": "PASS"
+    },
+    "revoked_credential_reconnection_denied": {
+      "detail": "revoked credential denied on a fresh session",
+      "status": "PASS"
+    },
+    "revoked_old_generation_reconnection_denied": {
+      "detail": "old generation rejected after retirement",
+      "status": "PASS"
+    },
+    "revoked_reconnect_internal": {
+      "detail": "denied with generic application result; exit=1",
+      "status": "PASS"
+    },
+    "rotation_old_reconnect_internal": {
+      "detail": "denied with generic application result; exit=1",
+      "status": "PASS"
+    },
+    "same_tenant_unassigned_agent_rejected": {
+      "detail": "denied with generic application result; exit=1",
+      "status": "PASS"
+    },
+    "unauthorized_camera_path_rejected": {
+      "detail": "denied with generic application result; exit=1",
+      "status": "PASS"
+    },
+    "wrong_publisher_secret": {
+      "detail": "denied with generic application result; exit=1",
+      "status": "PASS"
+    }
+  },
+  "lifecycle": {
+    "expiry": {
+      "active_session_closed": false,
+      "configured_lifetime_seconds": 18,
+      "publisher_started": true
+    },
+    "explicit_revocation": {
+      "active_session_survived_state_change": true,
+      "auth_state_changed_epoch": 229601.952172591,
+      "kick_http": "200",
+      "kick_to_process_exit_seconds": 0.3129515440086834,
+      "state_change_to_process_exit_seconds": 1.4847981540078763
+    },
+    "rotation": {
+      "new_generation_attempts": [
+        "started"
+      ],
+      "new_generation_started": true,
+      "old_media_session_fenced": true,
+      "old_publisher_process_ended": true,
+      "old_session_kick_http": "200",
+      "wall_seconds": 4.571654185012449
+    }
+  },
+  "security_scan": {
+    "active_publisher_process_count": 0,
+    "all_exact_secret_scans_zero": true,
+    "credential_values_generated": 20,
+    "credential_values_in_process_environment": false,
+    "exact_secret_matches_in_acceptance_evidence": 0,
+    "exact_secret_matches_in_process_snapshot_logs_diagnostics_and_metrics": 0,
+    "metric_endpoints_exposed_credentials": false
+  },
+  "timestamps": {
+    "end_epoch": 1797791017.7913647,
+    "start_epoch": 1797790897.6545503
+  }
+}

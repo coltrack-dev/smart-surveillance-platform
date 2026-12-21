@@ -1,0 +1,32 @@
+logLevel: warn
+logDestinations: [stdout]
+rtsp: yes
+rtspAddress: :8554
+rtspEncryption: optional
+rtspsAddress: :8322
+rtspTransports: [tcp]
+rtspServerKey: /tls/server.key
+rtspServerCert: /tls/server.crt
+hls: yes
+hlsAddress: :8888
+hlsVariant: fmp4
+hlsAlwaysRemux: yes
+srt: yes
+srtAddress: :8890
+api: yes
+apiAddress: :9997
+metrics: yes
+metricsAddress: :9998
+pprof: no
+authMethod: http
+authHTTPAddress: http://auth:8080/authorize
+authHTTPExclude:
+  - action: api
+  - action: metrics
+  - action: pprof
+  - action: publish
+    path: synthetic-camera
+paths:
+  all_others:
+    source: publisher
+    overridePublisher: false

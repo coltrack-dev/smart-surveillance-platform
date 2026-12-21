@@ -1,0 +1,70 @@
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:1.13.1
+    container_name: cc-a11-mediamtx
+    restart: "no"
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+      - /tmp/customer-connectivity-phase-a1-1/tls:/tls:ro
+    ports:
+      - "192.168.13.128:28322:8322/tcp"
+      - "192.168.13.128:28889:8888/tcp"
+      - "192.168.13.128:28890:8890/udp"
+    networks: [cc-a11]
+
+  auth:
+    image: python:3.12-alpine
+    container_name: cc-a11-auth
+    restart: "no"
+    command: ["python", "-u", "/app/auth_server.py"]
+    environment:
+      CC_A11_STATE_FILE: /run/cc-a11/state.json
+    volumes:
+      - ./auth_server.py:/app/auth_server.py:ro
+      - /tmp/customer-connectivity-phase-a1-1/auth-state:/run/cc-a11:ro
+    networks: [cc-a11]
+
+  publisher-lab:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: customer-connectivity-a11-publisher:local
+    container_name: cc-a11-publisher-lab
+    restart: "no"
+    command: ["sleep", "infinity"]
+    networks: [cc-a11]
+
+  synthetic-camera:
+    image: linuxserver/ffmpeg:7.1.1
+    container_name: cc-a11-synthetic-camera
+    restart: on-failure
+    command:
+      - -hide_banner
+      - -loglevel
+      - warning
+      - -re
+      - -f
+      - lavfi
+      - -i
+      - testsrc2=size=640x360:rate=10
+      - -an
+      - -c:v
+      - libx264
+      - -preset
+      - ultrafast
+      - -tune
+      - zerolatency
+      - -g
+      - "10"
+      - -f
+      - rtsp
+      - -rtsp_transport
+      - tcp
+      - rtsp://mediamtx:8554/synthetic-camera
+    depends_on: [mediamtx]
+    networks: [cc-a11]
+
+networks:
+  cc-a11:
+    name: customer-connectivity-phase-a1-1
+    driver: bridge

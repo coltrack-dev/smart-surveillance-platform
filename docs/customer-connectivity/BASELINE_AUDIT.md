@@ -3,6 +3,8 @@
 **Audit snapshot:** repository revision `2139d5e1fa5b22f2e82d628cf17d55d8a15b1fe4` (2026-12-20).
 **Scope:** source and documentation inspection only. No code, deployment, database, container or volume was changed. No test or runtime command was run.
 
+**Phase A.1 continuation:** tests used the available customer VM at `192.168.13.135` and isolated Compose project `customer-connectivity-phase-a1`, with synthetic H.264 and generated credentials. VMware-Ryzen MediaMTX endpoint was `192.168.13.128`. Direct media traffic used the same L2 `/24`, so NAT traversal remains unqualified; HTTPS egress confirmed upstream NAT. See [media spike](MEDIA_TRANSPORT_SPIKE.md), [matrix](MEDIA_TRANSPORT_TEST_MATRIX.md), and redacted artifacts in `../../acceptance-evidence/customer-connectivity-phase-a1/`. These results do not change the source-code baseline above.
+
 ## Evidence labels
 
 - **Verified** means directly present in repository source/configuration or stated in existing acceptance documentation. It does not imply that every documented behavior was rerun during this audit.
@@ -42,3 +44,9 @@ The Phase 3 roadmap was inspected before any phase naming. This audit does not a
 **Not verified / absent:** Customer Edge Agent product mode, customer enrollment and revocation, tenant-agent-camera assignment persistence, remote command delivery, customer-side secret storage, secure high-bandwidth media ingress, edge-aware reconciliation, and a customer connectivity Compose/VMware acceptance profile.
 
 See [target architecture](TARGET_ARCHITECTURE.md), [reuse analysis](REUSE_ANALYSIS.md), and [security model](SECURITY_MODEL.md) for proposed design.
+
+## Phase A architecture refinements
+
+**Approved in principle:** one proposed Spring Boot `agent-manager-service` containing logical registry, enrollment, assignment, control-session, dispatch and reconciliation modules; hosted PostgreSQL reused with isolated ownership/grants; separate Rust `customer-edge-agent` executable with future shared internal media core; CLI enrollment and local credentials; outbound-only mTLS WebSocket candidate; Kafka remains internal. HTTP/2/gRPC remain control alternatives. Direct hosted public-source ingest remains a separate SSRF-reviewed work package.
+
+**Phase A.1 qualification result:** native FFmpeg 8.0.1/GnuTLS enforced RTSPS CA and hostname validation; FFmpeg 7.1.1 accepted both invalid identity tests. MediaMTX 1.13.1 enforced synthetic per-camera RTSPS/SRT identities, cross-tenant denial and targeted active session revocation through its private API. Both transports served H.264 from stream-copy. FFmpeg CLI credential argv/stderr leaks remain a product blocker. The customer VM and central endpoint shared an L2 subnet, so media NAT/CGNAT, UDP-blocked fallback, packet loss and reconnect are not qualified. No production deployment changed.

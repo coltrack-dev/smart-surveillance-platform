@@ -15,26 +15,43 @@ Use separate control and media identities/endpoints. For control transport, use 
 
 | Option | Strengths | Limits | Assessment |
 | --- | --- | --- | --- |
-| RTSP over TLS (RTSPS) directly to central MediaMTX | Potential reuse of current FFmpeg RTSP publisher and MediaMTX path model; low overhead, remux-friendly. | Interoperability and TLS/auth support across exact MediaMTX, FFmpeg and customer firewall versions must be proven. Long-lived TCP session and central listener exposure need dedicated ingress controls. | **First experiment** because it maximizes reuse; no design approval until tested. Require publish-only path credentials and TLS. |
-| SRT caller mode to a dedicated media ingress | UDP-based encrypted transport, caller can initiate outbound session, good for variable networks and media forwarding. | Egress networks often block UDP; central listener/gateway and SRT-to-RTSP adapter add component/ops work; per-camera auth/path mapping needed. | **Fallback/parallel spike** for RTP loss and WAN performance. Must fall back to TLS/TCP where blocked. |
+| RTSPS/TCP directly to central MediaMTX | Native FFmpeg 8.0.1/GnuTLS passed test CA/IP-SAN validation and rejected wrong CA/hostname. MediaMTX 1.13.1 path auth, H.264 stream-copy and targeted kick worked. TCP is broadly allowed on outbound networks. | FFmpeg 7.1.1 accepted invalid server identity. Customer binary must pin a verified build. Actual media path was same L2, so NAT/reconnect stability remain open. CLI credentials leak in argv. | **Primary candidate for Phase A.2**, using a verified FFmpeg 8.0.1+ build and protected credential interface. |
+| SRT caller directly to central MediaMTX | Both tested FFmpeg builds published encrypted SRT; MediaMTX enforced distinct per-camera user/pass, path passphrase and cross-tenant denial. Private API targeted kick closed active sessions. | UDP through NAT, UDP-blocked fallback, packet loss and reconnect were not tested. CLI credentials and passphrase leak in argv; native FFmpeg SRT auth failure diagnostics leaked synthetic credentials. | **Alternative candidate** where outbound UDP is available; no dedicated media gateway needed for the tested path/auth behavior. |
 | Existing External Gateway WebSocket/Yamux HTTP tunnel | Existing outbound mTLS, identity registry and reconnect patterns. | Designed for HTTP streams to a fixed local Agent upstream, not sustained video bitrate/media protocol. Adds HTTP overhead/backpressure coupling and lacks accepted media throughput qualification. | Reuse selected control security patterns only; do not carry primary media without a separate benchmark and design. |
 | WebRTC/WHIP or managed media edge | NAT traversal and low-latency options; possible standard ingest interface. | More signaling/session complexity and codec/profile assumptions; not current platform path; managed service/data residency implications. | Later option if latency or NAT behavior requires it. |
 | Plain RTSP/TCP over public network | Minimal changes. | No transport confidentiality and exposes reusable camera/media credentials. | Reject. |
 
 ### Recommended topology
 
-1. Edge initiates encrypted publish to a dedicated Media Ingress Gateway.
-2. Ingress authenticates a short-lived per-agent/per-camera publish capability and maps it to a canonical `{tenant}/{camera}` MediaMTX path.
-3. Ingress normalizes/forwards the stream privately to MediaMTX. The Agent has no MediaMTX API or read permission.
-4. MediaMTX and current Stream Service protected HLS flow remain private and unchanged for viewers.
+1. Edge initiates encrypted publish directly to private central MediaMTX.
+2. A platform-backed MediaMTX HTTP auth callback validates a short-lived per-agent/per-camera capability and binds it to a canonical tenant/camera path.
+3. Keep MediaMTX Control API private; an authorized platform service uses exact connection kick endpoints to revoke active sessions.
+4. Add an ingress adapter only if MediaMTX callback, isolation or protocol limitations block a specific requirement.
+5. MediaMTX and current protected HLS flow remain private and unchanged for viewers.
 
-The first prototype should compare RTSPS direct publish against SRT caller mode. Select based on exact supported codecs, protocol compatibility, encryption, NAT/firewall success, 30–60 minute stability, bounded reconnect, CPU/memory, bitrate overhead and failure behavior. Use synthetic test streams only.
+### Phase A.1.1 secure publisher qualification
+
+An isolated publisher built against Ubuntu 26.04 FFmpeg 8.0.1/libavformat 62.3.100 was exercised from the Customer Edge VM to isolated MediaMTX 1.13.1. It received credentials through stdin and constructed credential-bearing URLs in process memory. The test scan found zero exact synthetic credential matches in argv, environment, application or MediaMTX/callback logs, diagnostics, metrics and checked acceptance evidence. The prototype copied H.264 without transcoding, and protected HLS returned HTTP 200. Credential-bearing malformed URLs and wrong credentials failed with generic results. Existing FFmpeg CLI remains unsuitable for production credential passing.
+
+No FFmpeg CLI credential-input mechanism was verified that keeps RTSP username/password out of argv and environment; CLI URL userinfo/RTSP credentials were already observed in argv in Phase A.1. An isolated libavformat caller is the qualified prototype. A restricted local relay was not built because direct MediaMTX plus callback authorization and private API session kick met the tested path and revocation needs; expiry enforcement still belongs in Agent leases and session reconciliation.
+
+The synthetic authorization callback enforced principal-to-agent, tenant, camera assignment, path, action and credential state. It rejected cross-tenant credentials, same-tenant unassigned agents, mismatched agent/tenant bindings, unauthorized paths and read/publish scope confusion; a second concurrent publisher to the same path was rejected. This validates the proposed callback shape, not production integration: the current `MediaMtxAuthController` / `MediaCredentialService` have tenant/camera/action scope but no Agent ID or assignment binding.
+
+Rotation admitted the new generation after the old MediaMTX session was kicked and observed gone. Explicit revocation alone left the active session running; private API kick returned 200 and the publisher exited in 0.313 s. Callback expiry was denied on reconnect, but the pinned release did not end an already active session after an 18-second `expireAt`. Therefore the production service must make new authorization fail closed, enforce bounded Agent leases and separately kick/fence active sessions. This is not a reason by itself to add an ingress gateway: the private MediaMTX API supports exact session termination.
+
+Evidence and reproducible synthetic harness: `acceptance-evidence/customer-connectivity-phase-a1-1/`. The current platform callback source is linked from [MediaMtxAuthController.java](../../services/stream-service/src/main/java/com/coltrack/streamservice/controller/MediaMtxAuthController.java) and [MediaCredentialService.java](../../services/stream-service/src/main/java/com/coltrack/streamservice/service/MediaCredentialService.java).
+
+Phase A.1 outcome: native FFmpeg 8.0.1/GnuTLS RTSPS passed certificate-chain and hostname tests; pinned 7.1.1 failed both negative identity tests. SRT passed per-path auth and active-session kick with both builds. Recommend RTSPS/TCP as primary candidate and SRT as UDP alternative pending Phase A.2 NAT, UDP-blocked and reconnect evidence. The tested media path was same-L2, not NAT traversal. Credentials in FFmpeg CLI argv and native SRT failure stderr are a blocker. See [spike](MEDIA_TRANSPORT_SPIKE.md) and [test matrix](MEDIA_TRANSPORT_TEST_MATRIX.md).
 
 ## Command delivery and Kafka boundary
 
 Recommended: server-side transactional outbox/command store emits an authenticated command to the Agent control session; Agent acknowledges acceptance and completion. Kafka may distribute internal platform events to the control service, but the Agent does not install or connect to Kafka. Commands carry expiry and generation, are idempotent and are persisted until terminal result/expiry.
 
 Alternative: Kafka command topics consumed by a hosted relay. This can fit existing conventions but needs explicit per-tenant/per-agent ACL and routing, exactly defined ordering, replay/duplicate handling, durable command retention, no secrets in payloads, and acknowledgement correlation. Do not make transient Kafka consumer delivery the only desired-state store.
+
+## Phase A test outcome
+
+The Phase A.1 test matrix and runtime artifacts are documented in [MEDIA_TRANSPORT_SPIKE.md](MEDIA_TRANSPORT_SPIKE.md) and [MEDIA_TRANSPORT_TEST_MATRIX.md](MEDIA_TRANSPORT_TEST_MATRIX.md). RTSPS identity validation passed on native FFmpeg 8.0.1/GnuTLS and failed on the pinned FFmpeg 7.1.1 container build. SRT caller mode passed configured per-path publisher identity, cross-tenant denial and active-session kick checks on MediaMTX 1.13.1. Both transports forwarded H.264 by stream copy. Credentials appeared in FFmpeg command arguments, and native SRT failure diagnostics exposed them. UDP through NAT, UDP-blocked fallback, packet loss and reconnection remain untested. Carry RTSPS/TCP as the primary candidate and SRT caller as the UDP alternative into Phase A.2; this is not a production transport selection.
 
 ## Transport decision gates
 

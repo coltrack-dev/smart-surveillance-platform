@@ -1,6 +1,6 @@
 # Customer Camera Connectivity: Target Architecture
 
-**Status:** proposed architecture, not implemented. Keep the central platform hosted and operated by us. Customer installs only a lightweight outbound-only Edge Agent.
+**Status:** Phase A architecture approved in principle; product implementation is not present. Keep the central platform hosted and operated by us. Customer installs only a lightweight outbound-only Edge Agent.
 
 ## Logical view
 
@@ -12,9 +12,7 @@ flowchart LR
     Cam -->|local outbound client connection| Edge
   end
   subgraph Platform[Hosted platform]
-    Enroll[Enrollment and Agent Registry]
-    Control[Agent Control Service]
-    Ingress[Media Ingress Gateway]
+    Manager[agent-manager-service\nlogical registry / enrollment / assignment / control / reconcile modules]
     MTX[Private MediaMTX]
     Stream[Stream Service / demand coordinator]
     Auth[Identity and tenant authorization]
@@ -22,15 +20,15 @@ flowchart LR
   end
   Admin[Customer admin] -->|OIDC| Auth
   Auth --> CamAPI
-  Edge -->|outbound mTLS control session| Control
-  Control --> Enroll
-  Stream -->|authorized Start / Stop / Probe| Control
-  Edge -->|outbound encrypted media publish| Ingress
-  Ingress -->|private normalized RTSP| MTX
+  Edge -->|outbound mTLS WebSocket candidate| Manager
+  Stream -->|authorized Start / Stop / Probe| Manager
+  Edge -->|outbound encrypted media publish| MTX
   MTX --> Stream
 ```
 
-The control plane and media plane are separate. A healthy control session does not itself authorize media publish. The edge can reach only the platform control endpoint and media ingress endpoint, plus assigned local camera endpoints. It is not a subnet router, SOCKS proxy, VPN or generic reverse shell.
+The control plane and media plane are separate. A healthy control session does not itself authorize media publish. Initially, registry, enrollment, assignment, control-session management, dispatch and reconciliation are logical modules of one proposed Java Spring Boot `agent-manager-service`, not separate microservices. Reuse hosted PostgreSQL with isolated schema/database ownership and grants. The agent can reach only the control endpoint, the qualified media endpoint and assigned local camera endpoints. It is not a subnet router, SOCKS proxy, VPN or generic reverse shell. Phase A.1 directly qualified MediaMTX 1.13.1 path authorization and targeted active-session kick for RTSPS and SRT, so a dedicated ingress adapter is not currently required. Use an FFmpeg build with proven TLS peer validation for RTSPS; the tested pinned 7.1.1 build failed that requirement. Final transport selection still depends on routed/NAT, UDP-blocked and recovery qualification, and product credentials need a protected non-CLI interface. Add an ingress adapter only if dynamic authorization, isolation or protocol needs cannot be met by MediaMTX.
+
+The separate Rust `customer-edge-agent` executable shares a future internal Rust media library with the existing Video Ingest Agent. It has no inbound listener. Initial setup uses a CLI one-time enrollment flow and local camera credential configuration. Customer credentials stay on the customer side. Defer a local administrative web UI. No PostgreSQL, Kafka, Redis, Keycloak or other platform service is installed at the customer site.
 
 ## Connection scenarios
 
@@ -62,11 +60,11 @@ Platform-owned state stores `desired_generation`, assigned agent, requested cons
 - **Probe:** bounded, rate-limited local connectivity/codec probe; result redacted and URL-free.
 - **Status:** periodic heartbeat plus command acknowledgements and observed pipeline states. Status is an observation; it does not alter assignments.
 
-Use a dedicated outbound mTLS control stream (for example WebSocket over TLS or HTTP/2 streaming) for command/ack delivery. Keep Kafka behind the platform. Kafka remains suitable for platform events, not direct customer connectivity.
+Use outbound mTLS WebSocket as the initial control candidate. HTTP/2 or gRPC streaming remain alternatives. Commands have monotonically increasing per-camera generation, globally unique command ID, idempotency key, expiry, assigned tenant/agent/camera scope, action, and bounded execution lease. Agent accepts only the current session epoch and newer generation; stale Start and Stop are rejected. Acknowledgements distinguish received, accepted, running, terminal and rejected/expired. Desired state is durable in the manager; delivery is at-least-once and handlers are idempotent. Leases renew only while current desired state authorizes the pipeline and have a bounded expiry. Following control-plane loss, an Agent may publish only until its current lease expires, then must stop publishing customer media. On reconnect, the manager fences prior sessions, sends a current snapshot and reconciles observed state. Kafka remains internal to the platform and never becomes the edge delivery guarantee.
 
 ## Public source SSRF boundary
 
-Server-side direct ingest accepts only RTSP, HLS HTTPS, and specifically supported camera API adapters. Resolve all A/AAAA/CNAME results and block loopback, link-local, RFC1918, carrier-grade NAT, multicast, reserved, metadata and platform service ranges unless a dedicated explicit private-source policy authorizes a customer-owned network path. Revalidate DNS at connection time, pin the selected IP to prevent rebinding, disable redirects or revalidate every redirect, prohibit arbitrary ports/protocol upgrades, apply egress firewall allowlists, response/timeout/size limits, and redact source URLs. Never allow a user URL to reach internal service names, Docker networks, cloud metadata, databases, Redis, Kafka, Keycloak, MediaMTX control API or management endpoints.
+Hosted direct public-camera ingest is a separate work package and is not authorized in Phase A. Its policy must cover the initial RTSP/HLS URL, every nested HLS master/media playlist, segment URI, byte-range request and encryption-key URL. Resolve and validate every hop and address, block loopback/link-local/RFC1918/CGNAT/multicast/reserved/metadata/platform ranges, deny redirects or revalidate them, pin DNS answers, constrain schemes and ports, and use egress firewall allowlists. Prevent parser confusion and credential leakage. Never allow user-controlled URL resolution to reach internal service names, Docker networks, databases, Redis, Kafka, Keycloak, MediaMTX admin API or other management endpoints. Do not accept arbitrary public URLs until this work package passes independent security review.
 
 Customer Edge Agent local connectivity is a different trust case: it still restricts destinations to explicit assigned camera endpoints and supported ports; it cannot accept arbitrary LAN probes or act as a general proxy.
 

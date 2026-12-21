@@ -47,3 +47,13 @@ Use an existing edge media relay or a new SRT/WebRTC publisher without the curre
 ## Recommendation
 
 Use a separate `customer-edge-agent` executable that imports a small shared Rust media library. Reuse FFmpeg process/probe code and selected Gateway mTLS/reconnect patterns. Build control and media adapters as distinct interfaces so transport changes do not leak into the pipeline supervisor. Do not reuse `gateway-agent` as the camera product binary.
+
+## Phase A decisions and qualifications
+
+- Put hosted registry, enrollment, assignment, control-session management, dispatch and reconciliation in logical modules of one proposed Spring Boot `agent-manager-service`. Share the platform PostgreSQL service with isolated ownership and grants. Do not create service boundaries without scaling evidence.
+- The separate Rust customer binary and shared internal media library are approved in principle; extraction and product code are explicitly deferred until transport review.
+- Outbound mTLS WebSocket is the first control candidate. Existing External Gateway mTLS and reconnect patterns are reusable precedents, but its current reverse HTTP tunnel is not a media transport and is not a production customer enrollment implementation.
+- No dedicated Media Ingress Gateway is required by Phase A.1 evidence: direct MediaMTX 1.13.1 enforced per-camera synthetic identities and its private API kicked active SRT and RTSPS sessions. Dynamic platform-backed auth callback, credential expiry and routed NAT remain future gates. Add an adapter only if a specific requirement cannot be met directly.
+- Require a native FFmpeg build with enforced RTSPS peer verification: FFmpeg 8.0.1/GnuTLS passed wrong-CA and wrong-host denial; pinned FFmpeg 7.1.1 accepted both. Do not rely on the latter build for public RTSPS.
+- Do not pass production media credentials to FFmpeg CLI as URL/query parameters: both builds exposed argv, and native SRT auth errors included the secret. Investigate a libavformat API wrapper or another protected in-memory channel.
+- Transport spike references: [media transport spike](MEDIA_TRANSPORT_SPIKE.md), [test matrix](MEDIA_TRANSPORT_TEST_MATRIX.md).

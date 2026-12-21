@@ -10,9 +10,11 @@
 | Customer Edge Agent | Unique client certificate/private key or equivalent asymmetric workload identity | Report its own health and operate only cameras and publish paths assigned to its registered agent record. |
 | Platform services | Existing workload identity and service credentials | Orchestrate assigned work and enforce ownership. |
 | Camera/NVR | Customer-managed credentials held by Agent for local-only mode | Read the configured camera stream/API only. |
-| Media ingress | Dedicated server identity plus scoped publish authorization | Accept only assigned path/protocol/expiry and forward to private MediaMTX. |
+| Media endpoint | MediaMTX server identity plus scoped publish authorization | Accept only assigned path/protocol/expiry; a separate ingress adapter is conditional on unmet requirements. |
 
 Agent identity is not a tenant user and cannot call arbitrary management APIs. The customer is not asked to deploy Keycloak, Kafka, PostgreSQL or Redis.
+
+Initial control candidate is outbound mTLS WebSocket; HTTP/2/gRPC are alternatives. Validate certificate chain and identity at the control endpoint, fence concurrent/stale sessions, bind each certificate to one persisted Agent registration and reject Agent-supplied tenant authority. Control TLS and media encryption are separate gates. Phase A.1 distinguished FFmpeg builds: native 8.0.1/GnuTLS enforced RTSPS CA and hostname validation; pinned FFmpeg 7.1.1/OpenSSL accepted wrong-CA and wrong-host tests. SRT 1.13.1 accepted unique synthetic user/password principals scoped to distinct paths, per-path passphrases, and targeted active connection kick through its private Control API. SRT UDP behavior through NAT remains untested.
 
 ## Tenant and resource isolation
 
@@ -31,6 +33,10 @@ Revoke by disabling the registration, rejecting new handshakes and commands, inv
 
 ## Customer secret custody
 
+For customer-edge sources, camera/NVR RTSP/API credentials are configured and held only on the customer Agent. They must never be sent to Camera Service, Kafka, command payloads, platform logs, traces, metrics, enrollment service or crash reports. The platform stores only non-secret camera metadata, a custody mode and opaque credential version/reference. The Agent must use local encrypted/OS-protected storage and redact all probe/status output.
+
+**Verified prototype boundary (Phase A.1.1):** the existing FFmpeg CLI interface is not an acceptable secret channel: Phase A.1 found publisher credentials in argv for both tested FFmpeg builds, and native SRT authentication errors echoed them in stderr. An isolated FFmpeg 8.0.1/libavformat 62 prototype accepted source and publisher credentials over stdin, rejected credential-bearing caller URLs, held credential-bearing URLs only in process memory, suppressed libavformat logs and made the process non-dumpable. A bounded run generated 20 synthetic username/password values and found zero exact matches in the publisher argv/environment snapshot, application/MediaMTX/callback logs, generic diagnostics, metrics or checked acceptance artifacts. Negative-auth and malformed-URL cases returned generic errors. The harness provisioned synthetic test state outside the customer VM and transported values to the process through its test channel; this did not verify customer-only persistence or at-rest protection. This is experimental evidence, not proof of durable secret storage, crash-handler behavior under all signals, memory erasure, host root isolation or production readiness. Do not substitute log redaction for removing secrets from argv/environment and restricting diagnostics.
+
 For private sources, keep RTSP/API credentials exclusively on the customer Agent. Store encrypted locally with a customer-controlled or OS-protected key. Never send them to Camera Service, Kafka, platform logs, command payloads, metrics, crash reports or enrollment service. The platform stores only a credential reference/version and custody mode. Agent probe/status output must not include source URL, username, password, LAN address or camera API response body.
 
 The existing Streaming Camera Service encrypts passwords at rest but can resolve/decrypt them into internal connection data. That is useful for current platform-hosted ingest and does **not** satisfy exclusive customer-side custody.
@@ -41,7 +47,7 @@ The existing Streaming Camera Service encrypts passwords at rest but can resolve
 - Control endpoint: mTLS, strict TLS validation, minimum protocol/cipher policy, bounded handshake and frame sizes, connection/rate quotas, heartbeat and idle timeout.
 - Local targets: assignment-bound endpoint plus supported RTSP/HLS/API protocol and port. Deny arbitrary address discovery, subnet scanning, port forwarding and generic TCP/HTTP proxy operations.
 - Media endpoint: separate hostname/port and identity from control. The Agent may publish only; it cannot read other paths or invoke MediaMTX API/configuration.
-- Platform side: ingress gateway has no route to customer LAN. Media gateway forwards only authenticated canonical paths to private MediaMTX.
+- Platform side: any optional ingress adapter has no route to customer LAN and forwards only authenticated canonical paths to private MediaMTX. Direct MediaMTX access is limited to publish endpoints and never exposes management APIs.
 
 ## Public camera SSRF and platform egress
 
@@ -57,9 +63,13 @@ Kafka payloads never contain source credentials or media bearer tokens. If an in
 
 ## Media confidentiality and authorization
 
-Preferred target: a dedicated encrypted publisher transport from Agent to a media ingress gateway, with per-camera publish-only credentials bound to a tenant/camera canonical path and short expiry/rotation. Gateway forwards over private network to MediaMTX, whose existing scoped callback remains the downstream path authorization boundary where compatible. Media credentials must be secret-store backed, excluded from URLs/logs and revoked on assignment change. Verify source and target TLS identities and defend against path confusion and duplicate publishers.
+Phase A.1 and A.1.1 qualified direct publishing to MediaMTX 1.13.1 in isolated Compose: per-path publisher/read identities denied unauthorized path, cross-tenant and read/publish misuse. The A.1.1 test callback also denied an Agent/tenant mismatch and an unassigned same-tenant Agent, but it is test-only. The existing platform callback/service can validate tenant ownership, camera path, action, active/expired credential and secret; it has no Agent identity/assignment field, so production Agent binding remains unimplemented. A dedicated Media Ingress Gateway is not currently required by the tested auth path. Keep the MediaMTX Control API private and reachable only on the platform management network.
 
-If direct RTSPS publishing proves interoperable with supported customer networks and central MediaMTX configuration, it may remove a gateway hop. It remains contingent on explicit TLS, publish-only auth, path ACL and operational qualification. Do not use plaintext RTSP across the Internet.
+On pinned 1.13.1, changing callback state to revoked denied a fresh connection but did not terminate an active publisher. The private session kick returned 200 and the publisher exited 0.313 s later in the bounded run. An 18-second callback `expireAt` value likewise failed to terminate the already active publisher, while reconnection after expiry was denied. Treat credential state/expiry enforcement and active-session termination as separate controls. Production revocation must reject new authorization, locate only the exact assigned camera/session, kick it, and reconcile the observed state; the Agent's bounded local lease must stop media if control is unavailable. Reconnection races and repeated session IDs require current-session lookup and fencing.
+
+RTSPS must use a client build that validates both certificate chain and server identity. Native FFmpeg 8.0.1/GnuTLS passed the trusted-CA/IP-SAN test and rejected wrong CA and wrong hostname; the pinned FFmpeg 7.1.1 container accepted both invalid identities. Do not send plaintext RTSP across the Internet. SRT caller mode encrypted the test path and enforced configured per-path identity, but UDP/NAT, blocked UDP, loss and recovery are not yet qualified.
+
+Phase A.1.1 supports an in-memory libavformat credential interface for the prototype, but the production integration remains open. RTSPS/TCP rotation passed after the prior session was fenced; a stale session identifier initially caused a bounded harness race, fixed by resolving the current session before kick. Treat control/credential revocation latency as measured only for the exact 0.313-second API-kick path, not callback revocation alone. Reconsider an ingress adapter only if MediaMTX's dynamic authorization, assignment binding, session enforcement or protocol support cannot satisfy reviewed requirements.
 
 ## Audit and observability
 
@@ -67,4 +77,4 @@ Audit enrollment, certificate rotation/revocation, tenant/Camera assignment chan
 
 ## Threats and residual risks
 
-Compromised Agent can read assigned cameras and customer-local credentials; scope assignment and local OS privileges accordingly. Compromised tenant admin can assign cameras within its tenant. Compromised control plane can command registered Agents. Stolen key permits that Agent's scoped access until revocation propagates. Media ingress compromise could accept unauthorized streams or affect availability. CGNAT/firewall egress restrictions, TLS inspection, clocks, camera firmware behavior and customer VM patching are operational risks. These require threat modeling and failure-injection acceptance before rollout.
+Compromised Agent can read assigned cameras and customer-local credentials; scope assignment and local OS privileges accordingly. Compromised tenant admin can assign cameras within its tenant. Compromised control plane can command registered Agents. Stolen key permits that Agent's scoped access until revocation propagates. Media endpoint or optional ingress adapter compromise could accept unauthorized streams or affect availability. CGNAT/firewall egress restrictions, TLS inspection, clocks, camera firmware behavior and customer VM patching are operational risks. These require threat modeling and failure-injection acceptance before rollout.

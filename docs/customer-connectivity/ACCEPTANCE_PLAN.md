@@ -2,6 +2,8 @@
 
 **Status:** proposed test plan. No test was run as part of the audit.
 
+**Phase A update:** Phase A.1 was run later on the provisioned customer VM and in isolated Compose. Current outcomes and evidence are in [transport matrix](MEDIA_TRANSPORT_TEST_MATRIX.md). The customer VM and central endpoint share an L2 subnet, so NAT/CGNAT media traversal remains BLOCKED. Do not regard other future gates as completed.
+
 ## Test environment
 
 - Use a new, uniquely named Docker Compose project, network and volumes with synthetic tenant, synthetic Cameras, synthetic credentials and synthetic media.
@@ -43,3 +45,7 @@ Record repository revision, immutable image IDs, Compose project name, VM OS/net
 5. **Pilot gate:** capacity limits, support/runbooks, customer deployment/upgrade/rollback process, privacy/data retention and explicit product approval.
 
 Do not run broad integration/load/soak work before isolated functional and security gates pass. Capacity and high-concurrency tests require explicit approval under repository policy.
+
+## Phase A disposition
+
+Phase A.1 established RTSPS CA/hostname validation on native FFmpeg 8.0.1, per-camera SRT/RTSPS MediaMTX auth, cross-tenant denial, authenticated HLS and targeted active session kick. FFmpeg 7.1.1 RTSPS identity verification failed. FFmpeg CLI argv and SRT failure diagnostics exposed synthetic credentials. Media path used same-L2 VMs; NAT/CGNAT traversal, UDP blocking/loss, reconnect and extended stability are NOT RUN. No production service changed. Keep Agent Manager and Customer Edge Agent implementation stopped pending review and separate approval.

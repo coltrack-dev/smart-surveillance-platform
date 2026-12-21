@@ -2,9 +2,15 @@
 
 This is a proposed sequence after architecture review. It intentionally does not assign a numeric Phase; inspect and update the project roadmap only after the architecture is accepted and scope is scheduled. No implementation is authorized by this document.
 
+## Phase A disposition and order
+
+The seven audit documents were refined under the in-principle decisions recorded in [Architecture Decisions](ARCHITECTURE_DECISIONS.md). Phase A.1 now verified native FFmpeg 8 RTSPS identity checks, SRT/RTSPS per-path MediaMTX authorization and active session kick. It also found FFmpeg CLI credential exposure. A customer VM exists, but its media route to the central endpoint was same-L2; NAT, UDP-block, loss and reconnect qualification remain open. Keep transport/network qualification ahead of implementation work. No numerical phase is assigned because `docs/saas/PHASE_3_ROADMAP.md` was reviewed and has its own current sequence; Customer Connectivity is not yet placed in it.
+
+Phase A.1 deliverables and current statuses are in [transport matrix](MEDIA_TRANSPORT_TEST_MATRIX.md). Do not begin shared Rust media-core extraction or Agent Manager implementation until the transport and architecture results receive review and explicit approval.
+
 ## Work packages
 
-### A. Architecture decisions and contracts
+### B. Architecture decisions and contracts
 
 - Confirm Agent packaging boundary, supported source protocols, data residency, customer-secret custody, command transport and media transport.
 - Define versioned Agent lifecycle/status model, assignment schema, enrollment/revocation semantics and resource limits.
@@ -13,7 +19,7 @@ This is a proposed sequence after architecture review. It intentionally does not
 
 **Exit:** reviewed ADRs; no unresolved high-severity trust-boundary question.
 
-### B. Shared Rust media core
+### C. Shared Rust media core
 
 - Extract or isolate ffprobe/FFmpeg supervisor and codec/output selection for reuse.
 - Add adapters for local customer source and encrypted central publisher while retaining current RTSP/MediaMTX behavior.
@@ -22,7 +28,7 @@ This is a proposed sequence after architecture review. It intentionally does not
 
 **Exit:** existing Surveillance and Streaming behavior remains unchanged; focused Rust tests pass; customer mode has no inbound listener.
 
-### C. Hosted enrollment and registry
+### D. Hosted Agent Manager (single service)
 
 - Add pending enrollment, one-use bootstrap, machine identity issuance, agent registry, tenant binding, assignment/revocation, audit and API authorization.
 - Derive tenant from authenticated membership and server-side enrollment record.
@@ -30,7 +36,7 @@ This is a proposed sequence after architecture review. It intentionally does not
 
 **Exit:** tenant/agent/camera authorization matrix passes; enrollment replay/expiry/revocation tests pass.
 
-### D. Control service and reconciliation
+### E. Control service and reconciliation
 
 - Add authenticated outbound session, heartbeat, command store/outbox, acknowledgements, generation fencing and offline status.
 - Implement Start/Stop/Probe/Status with assignment checks, bounded execution and policy versioning.
@@ -38,7 +44,7 @@ This is a proposed sequence after architecture review. It intentionally does not
 
 **Exit:** duplicate, stale, delayed and replayed commands cannot change a newer state; offline transitions recover without manual database edits.
 
-### E. Secure media ingress
+### F. Secure media ingress
 
 - Prototype RTSPS and SRT caller transport; select one primary and one documented fallback.
 - Implement short-lived publish-only per-camera authorization and canonical tenant/camera path mapping.
@@ -47,7 +53,7 @@ This is a proposed sequence after architecture review. It intentionally does not
 
 **Exit:** encrypted media, no cross-path publish/read, rotation/revocation, reconnect and representative bandwidth stability pass.
 
-### F. Camera registration and secret custody
+### G. Camera registration and secret custody
 
 - Add `PLATFORM_MANAGED` vs `CUSTOMER_EDGE` connection mode with explicit UI/API semantics.
 - For customer-local credentials, store only custody reference/version and encrypted local secret; scrub platform request/event/audit data.
@@ -55,7 +61,7 @@ This is a proposed sequence after architecture review. It intentionally does not
 
 **Exit:** synthetic secret canary never appears in platform DB, Kafka, logs, traces or metrics; Agent can reach only assigned endpoints.
 
-### G. Demand and consumer lifecycle
+### H. Demand and consumer lifecycle
 
 - Combine persisted authorized viewer leases, recording, analytics, health windows and operator pins into desired pipeline state.
 - Add debounce/grace periods and consumer leases with tenant ownership, quotas and reason codes.
@@ -63,7 +69,7 @@ This is a proposed sequence after architecture review. It intentionally does not
 
 **Exit:** viewer disconnect does not stop recording/analytics; stale consumers expire safely; playback demand starts and stops only the assigned pipeline.
 
-### H. Deployment, observability and staged release
+### I. Deployment, observability and staged release
 
 - Add isolated Compose profile for central synthetic environment and an Agent-only customer VM package.
 - Qualify VMware NAT, CGNAT-like egress restriction, certificate rotation, time skew, upgrades/rollback and offline recovery.
