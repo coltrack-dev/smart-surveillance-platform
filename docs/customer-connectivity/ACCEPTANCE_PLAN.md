@@ -2,9 +2,9 @@
 
 **Status:** proposed test plan. No test was run as part of the audit.
 
-**Phase A update:** Phase A.1 was run later on the provisioned customer VM and in isolated Compose. Current outcomes and evidence are in [transport matrix](MEDIA_TRANSPORT_TEST_MATRIX.md). The customer VM and central endpoint share an L2 subnet, so NAT/CGNAT media traversal remains BLOCKED. Do not regard other future gates as completed.
+**Historical A.1 update:** Phase A.1 ran on the provisioned customer VM and in isolated Compose. At that checkpoint the customer VM and `.128` endpoint shared an L2 subnet, so that run did not qualify media NAT. The later Phase A.3 controlled-NAT result is recorded below and in the [transport matrix](MEDIA_TRANSPORT_TEST_MATRIX.md).
 
-**Phase A.3 update (2026-12-23): BLOCKED.** VMware-Ryzen SSH authentication is unavailable to the current runtime and local route inspection is sandbox-denied. No A.3 network or media workload ran. See the [A.3 results](MEDIA_TRANSPORT_TEST_MATRIX.md#phase-a3--network-qualification-attempt-2026-12-23). Phase A.3 and the research phase remain open; do not proceed to MVP implementation based on this attempt.
+**Phase A.3 final update (2026-12-23): PASS / CLOSED.** After the initial SSH access block, the approved iMac endpoint was used for a bounded controlled-NAT run. Receiver capture verified source translation; RTSPS/TCP, authenticated HLS decode, recovery, security negatives and cleanup passed. See the [final A.3 matrix](MEDIA_TRANSPORT_TEST_MATRIX.md#phase-a3--final-controlled-nat-qualification-2026-12-23) and sanitized runtime evidence. Recommend MVP implementation with RTSPS/TCP primary. ISP CGNAT remains unqualified.
 
 ## Test environment
 
@@ -58,4 +58,4 @@ A.1.2's isolated MediaMTX 1.13.1 adapter passed 12 checks with real publisher se
 
 ## Phase A.3 gate
 
-Do not mark this gate passed until the actual controlled NAT path and receiving-side translated source are evidenced, followed by outbound-only RTSPS/TCP publication, authenticated HLS frame decode, no-transcode verification, interruption recovery, termination/cleanup, and the required security negatives. A.1/A.1.1/A.1.2 security evidence may be reused only for unchanged behavior and must be labeled historical/reused. A controlled laboratory NAT result must not be described as real ISP CGNAT qualification. SRT, UDP packet loss, long stability, optimization, capacity and real ISP CGNAT are outside this phase.
+**Gate result: PASS / CLOSED for the tested controlled laboratory topology.** The actual NAT path/source translation, outbound-only RTSPS/TCP, authenticated HLS decode, no-transcode profile, controlled interruption recovery, publisher termination/cleanup and mandatory security negatives passed. Prior A.1.1 secure publisher behavior was reused where unchanged and actively exercised over the NAT path. Do not describe this result as real ISP CGNAT qualification. SRT, UDP packet loss, long stability, optimization and capacity remain outside this phase.

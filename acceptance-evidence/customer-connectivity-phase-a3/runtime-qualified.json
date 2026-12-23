@@ -1,0 +1,310 @@
+{
+  "check_count": 21,
+  "checks": {
+    "a1_1_secure_publisher_library_match": {
+      "library_versions": [
+        "libavcodec62 7:8.0.1-3ubuntu2",
+        "libavformat62 7:8.0.1-3ubuntu2",
+        "libavutil60 7:8.0.1-3ubuntu2"
+      ],
+      "status": "PASS"
+    },
+    "authenticated_hls_delivery_and_decode": {
+      "codec": "h264",
+      "decoded_frames": 60,
+      "dimensions": [
+        640,
+        360
+      ],
+      "http_status_counts": {
+        "200": 5
+      },
+      "status": "PASS"
+    },
+    "controlled_media_connection_interruption_and_recovery": {
+      "fresh_publisher_reconnected": true,
+      "hls_decode_after_recovery": "PASS",
+      "isolated_mediamtx_restart": true,
+      "old_process_exit_code": 0,
+      "old_publisher_transport_exit_observed": true,
+      "source_recovered": true,
+      "status": "PASS"
+    },
+    "cross_tenant_hls_path_denied": {
+      "authorization_result": "request was rejected; no HLS media returned",
+      "observed_http_error": true,
+      "observed_http_status": "NOT RETAINED BY THE RUN HELPER",
+      "status": "PASS"
+    },
+    "cross_tenant_publish_path_denied": {
+      "generic_result_only": true,
+      "status": "PASS"
+    },
+    "customer_route_uses_vmware_nat_gateway": {
+      "route": "192.168.50.161 via 192.168.13.2 dev ens33 src 192.168.13.135 uid 1000 \n    cache",
+      "status": "PASS"
+    },
+    "execution_context_and_ssh": {
+      "customer_vm": "PASS",
+      "imac": "PASS",
+      "local_context": "VMware-Ryzen",
+      "status": "PASS"
+    },
+    "imac_ip_ownership": {
+      "hostname_and_address": "iMac18-2\nenp3s0f0         UP             192.168.50.161/24 fe80::41eb:e256:76c8:41e6/64",
+      "status": "PASS"
+    },
+    "invalid_publisher_credentials_rejected": {
+      "generic_result_only": true,
+      "status": "PASS"
+    },
+    "isolated_compose_static_validation": {
+      "status": "PASS"
+    },
+    "isolated_mediamtx_and_source": {
+      "source_path": "synthetic-source",
+      "status": "PASS"
+    },
+    "no_customer_side_test_listener_or_port_forward": {
+      "customer_test_port_listeners": false,
+      "status": "PASS"
+    },
+    "no_plaintext_credentials_in_argv_environment_logs_or_evidence": {
+      "acceptance_evidence_secret_matches": 0,
+      "credentials_sent_by_stdin": true,
+      "isolated_log_secret_matches": 0,
+      "process_argument_and_environment_secret_matches": 0,
+      "status": "PASS"
+    },
+    "no_transcoding": {
+      "decoded_output_profile": {
+        "codec": "h264",
+        "fps": "15/1",
+        "height": 360,
+        "width": 640
+      },
+      "input_profile": "H.264 640x360 15 fps synthetic source",
+      "publisher_mode": "libavformat packet stream copy",
+      "status": "PASS"
+    },
+    "outbound_rtsps_tcp_publish": {
+      "active_publisher_session": true,
+      "customer_side_port_forwarding": "none",
+      "remote_addresses": [],
+      "status": "PASS"
+    },
+    "publisher_process_argv_and_environment_secret_scan": {
+      "clean_environment_enforced": true,
+      "credentials_sent_by_stdin": true,
+      "process_argument_exact_secret_matches": 0,
+      "status": "PASS"
+    },
+    "publisher_termination": {
+      "mediamtx_publish_session_removed": true,
+      "publisher_process_exit_code": 0,
+      "status": "PASS",
+      "supervisor_result": "stopped:operator-signal:-15"
+    },
+    "receiver_side_source_nat": {
+      "capture_payload_saved": false,
+      "original_customer_source_seen": false,
+      "session_remote_addresses": [],
+      "status": "PASS",
+      "translated_sources": [
+        "192.168.50.238"
+      ]
+    },
+    "revoked_credential_cannot_reconnect": {
+      "admitted_publish_session": false,
+      "generic_result_only": true,
+      "old_credential_rejected": true,
+      "status": "PASS"
+    },
+    "tls_mismatched_identity_rejected": {
+      "generic_result_only": true,
+      "status": "PASS"
+    },
+    "tls_wrong_ca_rejected": {
+      "generic_result_only": true,
+      "status": "PASS"
+    }
+  },
+  "cleanup": {
+    "compose_project_removed": "PASS",
+    "customer_temp_directory_removed": "PASS",
+    "imac_temp_directory_removed": "PASS",
+    "local_temp_directory_removed": "PASS",
+    "preexisting_container_ids_after_test": [
+      "070bc125310e",
+      "1453ef0fb6ae",
+      "194a46e97c2f",
+      "1d6d92cb06f8",
+      "4cf804e8185e",
+      "4f83535bd0d3",
+      "5c9de9dd1dd0",
+      "64fc758e77d9",
+      "6c20672bb47e",
+      "73c2beb1d117",
+      "82d61bab05a3",
+      "884606f0390f",
+      "89541b80669c",
+      "906c25c5e29e",
+      "a6007dd0a5a5",
+      "a7ef6ed70124",
+      "ab48551ce58b",
+      "b3a7681cf24a",
+      "c319c8b19886",
+      "cf18cbb9eef4",
+      "d18cc3440632",
+      "d7a1cf5e0f92",
+      "dc4bf3b0647c",
+      "fdde5735b014"
+    ],
+    "preexisting_container_ids_before": [
+      "070bc125310e",
+      "1453ef0fb6ae",
+      "194a46e97c2f",
+      "1d6d92cb06f8",
+      "4cf804e8185e",
+      "4f83535bd0d3",
+      "5c9de9dd1dd0",
+      "64fc758e77d9",
+      "6c20672bb47e",
+      "73c2beb1d117",
+      "82d61bab05a3",
+      "884606f0390f",
+      "89541b80669c",
+      "906c25c5e29e",
+      "a6007dd0a5a5",
+      "a7ef6ed70124",
+      "ab48551ce58b",
+      "b3a7681cf24a",
+      "c319c8b19886",
+      "cf18cbb9eef4",
+      "d18cc3440632",
+      "d7a1cf5e0f92",
+      "dc4bf3b0647c",
+      "fdde5735b014"
+    ],
+    "preexisting_container_snapshot_unchanged": true,
+    "status": "PASS"
+  },
+  "credential_scan": {
+    "acceptance_evidence_exact_secret_matches": 0,
+    "captured_command_output_exact_secret_matches": 0,
+    "environment_delivery": "env -i PATH=/usr/bin:/bin; credential values sent only on stdin",
+    "isolated_mediamtx_logs_exact_secret_matches": 0,
+    "plaintext_in_process_arguments_or_environment": false,
+    "process_argument_snapshot_exact_secret_matches": 0,
+    "process_environment_exact_secret_matches": 0,
+    "process_environment_secret_check_method": "remote launcher used env -i with PATH only; credential values were delivered over stdin. A.1.1 process-environment scan evidence is reused for the nondumpable publisher.",
+    "process_snapshot_summary": "clean environment was enforced with env -i; publisher credentials were supplied only by stdin"
+  },
+  "environment": {
+    "customer_vm": "192.168.13.135",
+    "media_server": "192.168.50.161",
+    "mediamtx_version": "1.13.1",
+    "platform_host": "VMware-Ryzen",
+    "source_profile": "synthetic H.264 640x360 15 fps 400 kbit/s, GOP 30",
+    "transport": "RTSPS/TCP; authenticated HLS"
+  },
+  "finished_at_utc": "2026-12-23T11:49:33Z",
+  "hls": {
+    "average_frame_rate": "15/1",
+    "codec": "h264",
+    "decode_return_code": 0,
+    "decoded_frames": 60,
+    "elapsed_seconds": 0.707,
+    "first_frame_seconds": 0.15,
+    "height": 360,
+    "http_status_counts": {
+      "200": 5
+    },
+    "init_segment_bytes": 692,
+    "playlist_count": 2,
+    "segment_bytes": 199368,
+    "segments_downloaded": 2,
+    "status": "PASS",
+    "width": 640
+  },
+  "imac_existing_container_ids_and_names_before": [
+    "070bc125310e streaming-monitoring-docker-container-exporter-1",
+    "1453ef0fb6ae phase426b-imac18-2-stream-service-1",
+    "194a46e97c2f phase426b-imac18-2-mediamtx-1",
+    "1d6d92cb06f8 phase426b-imac18-2-camera-service-1",
+    "4cf804e8185e streaming-monitoring-cadvisor-1",
+    "4f83535bd0d3 i287-publisher",
+    "5c9de9dd1dd0 phase426b-customer-agent-gateway-agent-1",
+    "64fc758e77d9 phase426b-imac18-2-kafka-1",
+    "6c20672bb47e phase426b-imac18-2-keycloak-1",
+    "73c2beb1d117 phase426b-imac18-2-websocket-service-1",
+    "82d61bab05a3 streaming-monitoring-grafana-1",
+    "884606f0390f streaming-monitoring-docker-api-filter-1",
+    "89541b80669c phase426b-imac18-2-video-ingest-agent-1",
+    "906c25c5e29e phase426b-imac18-2-camera-gateway-1",
+    "a6007dd0a5a5 phase426b-imac18-2-identity-service-1",
+    "a7ef6ed70124 phase426b-imac18-2-broadcast-player-1",
+    "ab48551ce58b phase426b-imac18-2-playback-rate-limiter-1",
+    "b3a7681cf24a phase426b-imac18-2-keycloak-postgres-1",
+    "c319c8b19886 streaming-monitoring-prometheus-1",
+    "cf18cbb9eef4 i287-mediamtx",
+    "d18cc3440632 phase426b-customer-ingress-customer-ingress-1",
+    "d7a1cf5e0f92 phase426b-imac18-2-streaming-postgres-1",
+    "dc4bf3b0647c streaming-monitoring-docker-api-proxy-1",
+    "fdde5735b014 streaming-monitoring-node-exporter-1"
+  ],
+  "nat_evidence": {
+    "customer_original_source_seen_at_receiver": false,
+    "customer_route_next_hop": "192.168.13.2",
+    "publisher_session_remote_addresses": [],
+    "receiver_interface": "enp3s0f0",
+    "receiver_syn_source_addresses": [
+      "192.168.50.238"
+    ],
+    "translated_source_verified_at_receiving_interface": true
+  },
+  "phase": "Customer Connectivity A.3",
+  "project": "cc-a3-bb68f0e031",
+  "repository_revision_before_run": "b738ee7b411fb4aa33953b19032e56e747bb1071",
+  "run_id": "bb68f0e031",
+  "secure_publisher": {
+    "binary_sha256": "ad0cbf0dca641adcb2275a46db374493c1633f54093ee0090843de964e89e567",
+    "builder_libraries": [
+      "libavcodec62 7:8.0.1-3ubuntu2",
+      "libavformat62 7:8.0.1-3ubuntu2",
+      "libavutil60 7:8.0.1-3ubuntu2"
+    ],
+    "customer_libraries": [
+      "libavcodec62 7:8.0.1-3ubuntu2",
+      "libavformat62 7:8.0.1-3ubuntu2",
+      "libavutil60 7:8.0.1-3ubuntu2"
+    ],
+    "source": "Phase A.1.1 secure libavformat publisher, unchanged binary"
+  },
+  "started_at_utc": "2026-12-23T11:48:27Z",
+  "status": "PASS",
+  "test_infrastructure": {
+    "compose_project": "cc-a3-bb68f0e031",
+    "host_network_mode": false,
+    "mediamtx_image": "bluenviron/mediamtx:1.13.1",
+    "mediamtx_image_id": "sha256:0296ef41522724a35d0be1c42f84824f8aa3e664e4af949cdddc2bdf30b6c364",
+    "ports": {
+      "api_loopback_only": "127.0.0.1:19997",
+      "hls_http": "192.168.50.161:18888",
+      "rtsps_tcp": "192.168.50.161:18554"
+    },
+    "volumes": "none; unique read-only bind mounts from /tmp"
+  },
+  "topology": {
+    "customer_default_gateway": "192.168.13.2",
+    "customer_hostname_and_route": "customer-edge-test\nens33            UP             192.168.13.135/24 metric 100 fe80::20c:29ff:fe19:de5f/64 \ndefault via 192.168.13.2 dev ens33 proto dhcp src 192.168.13.135 metric 100 \n192.168.13.0/24 dev ens33 proto kernel scope link src 192.168.13.135 metric 100 \n192.168.13.2 dev ens33 proto dhcp scope link src 192.168.13.135 metric 100",
+    "customer_route_get": "192.168.50.161 via 192.168.13.2 dev ens33 src 192.168.13.135 uid 1000 \n    cache",
+    "imac_hostname_and_interface": "iMac18-2\nenp3s0f0         UP             192.168.50.161/24 fe80::41eb:e256:76c8:41e6/64",
+    "imac_ip_owned_by_target": true,
+    "management_ssh_customer_and_imac": "PASS",
+    "vmware_interfaces": [
+      "192.168.13.128/24",
+      "192.168.50.39/24"
+    ]
+  }
+}

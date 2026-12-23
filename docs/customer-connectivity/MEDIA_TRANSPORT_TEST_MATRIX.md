@@ -151,9 +151,9 @@ Phase A.2 runtime qualification remains NOT RUN and is not accepted. The direct-
 
 Phase A.2 is closed as a completed performance investigation. The full performance qualification remains FAIL; its limitations are accepted as inputs to MVP development, not as production performance approval. Deferred debt is HLS segment 404s under reconnect, timestamp gaps above 2 seconds, VM CPU p95 above threshold and unavailable publisher FD measurement. Capacity estimate remains NOT RUN. Secure SRT remains BLOCKED; NAT/CGNAT, UDP-block and packet-loss cases remain deferred to A.3. Production security blockers remain in [SECURITY_MODEL.md](SECURITY_MODEL.md), including production Agent identity/assignment, secure publisher credential integration, customer-side encrypted credential storage and exact-session revocation/reconciliation.
 
-## Phase A.3 — Network qualification attempt (2026-12-23)
+## Phase A.3 — Initial access attempt (2026-12-23; superseded by final qualification below)
 
-**Status: BLOCKED; Phase A.3 is not closed.** The authorized runtime could not authenticate to VMware-Ryzen at `192.168.13.128`. The in-sandbox SSH attempt was denied by the sandbox socket policy; an elevated SSH attempt reached the host but was rejected with `Permission denied (publickey,password)`. All SSH identities configured for this target were unreadable in the runtime. Local netlink inspection was also denied. No customer VM command, Docker command, network configuration or media test was run.
+**Historical status: BLOCKED at the initial access attempt.** The authorized runtime could not authenticate to VMware-Ryzen at `192.168.13.128`, so no tests ran in that attempt. The approved SSH alias and topology became available in a later resumed run; the final A.3 qualification below supersedes this checkpoint without erasing it.
 
 | ID | Test | Result | Evidence / limitation |
 | --- | --- | --- | --- |
@@ -169,4 +169,26 @@ Phase A.2 is closed as a completed performance investigation. The full performan
 | CC-A3-10 | Credentials absent from argv, environment, logs and evidence | NOT RUN (A.3) | A.1.1 qualified the libavformat publisher channel, but no A.3 process or evidence scan ran. No credential-bearing command was issued in this attempt. |
 | CC-A3-11 | Controlled lab NAT vs real ISP CGNAT | NOT RUN | No NAT topology was established. Real ISP CGNAT remains expressly out of scope. |
 
-Sanitized access outcome and test accounting are recorded in [`runtime-access-blocked.json`](../../acceptance-evidence/customer-connectivity-phase-a3/runtime-access-blocked.json). No SSH connection was made to Customer VM `.135`; no temporary test resources exist from this attempt. The prior same-subnet route is not NAT qualification. SRT, UDP loss, long stability runs, performance optimization, capacity estimation and real ISP CGNAT remain NOT RUN/out of scope.
+The initial sanitized access outcome is retained in [`runtime-access-blocked.json`](../../acceptance-evidence/customer-connectivity-phase-a3/runtime-access-blocked.json). The prior same-subnet route was not NAT qualification. SRT, UDP loss, long stability runs, performance optimization, capacity estimation and real ISP CGNAT remain NOT RUN/out of scope.
+
+## Phase A.3 — Final controlled NAT qualification (2026-12-23)
+
+**Status: PASS / CLOSED for the mandatory A.3 scope.** Tests ran from VMware-Ryzen against the existing Customer VM and an isolated MediaMTX 1.13.1 Compose project on iMac `iMac18-2`. The Customer VM route to `192.168.50.161` used gateway `192.168.13.2`. A header-only SYN capture on iMac interface `enp3s0f0` observed source `192.168.50.238`; it did not observe the Customer VM's original `192.168.13.135` address. This is controlled laboratory NAT evidence, not real ISP CGNAT evidence.
+
+| ID | Test | Result | Evidence / limitation |
+| --- | --- | --- | --- |
+| CC-A3-01 | Verify execution context, SSH targets and route | PASS | VMware-Ryzen had `.128/24` and `.39/24`; Customer VM `.135/24` routed the iMac `.161` through `.2`; `.161/24` was owned by SSH target `iMac18-2` (`imac-staging`). |
+| CC-A3-02 | Prove source translation at receiving endpoint | PASS | iMac physical-interface SYN capture on dedicated RTSPS port 18554 observed `192.168.50.238`, not `.135`. No packet payload was captured or retained. |
+| CC-A3-03 | Outbound RTSPS/TCP publication through NAT; no Customer-side listener | PASS | A.1.1 secure libavformat publisher opened the test RTSPS/TCP path. No Customer listener existed on test ports 18554/18888; no port forwarding was configured. |
+| CC-A3-04 | Authenticated HLS delivery and frame decoding | PASS | Viewer credentials were sent in HTTP Authorization headers. Five HLS requests returned HTTP 200; two segments totaling 199,368 bytes plus a 692-byte init segment decoded 60 H.264 frames. |
+| CC-A3-05 | No transcoding | PASS | The qualified publisher used libavformat packet stream copy. Decoded HLS remained H.264, 640×360 at 15 fps. |
+| CC-A3-06 | Controlled interruption and recovery | PASS | Restarted only the isolated MediaMTX/source services. The old publisher transport ended; a fresh publisher session and HLS decode succeeded. |
+| CC-A3-07 | Publisher termination and cleanup | PASS | SIGTERM stopped the publisher and its MediaMTX publish session disappeared. Test Compose project, temporary directories and listeners were removed. All 24 pre-existing iMac container IDs remained unchanged. |
+| CC-A3-08 | Correct TLS CA/identity accepted; wrong CA and mismatched identity rejected | PASS | The valid CA/IP identity published successfully. Both negative identity cases returned generic rejection. |
+| CC-A3-09 | Invalid publisher credentials rejected | PASS | Wrong publisher secret was rejected before publication with a generic result. |
+| CC-A3-10 | Other-tenant publish/read isolation | PASS | Tenant-A publisher could not publish Tenant-B path; Tenant-A HLS viewer received an HTTP error for Tenant-B path. |
+| CC-A3-11 | Revoked publisher credentials cannot reconnect | PASS | Removed the active publisher identity from test authorization, restarted only the isolated service and confirmed the old credential could not reconnect. |
+| CC-A3-12 | No plaintext credentials in process arguments, environment, logs or evidence | PASS | Publisher credentials were supplied only on stdin; `env -i` supplied no credential variables. Exact secret scans found zero matches in sampled active process arguments, server logs, captured command output or acceptance evidence. The secure publisher is non-dumpable; A.1.1 process-environment scan evidence is reused for that property. |
+| CC-A3-13 | Real ISP CGNAT | NOT RUN / OUT OF SCOPE | The test qualifies this controlled VMware laboratory NAT path only. |
+
+Sanitized runtime evidence and reproducible harness are in [`customer-connectivity-phase-a3/`](../../acceptance-evidence/customer-connectivity-phase-a3/). MediaMTX 1.13.1 used dedicated ports `.161:18554` (RTSPS/TCP), `.161:18888` (HLS) and loopback-only API `127.0.0.1:19997`. Existing iMac deployments, production MediaMTX, VMware network settings, firewall rules and management connectivity were left unchanged. Phase A.2 benchmarks were not repeated.
