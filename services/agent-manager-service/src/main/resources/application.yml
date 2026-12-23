@@ -17,6 +17,15 @@ spring:
 
 server:
   port: ${AGENT_MANAGER_PORT:8092}
+  ssl:
+    enabled: ${AGENT_MANAGER_TLS_ENABLED:true}
+    key-store: ${AGENT_MANAGER_TLS_KEY_STORE:}
+    key-store-password: ${AGENT_MANAGER_TLS_KEY_STORE_PASSWORD:}
+    key-store-type: PKCS12
+    trust-store: ${AGENT_MANAGER_TLS_TRUST_STORE:}
+    trust-store-password: ${AGENT_MANAGER_TLS_TRUST_STORE_PASSWORD:}
+    trust-store-type: PKCS12
+    client-auth: want
 
 app:
   security:
@@ -26,6 +35,14 @@ agent-manager:
   enrollment-ttl: ${AGENT_MANAGER_ENROLLMENT_TTL:PT15M}
   camera-service-url: ${CAMERA_SERVICE_URL:http://camera-service:8080}
   internal-workload-secret: ${AGENT_MANAGER_INTERNAL_WORKLOAD_SECRET:}
+  control:
+    heartbeat-timeout: ${AGENT_MANAGER_HEARTBEAT_TIMEOUT:PT45S}
+    timeout-scan-ms: ${AGENT_MANAGER_TIMEOUT_SCAN_MS:10000}
+  pki:
+    key-store: ${AGENT_MANAGER_PKI_KEY_STORE:}
+    key-store-password: ${AGENT_MANAGER_PKI_KEY_STORE_PASSWORD:}
+    key-alias: ${AGENT_MANAGER_PKI_KEY_ALIAS:agent-manager-ca}
+    certificate-ttl: ${AGENT_MANAGER_CERTIFICATE_TTL:PT24H}
 
 management:
   endpoints:

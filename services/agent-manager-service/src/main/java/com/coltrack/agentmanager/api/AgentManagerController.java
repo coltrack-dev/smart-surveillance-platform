@@ -1,7 +1,10 @@
 package com.coltrack.agentmanager.api;
 
-import com.coltrack.agentmanager.security.AgentManagerWorkloadTokenService;
+import com.coltrack.agentmanager.security.AgentCertificateIssuer;
+import com.coltrack.agentmanager.service.AgentCertificateService;
+import com.coltrack.agentmanager.control.AgentControlConnectionRegistry;
 import com.coltrack.agentmanager.service.AgentManagerService;
+import com.coltrack.agentmanager.service.EnrollmentRateLimiter;
 import com.coltrack.identity.security.AuthenticatedPrincipal;
 import com.coltrack.identity.security.TenantAuthorization;
 import com.coltrack.identity.security.TenantContext;
@@ -12,6 +15,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import jakarta.servlet.http.HttpServletRequest;
 
 import java.net.URI;
 import java.util.List;
@@ -21,10 +25,15 @@ import java.util.UUID;
 @RequestMapping("/api/v1")
 public class AgentManagerController {
     private final AgentManagerService agents;
+    private final AgentCertificateService certificates;
+    private final AgentControlConnectionRegistry connections;
     private final TenantAuthorization authorization;
 
-    public AgentManagerController(AgentManagerService agents, TenantAuthorization authorization) {
+    public AgentManagerController(AgentManagerService agents, AgentCertificateService certificates,
+                                  AgentControlConnectionRegistry connections, TenantAuthorization authorization) {
         this.agents = agents;
+        this.certificates = certificates;
+        this.connections = connections;
         this.authorization = authorization;
     }
 
@@ -38,11 +47,13 @@ public class AgentManagerController {
     }
 
     @PostMapping("/enrollments/redeem")
-    public ResponseEntity<EnrollmentRedeemedResponse> redeem(@RequestBody RedeemEnrollmentRequest request) {
-        var redeemed = agents.redeemEnrollment(request.credential(), request.publicKey(), request.proof());
+    public ResponseEntity<EnrollmentRedeemedResponse> redeem(@RequestBody RedeemEnrollmentRequest request, HttpServletRequest servletRequest) {
+        var redeemed = agents.redeemEnrollment(request.credential(), request.publicKey(), request.proof(), servletRequest.getRemoteAddr());
+        AgentCertificateIssuer.IssuedCertificate certificate = redeemed.certificate();
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
                 .body(new EnrollmentRedeemedResponse(redeemed.agentId(), redeemed.name(), redeemed.state(),
-                        redeemed.enrollmentKeyFingerprint(), "mTLS identity provisioning required"));
+                        redeemed.enrollmentKeyFingerprint(), certificate.certificatePem(), certificate.serialNumber(),
+                        certificate.fingerprint(), certificate.expiresAt()));
     }
 
     @GetMapping("/agents")
@@ -101,14 +112,38 @@ public class AgentManagerController {
     public AgentManagerService.AgentView disable(@PathVariable UUID agentId,
             @RequestHeader("X-Tenant-ID") UUID selectedTenant, @AuthenticationPrincipal Jwt jwt) {
         TenantContext tenant = authorize(jwt, selectedTenant, "agent.manage");
-        return agents.lifecycle(tenant.tenantId(), tenant.userId(), agentId, "DISABLED");
+        AgentManagerService.AgentView disabled = agents.lifecycle(tenant.tenantId(), tenant.userId(), agentId, "DISABLED");
+        connections.disconnect(agentId, "Agent disabled");
+        return disabled;
     }
 
     @PostMapping("/agents/{agentId}/revoke")
     public AgentManagerService.AgentView revoke(@PathVariable UUID agentId,
             @RequestHeader("X-Tenant-ID") UUID selectedTenant, @AuthenticationPrincipal Jwt jwt) {
         TenantContext tenant = authorize(jwt, selectedTenant, "agent.manage");
-        return agents.lifecycle(tenant.tenantId(), tenant.userId(), agentId, "REVOKED");
+        AgentManagerService.AgentView revoked = agents.lifecycle(tenant.tenantId(), tenant.userId(), agentId, "REVOKED");
+        connections.disconnect(agentId, "Agent revoked");
+        return revoked;
+    }
+
+    @PostMapping("/agents/{agentId}/certificates/rotate")
+    public CertificateResponse rotateCertificate(@PathVariable UUID agentId, @RequestBody RotateCertificateRequest request,
+            @RequestHeader("X-Tenant-ID") UUID selectedTenant, @AuthenticationPrincipal Jwt jwt) {
+        TenantContext tenant = authorize(jwt, selectedTenant, "agent.manage");
+        var result = certificates.rotate(tenant.tenantId(), agentId, request.publicKey(), request.proof(), tenant.userId());
+        connections.disconnect(agentId, "Agent certificate rotated");
+        AgentCertificateIssuer.IssuedCertificate certificate = result.certificate();
+        return new CertificateResponse(result.agentId(), certificate.certificatePem(), certificate.serialNumber(),
+                certificate.fingerprint(), certificate.expiresAt());
+    }
+
+    @PostMapping("/agents/{agentId}/certificates/{serialNumber}/revoke")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void revokeCertificate(@PathVariable UUID agentId, @PathVariable String serialNumber,
+            @RequestHeader("X-Tenant-ID") UUID selectedTenant, @AuthenticationPrincipal Jwt jwt) {
+        TenantContext tenant = authorize(jwt, selectedTenant, "agent.manage");
+        certificates.revoke(tenant.tenantId(), agentId, serialNumber, "ADMIN_REVOKED", tenant.userId());
+        connections.disconnect(agentId, "Agent certificate revoked");
     }
 
     private TenantContext authorize(Jwt jwt, UUID selectedTenant, String permission) {
@@ -139,10 +174,21 @@ public class AgentManagerController {
     @ExceptionHandler(IllegalArgumentException.class)
     ResponseEntity<ApiError> invalidRequest() { return ResponseEntity.badRequest().body(new ApiError("INVALID_REQUEST")); }
 
+    @ExceptionHandler(AgentCertificateService.InvalidCertificateException.class)
+    ResponseEntity<ApiError> invalidCertificate() { return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiError("CERTIFICATE_NOT_AVAILABLE")); }
+
+    @ExceptionHandler(EnrollmentRateLimiter.RateLimitExceededException.class)
+    ResponseEntity<ApiError> rateLimited() { return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(new ApiError("ENROLLMENT_RATE_LIMITED")); }
+
     public record CreateEnrollmentRequest(String agentName) {}
     public record RedeemEnrollmentRequest(String credential, String publicKey, String proof) {}
     public record EnrollmentResponse(UUID enrollmentId, String credential, java.time.Instant expiresAt) {}
-    public record EnrollmentRedeemedResponse(UUID agentId, String name, String state, String enrollmentKeyFingerprint, String nextStep) {}
+    public record EnrollmentRedeemedResponse(UUID agentId, String name, String state, String enrollmentKeyFingerprint,
+                                             String certificatePem, String certificateSerial, String certificateFingerprint,
+                                             java.time.Instant certificateExpiresAt) {}
+    public record RotateCertificateRequest(String publicKey, String proof) {}
+    public record CertificateResponse(UUID agentId, String certificatePem, String serialNumber,
+                                      String fingerprint, java.time.Instant expiresAt) {}
     public record DesiredStateRequest(String desiredState) {}
     public record ApiError(String code) {}
 }

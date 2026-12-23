@@ -17,6 +17,7 @@ import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import java.time.Instant;
@@ -32,9 +33,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "app.security.oidc.audience=streaming-api",
         "app.security.internal.workload-secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 })
-@Import({CameraSecurityConfiguration.class, CameraInternalWorkloadSecurityTest.ProbeController.class})
+@Import({CameraInternalController.class, CameraSecurityConfiguration.class, CameraInternalWorkloadSecurityTest.ProbeController.class})
 class CameraInternalWorkloadSecurityTest {
     @Autowired MockMvc mvc;
+    @Autowired RequestMappingHandlerMapping mappings;
     @MockBean CameraService cameraService;
     @MockBean CameraDeletionTombstoneRepository tombstones;
     @MockBean KafkaProperties kafkaProperties;
@@ -69,6 +71,9 @@ class CameraInternalWorkloadSecurityTest {
 
     @Test
     void ownershipLookupRequiresDedicatedServiceScopeAndReturnsPersistedOwner() throws Exception {
+        org.junit.jupiter.api.Assertions.assertTrue(mappings.getHandlerMethods().keySet().stream()
+                .anyMatch(mapping -> mapping.getPatternValues().contains("/internal/cameras/{id}/ownership")),
+                "Camera ownership mapping must be registered in this MVC test slice");
         UUID cameraId = UUID.randomUUID(), tenantId = UUID.randomUUID();
         when(cameraService.findOptionalById(cameraId)).thenReturn(java.util.Optional.of(
                 CameraEntity.builder().id(cameraId).tenantId(tenantId).createdAt(Instant.now()).build()));

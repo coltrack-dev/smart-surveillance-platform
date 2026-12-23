@@ -36,4 +36,29 @@ Camera assignment calls Camera Service's existing internal ownership endpoint us
 
 The enrollment result is not an authenticated control session. Certificate issuance/rotation and binding the enrolled key to an mTLS client certificate remain open. Agent-authenticated status/heartbeat ingress and outbound mTLS WebSocket delivery are also open; no unauthenticated substitute control endpoint is exposed. Stream Service remains the owner of media grants, MediaMTX authorization and session reconciliation. Agent Manager does not issue media credentials or terminate MediaMTX sessions.
 
-Before production onboarding, add edge/API rate limits to enrollment redemption, deploy a workload secret with isolated grants, integrate certificate issuance and revocation, expose authenticated agent control sessions, and connect durable desired-state changes to a versioned command/outbox contract. PostgreSQL role grants and service-level database credentials must be installed with the deployment configuration; this code only namespaces its Flyway objects and SQL under `agent_manager`.
+The current control-plane implementation has additional APIs and a versioned mTLS channel described below. The older foundation-only status above is retained to explain the initial implementation and is superseded by this section.
+
+## Secure identity and versioned control protocol
+
+Successful redemption issues an X.509 client certificate from the Agent Manager local PKCS#12 CA. The certificate includes the agent UUID CN and tenant/agent URI SAN, client authentication EKU and a short configurable lifetime. Its public key must equal the Ed25519 key proven during enrollment. The certificate is returned once with `Cache-Control: no-store`, persisted by fingerprint/serial, and becomes operational only after an authenticated mTLS session. Management routes allow an authorized tenant administrator to rotate using a new-key proof or revoke by serial. Revoked, expired, disabled and revoked-agent identities fail admission. Renewal occurs over the current control channel, invalidates the old certificate and session epoch, and requires reconnection with the replacement.
+
+Enrollment uses database-backed fixed-window limits: five enrollment creations per authenticated administrator and ten redemption attempts per remote source address per minute by default. Configure trusted proxy handling before depending on source-address limits behind a reverse proxy. Server startup defaults to TLS enabled and requires configured server key store and client CA trust store; there is no non-TLS control fallback.
+
+The agent initiates a WebSocket connection to `/control/v1` over TLS with a client certificate. Protocol version is `1.0`; unknown major versions, unexpected message schemas, stale epochs, and client-supplied `agentId` or `tenantId` close the session. Identity and tenant always come from the verified certificate fingerprint and its database record.
+
+| Direction | Type | Required fields | Behavior |
+|---|---|---|---|
+| Server → Agent | `SESSION_ESTABLISHED` | `protocolVersion`, `agentId`, `tenantId`, `sessionEpoch` | Announces server-derived identity and the current fencing epoch. |
+| Server → Agent | `DESIRED_STATE_SYNC` | `protocolVersion`, `sessionEpoch`, `assignments[]` | Snapshot of current assignments and desired generations, including `assigned=false` tombstones. |
+| Server → Agent | `COMMAND` | `protocolVersion`, `sessionEpoch`, `commandId`, `cameraId`, `generation`, `action`, `expiresAt` | Durable `START`, `STOP` or `UNASSIGN` work. Agent must reject expired or stale-generation work and ACK idempotently. |
+| Agent → Server | `HEARTBEAT` | `protocolVersion`, `sessionEpoch` | Refreshes heartbeat only for the authenticated current epoch. Server replies `HEARTBEAT_ACK`. |
+| Agent → Server | `COMMAND_ACK` | `protocolVersion`, `sessionEpoch`, `commandId`, `generation`, `state`, optional `errorCode` | State is `ACCEPTED`, `RUNNING`, `COMPLETED` or `REJECTED`; server replies `COMMAND_ACKNOWLEDGED` with `APPLIED` or `REPLAY`. |
+| Agent → Server | `CERTIFICATE_RENEW` | `protocolVersion`, `sessionEpoch` | Issues `CERTIFICATE_RENEWED` containing replacement PEM, serial, fingerprint and expiry, then closes the session for reconnect. |
+
+Opening a concurrent/new connection increments the persisted session epoch, closes any older WebSocket and rebuilds pending commands from durable assignment/desired state. Heartbeats and acknowledgements from prior epochs are rejected. At 45 seconds without heartbeat, the timeout scheduler atomically clears connectivity and advances the epoch before disconnecting the socket. Outbox rows persist across restart; reconnect supersedes old-epoch rows and reconstructs commands from the latest assignment tombstones and desired state. Command acknowledgement is tenant/agent/epoch/generation scoped and replay-safe.
+
+## Implemented boundary and remaining integration
+
+Agent Manager owns registration, tenant binding, assignments, desired state, session identity and command delivery. Camera ownership remains validated through Camera Service's internal ownership API. Stream Service remains sole owner of media grants, MediaMTX authorization and session reconciliation. PostgreSQL migrations V2 and V3 add certificates, rate limits, durable command outbox and assignment tombstones; migrations and runtime grants are exercised against PostgreSQL Testcontainers.
+
+Remaining before production onboarding: protect and rotate the CA/server TLS secrets with the deployment's approved secret mechanism; configure deployed PostgreSQL service-role grants and trusted proxy address handling; integrate Stream Service media capabilities and reconciliation contracts; add command observed-state reporting and camera execution semantics; publish a Rust client implementation and run cross-language protocol interoperability tests. No production Rust agent, UI, media-grant issuer or replacement control protocol is part of this service foundation.
