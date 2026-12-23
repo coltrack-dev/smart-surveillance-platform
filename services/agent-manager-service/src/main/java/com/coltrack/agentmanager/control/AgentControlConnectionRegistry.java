@@ -4,6 +4,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
 
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -36,6 +37,8 @@ public class AgentControlConnectionRegistry {
     }
 
     public Connection current(UUID agentId) { return active.get(agentId); }
+
+    public List<Connection> activeConnections() { return List.copyOf(active.values()); }
 
     public void disconnect(UUID agentId, String reason) {
         Connection current = active.remove(agentId);

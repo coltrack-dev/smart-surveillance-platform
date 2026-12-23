@@ -97,6 +97,48 @@ class AgentControlWebSocketHandlerTest {
         verify(socket, never()).close(any(CloseStatus.class));
     }
 
+    @Test
+    void pendingOutboxCommandIsDeliveredToAnAlreadyConnectedAgent() throws Exception {
+        UUID agentId = UUID.randomUUID(), tenantId = UUID.randomUUID(), cameraId = UUID.randomUUID();
+        String fingerprint = "12".repeat(32);
+        var context = new AgentControlSessionService.OpenedSession(agentId, tenantId, fingerprint, 31, List.of(), List.of());
+        AgentControlSessionService control = mock(AgentControlSessionService.class);
+        when(control.open(fingerprint)).thenReturn(context);
+        var command = new AgentCommandOutbox.Command(UUID.randomUUID(), cameraId, 14, "START", Instant.now().plusSeconds(60));
+        when(control.pendingCommands(context)).thenReturn(List.of(command));
+        var registry = new AgentControlConnectionRegistry();
+        WebSocketSession socket = socketWithIdentity(agentId, tenantId, fingerprint);
+        var sent = new ArrayList<TextMessage>();
+        doAnswer(invocation -> { sent.add(invocation.getArgument(0)); return null; }).when(socket).sendMessage(any(TextMessage.class));
+        var handler = new AgentControlWebSocketHandler(control, registry, new ObjectMapper().findAndRegisterModules());
+        handler.afterConnectionEstablished(socket);
+
+        var connected = registry.current(agentId);
+        assertNotNull(connected);
+        handler.deliverPending(connected);
+
+        assertEquals(3, sent.size());
+        assertTrue(sent.getLast().getPayload().contains("\"type\":\"COMMAND\""));
+        assertTrue(sent.getLast().getPayload().contains(command.commandId().toString()));
+        verify(control).pendingCommands(context);
+        verify(socket, never()).close(any(CloseStatus.class));
+    }
+
+    @Test
+    void outboxSchedulerScansCurrentConnectionsForPendingCommands() throws Exception {
+        var registry = mock(AgentControlConnectionRegistry.class);
+        var handler = mock(AgentControlWebSocketHandler.class);
+        var connection = new AgentControlConnectionRegistry.Connection(
+                new AgentControlSessionService.OpenedSession(UUID.randomUUID(), UUID.randomUUID(), "34".repeat(32),
+                        41, List.of(), List.of()), mock(WebSocketSession.class));
+        when(registry.activeConnections()).thenReturn(List.of(connection));
+        var scheduler = new AgentControlOutboxDeliveryScheduler(registry, handler);
+
+        scheduler.deliverPendingCommands();
+
+        verify(handler).deliverPending(connection);
+    }
+
     private static WebSocketSession socketWithIdentity(UUID agentId, UUID tenantId, String fingerprint) {
         WebSocketSession socket = mock(WebSocketSession.class);
         Map<String, Object> attributes = new HashMap<>();

@@ -36,6 +36,12 @@ public class AgentControlSessionService {
         return agents.recordAuthenticatedHeartbeat(session.tenantId(), session.agentId(), session.epoch());
     }
 
+    public List<AgentCommandOutbox.Command> pendingCommands(OpenedSession session) {
+        if (session == null || !agents.isCurrentAuthenticatedSession(session.tenantId(), session.agentId(), session.epoch()))
+            return List.of();
+        return commands.pending(session.tenantId(), session.agentId(), session.epoch());
+    }
+
     public AgentCommandOutbox.AckResult acknowledge(OpenedSession session, UUID commandId, long generation,
                                                      String state, String errorCode) {
         if (!agents.isCurrentAuthenticatedSession(session.tenantId(), session.agentId(), session.epoch()))

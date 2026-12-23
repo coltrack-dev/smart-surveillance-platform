@@ -95,6 +95,16 @@ public class AgentControlWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
+    public void deliverPending(AgentControlConnectionRegistry.Connection connection) throws Exception {
+        WebSocketSession socket = connection.socket();
+        AgentControlSessionService.OpenedSession context = connection.context();
+        if (!socket.isOpen() || connections.current(context.agentId()) != connection) return;
+        for (AgentCommandOutbox.Command command : control.pendingCommands(context)) {
+            if (!socket.isOpen() || connections.current(context.agentId()) != connection) return;
+            sendCommand(socket, context, command);
+        }
+    }
+
     private void acknowledge(WebSocketSession socket, AgentControlSessionService.OpenedSession context, JsonNode message) throws Exception {
         UUID commandId = UUID.fromString(text(message, "commandId"));
         long generation = number(message, "generation");
@@ -173,7 +183,9 @@ public class AgentControlWebSocketHandler extends TextWebSocketHandler {
     }
 
     private void send(WebSocketSession socket, Object body) throws Exception {
-        if (socket.isOpen()) socket.sendMessage(new TextMessage(mapper.writeValueAsString(body)));
+        synchronized (socket) {
+            if (socket.isOpen()) socket.sendMessage(new TextMessage(mapper.writeValueAsString(body)));
+        }
     }
 
     private static String text(JsonNode message, String field) {
