@@ -55,7 +55,9 @@ static int safe_credential_text(const char *value) {
 }
 
 static char *url_with_memory_credentials(const char *url, const char *user, const char *password) {
-    if (url_has_embedded_secret(url) || !safe_credential_text(user) || !safe_credential_text(password)) return NULL;
+    if (url_has_embedded_secret(url) || !user || !password) return NULL;
+    if (!*user && !*password) return strdup(url);
+    if (!safe_credential_text(user) || !safe_credential_text(password)) return NULL;
     const char *scheme = strstr(url, "://");
     const char *authority = scheme + 3;
     const char *authority_end = strpbrk(authority, "/?#");

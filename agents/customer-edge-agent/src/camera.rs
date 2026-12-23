@@ -24,12 +24,9 @@ impl CameraSource {
             safe_line(&self.source_url) && safe_line(&self.username) && safe_line(&self.password),
             "camera source credentials contain unsupported line characters"
         );
-        anyhow::ensure!(safe_userinfo(&self.username) && safe_userinfo(&self.password),
+        anyhow::ensure!((self.username.is_empty() && self.password.is_empty())
+            || (safe_userinfo(&self.username) && safe_userinfo(&self.password)),
             "camera credential characters are not supported by the qualified in-memory libavformat URL adapter");
-        anyhow::ensure!(
-            !self.username.is_empty() && !self.password.is_empty(),
-            "camera source credentials must not be empty"
-        );
         Ok(())
     }
 }
@@ -80,5 +77,27 @@ mod tests {
         source.password = "secret\nmalicious".into();
         assert!(source.validate().is_err());
         assert!(!format!("{source:?}").contains("secret"));
+    }
+
+    #[test]
+    fn source_credentials_may_both_be_empty_for_anonymous_rtsp() {
+        let source = CameraSource {
+            camera_id: Uuid::new_v4(),
+            source_url: "rtsp://camera.local/live".into(),
+            username: String::new(),
+            password: String::new(),
+        };
+        assert!(source.validate().is_ok());
+    }
+
+    #[test]
+    fn source_credentials_must_be_both_empty_or_both_supported() {
+        let source = CameraSource {
+            camera_id: Uuid::new_v4(),
+            source_url: "rtsp://camera.local/live".into(),
+            username: "camera-user".into(),
+            password: String::new(),
+        };
+        assert!(source.validate().is_err());
     }
 }
