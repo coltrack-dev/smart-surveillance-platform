@@ -27,7 +27,23 @@ public record MediaCredentialRecord(
         Instant retiredAt,
         Instant expiredAt,
         Instant revokedAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        UUID agentId,
+        Long assignmentGeneration,
+        Long sessionEpoch,
+        String observedState,
+        String observedSessionId,
+        Instant observedAt) {
+
+    public MediaCredentialRecord(UUID credentialId, UUID cameraId, UUID tenantId, MediaCredentialAction action,
+                                 int generation, byte[] secretHash, byte[] secretNonce, byte[] secretCiphertext,
+                                 MediaCredentialState state, Instant createdAt, String createdBy, String updatedBy,
+                                 Instant activatedAt, Instant expiresAt, Instant retirementAt, Instant retiredAt,
+                                 Instant expiredAt, Instant revokedAt, Instant updatedAt) {
+        this(credentialId, cameraId, tenantId, action, generation, secretHash, secretNonce, secretCiphertext,
+                state, createdAt, createdBy, updatedBy, activatedAt, expiresAt, retirementAt, retiredAt,
+                expiredAt, revokedAt, updatedAt, null, null, null, null, null, null);
+    }
 
     public MediaCredentialRecord {
         secretHash = secretHash.clone();
@@ -47,6 +63,7 @@ public record MediaCredentialRecord(
     public String toString() {
         return "MediaCredentialRecord[credentialId=" + credentialId + ", cameraId=" + cameraId
                 + ", tenantId=" + tenantId + ", action=" + action + ", generation=" + generation
-                + ", state=" + state + ", secretMaterial=<redacted>]";
+                + ", state=" + state + ", agentId=" + agentId + ", assignmentGeneration=" + assignmentGeneration
+                + ", sessionEpoch=" + sessionEpoch + ", secretMaterial=<redacted>]";
     }
 }

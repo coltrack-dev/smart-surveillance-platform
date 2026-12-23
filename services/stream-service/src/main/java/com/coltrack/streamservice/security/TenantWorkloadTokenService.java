@@ -46,4 +46,18 @@ public class TenantWorkloadTokenService {
         }
         return TenantWorkloadJwt.issueOwnershipLookup(current, Instant.now());
     }
+
+    public String issueAgentMediaAssignmentCheck(UUID tenantId, UUID agentId, UUID cameraId,
+                                                  long sessionEpoch, long assignmentGeneration) {
+        JwtEncoder current = encoder;
+        if (current == null) {
+            synchronized (this) {
+                current = encoder;
+                if (current == null) encoder = current = TenantWorkloadJwt.encoder(TenantWorkloadJwt.decodeSecret(encodedSecret));
+            }
+        }
+        return TenantWorkloadJwt.issueMediaAssertion(current, TenantWorkloadJwt.ISSUER,
+                TenantWorkloadJwt.AGENT_MANAGER_MEDIA_AUDIENCE, tenantId, agentId, cameraId,
+                sessionEpoch, assignmentGeneration, TenantWorkloadJwt.MEDIA_ASSIGNMENT_CHECK_SCOPE, Instant.now());
+    }
 }

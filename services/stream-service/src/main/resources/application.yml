@@ -118,6 +118,7 @@ streaming:
       refresh-interval: ${STREAMING_PLAYBACK_TELEMETRY_REFRESH_INTERVAL:PT15S}
   internal:
     workload-secret: ${STREAMING_INTERNAL_JWT_SECRET:}
+  agent-manager-url: ${STREAMING_AGENT_MANAGER_URL:http://agent-manager-service:8092}
 
   media-credentials:
     mode: ${STREAMING_MEDIA_CREDENTIALS_MODE:internal}
@@ -125,3 +126,6 @@ streaming:
     # Required only to issue/retrieve credentials; provide externally as base64 for 32 random bytes.
     encryption-key: ${STREAMING_MEDIA_CREDENTIAL_ENCRYPTION_KEY:}
     callback-peer-address: ${STREAMING_MEDIA_CREDENTIALS_CALLBACK_PEER_ADDRESS:}
+    control-api-url: ${STREAMING_MEDIA_CREDENTIALS_CONTROL_API_URL:}
+    control-api-username: ${STREAMING_MEDIA_CREDENTIALS_CONTROL_API_USERNAME:}
+    control-api-password: ${STREAMING_MEDIA_CREDENTIALS_CONTROL_API_PASSWORD:}

@@ -130,6 +130,41 @@ public class AgentManagerService {
         }
     }
 
+    /** Checks the current server-owned Agent session and assignment for Stream Service workload requests. */
+    public boolean isCurrentMediaAssignment(UUID tenantId, UUID agentId, UUID cameraId,
+                                            long sessionEpoch, long assignmentGeneration) {
+        if (tenantId == null || agentId == null || cameraId == null || sessionEpoch < 0 || assignmentGeneration < 1)
+            return false;
+        Integer matches = jdbc.queryForObject("""
+                SELECT count(*)
+                FROM agent_manager.agents a
+                JOIN agent_manager.agent_camera_assignments c
+                  ON c.tenant_id = a.tenant_id AND c.agent_id = a.id
+                WHERE a.tenant_id = ? AND a.id = ? AND a.lifecycle_state = 'ACTIVE'
+                  AND a.control_session_epoch = ? AND a.connected_at IS NOT NULL
+                  AND a.last_heartbeat_at > now() - INTERVAL '45 seconds' AND c.camera_id = ?
+                  AND c.assigned = TRUE AND c.desired_generation = ?
+                """, Integer.class, tenantId, agentId, sessionEpoch, cameraId, assignmentGeneration);
+        return matches != null && matches == 1;
+    }
+
+    public MediaAssignmentSnapshot mediaAssignmentSnapshot(UUID tenantId, UUID agentId, UUID cameraId) {
+        try {
+            Map<String, Object> row = jdbc.queryForMap("""
+                    SELECT a.control_session_epoch, c.desired_generation, c.assigned
+                    FROM agent_manager.agents a
+                    JOIN agent_manager.agent_camera_assignments c
+                      ON c.tenant_id = a.tenant_id AND c.agent_id = a.id
+                    WHERE a.tenant_id = ? AND a.id = ? AND c.camera_id = ?
+                    """, tenantId, agentId, cameraId);
+            return new MediaAssignmentSnapshot(tenantId, agentId, cameraId,
+                    ((Number) row.get("control_session_epoch")).longValue(),
+                    ((Number) row.get("desired_generation")).longValue(), Boolean.TRUE.equals(row.get("assigned")));
+        } catch (EmptyResultDataAccessException missing) {
+            throw new AssignmentNotFoundException();
+        }
+    }
+
     @Transactional
     public void assign(UUID tenantId, UUID actorId, UUID agentId, UUID cameraId) {
         requireAssignableAgent(tenantId, agentId);
@@ -385,6 +420,8 @@ public class AgentManagerService {
                             long controlSessionEpoch, Instant lastHeartbeatAt) {}
     public record AssignmentView(UUID cameraId, String desiredState, long generation, Instant updatedAt) {}
     public record ControlAssignment(UUID cameraId, String desiredState, long generation, boolean assigned, Instant updatedAt) {}
+    public record MediaAssignmentSnapshot(UUID tenantId, UUID agentId, UUID cameraId, long sessionEpoch,
+                                          long assignmentGeneration, boolean assigned) {}
     public record StaleSession(UUID tenantId, UUID agentId, long epoch) {}
     public static class InvalidEnrollmentException extends RuntimeException {}
     public static class AgentNotFoundException extends RuntimeException {}

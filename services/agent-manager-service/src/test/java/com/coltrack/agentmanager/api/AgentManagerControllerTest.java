@@ -1,6 +1,7 @@
 package com.coltrack.agentmanager.api;
 
 import com.coltrack.agentmanager.service.AgentManagerService;
+import com.coltrack.agentmanager.client.StreamMediaCapabilityClient;
 import com.coltrack.agentmanager.service.AgentCertificateService;
 import com.coltrack.agentmanager.control.AgentControlConnectionRegistry;
 import com.coltrack.identity.model.Role;
@@ -47,6 +48,26 @@ class AgentManagerControllerTest {
 
         assertTrue(controller.list(tenantId, jwt()).isEmpty());
         verify(agents).list(tenantId);
+    }
+
+    @Test
+    void unassignmentRequestsScopedStreamGrantRevocation() {
+        AgentManagerService agents = mock(AgentManagerService.class);
+        AgentCertificateService certificates = mock(AgentCertificateService.class);
+        AgentControlConnectionRegistry connections = mock(AgentControlConnectionRegistry.class);
+        TenantAuthorization authorization = mock(TenantAuthorization.class);
+        StreamMediaCapabilityClient media = mock(StreamMediaCapabilityClient.class);
+        AgentManagerController controller = new AgentManagerController(agents, certificates, connections, authorization, media);
+        UUID tenantId = UUID.randomUUID(), agentId = UUID.randomUUID(), cameraId = UUID.randomUUID();
+        var membership = new TenantContext(tenantId, UUID.randomUUID(), Role.ADMIN);
+        var snapshot = new AgentManagerService.MediaAssignmentSnapshot(tenantId, agentId, cameraId, 17, 9, false);
+        when(authorization.require(any(), eq(tenantId), eq("agent.manage"))).thenReturn(membership);
+        when(agents.mediaAssignmentSnapshot(tenantId, agentId, cameraId)).thenReturn(snapshot);
+
+        controller.unassign(agentId, cameraId, tenantId, jwt());
+
+        verify(agents).unassign(tenantId, membership.userId(), agentId, cameraId);
+        verify(media).revoke(tenantId, agentId, cameraId, 17, 9);
     }
 
     private static Jwt jwt() {

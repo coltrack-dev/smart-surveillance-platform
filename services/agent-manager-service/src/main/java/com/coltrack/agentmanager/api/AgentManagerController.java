@@ -5,6 +5,7 @@ import com.coltrack.agentmanager.service.AgentCertificateService;
 import com.coltrack.agentmanager.control.AgentControlConnectionRegistry;
 import com.coltrack.agentmanager.service.AgentManagerService;
 import com.coltrack.agentmanager.service.EnrollmentRateLimiter;
+import com.coltrack.agentmanager.client.StreamMediaCapabilityClient;
 import com.coltrack.identity.security.AuthenticatedPrincipal;
 import com.coltrack.identity.security.TenantAuthorization;
 import com.coltrack.identity.security.TenantContext;
@@ -15,6 +16,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.beans.factory.annotation.Autowired;
 import jakarta.servlet.http.HttpServletRequest;
 
 import java.net.URI;
@@ -28,13 +30,22 @@ public class AgentManagerController {
     private final AgentCertificateService certificates;
     private final AgentControlConnectionRegistry connections;
     private final TenantAuthorization authorization;
+    private final StreamMediaCapabilityClient media;
 
     public AgentManagerController(AgentManagerService agents, AgentCertificateService certificates,
                                   AgentControlConnectionRegistry connections, TenantAuthorization authorization) {
+        this(agents, certificates, connections, authorization, null);
+    }
+
+    @Autowired
+    public AgentManagerController(AgentManagerService agents, AgentCertificateService certificates,
+                                  AgentControlConnectionRegistry connections, TenantAuthorization authorization,
+                                  StreamMediaCapabilityClient media) {
         this.agents = agents;
         this.certificates = certificates;
         this.connections = connections;
         this.authorization = authorization;
+        this.media = media;
     }
 
     @PostMapping("/enrollments")
@@ -98,6 +109,7 @@ public class AgentManagerController {
             @RequestHeader("X-Tenant-ID") UUID selectedTenant, @AuthenticationPrincipal Jwt jwt) {
         TenantContext tenant = authorize(jwt, selectedTenant, "agent.manage");
         agents.unassign(tenant.tenantId(), tenant.userId(), agentId, cameraId);
+        revokeMedia(agents.mediaAssignmentSnapshot(tenant.tenantId(), agentId, cameraId));
     }
 
     @PutMapping("/agents/{agentId}/cameras/{cameraId}/desired-state")
@@ -113,6 +125,7 @@ public class AgentManagerController {
             @RequestHeader("X-Tenant-ID") UUID selectedTenant, @AuthenticationPrincipal Jwt jwt) {
         TenantContext tenant = authorize(jwt, selectedTenant, "agent.manage");
         AgentManagerService.AgentView disabled = agents.lifecycle(tenant.tenantId(), tenant.userId(), agentId, "DISABLED");
+        revokeAgentMedia(tenant.tenantId(), agentId);
         connections.disconnect(agentId, "Agent disabled");
         return disabled;
     }
@@ -122,6 +135,7 @@ public class AgentManagerController {
             @RequestHeader("X-Tenant-ID") UUID selectedTenant, @AuthenticationPrincipal Jwt jwt) {
         TenantContext tenant = authorize(jwt, selectedTenant, "agent.manage");
         AgentManagerService.AgentView revoked = agents.lifecycle(tenant.tenantId(), tenant.userId(), agentId, "REVOKED");
+        revokeAgentMedia(tenant.tenantId(), agentId);
         connections.disconnect(agentId, "Agent revoked");
         return revoked;
     }
@@ -156,6 +170,24 @@ public class AgentManagerController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         } catch (TenantAuthorization.TenantPermissionDeniedException denied) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+    }
+
+    private void revokeAgentMedia(UUID tenantId, UUID agentId) {
+        if (media == null) return;
+        for (AgentManagerService.ControlAssignment assignment : agents.controlSnapshot(tenantId, agentId)) {
+            try { revokeMedia(agents.mediaAssignmentSnapshot(tenantId, agentId, assignment.cameraId())); }
+            catch (RuntimeException unavailable) { /* Stream Service's durable reconciler will enforce the new epoch. */ }
+        }
+    }
+
+    private void revokeMedia(AgentManagerService.MediaAssignmentSnapshot assignment) {
+        if (media == null) return;
+        try {
+            media.revoke(assignment.tenantId(), assignment.agentId(), assignment.cameraId(),
+                    assignment.sessionEpoch(), assignment.assignmentGeneration());
+        } catch (RuntimeException unavailable) {
+            // Manager DB state is authoritative; Stream Service also polls it and fences sessions.
         }
     }
 

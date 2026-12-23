@@ -34,6 +34,7 @@ app:
 agent-manager:
   enrollment-ttl: ${AGENT_MANAGER_ENROLLMENT_TTL:PT15M}
   camera-service-url: ${CAMERA_SERVICE_URL:http://camera-service:8080}
+  stream-service-url: ${AGENT_MANAGER_STREAM_SERVICE_URL:http://stream-service:8094}
   internal-workload-secret: ${AGENT_MANAGER_INTERNAL_WORKLOAD_SECRET:}
   control:
     heartbeat-timeout: ${AGENT_MANAGER_HEARTBEAT_TIMEOUT:PT45S}

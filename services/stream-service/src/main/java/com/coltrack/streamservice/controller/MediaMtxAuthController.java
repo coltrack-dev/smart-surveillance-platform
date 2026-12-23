@@ -2,6 +2,7 @@ package com.coltrack.streamservice.controller;
 
 import com.coltrack.streamservice.media.MediaCredentialAction;
 import com.coltrack.streamservice.media.MediaCredentialProperties;
+import com.coltrack.streamservice.client.AgentManagerMediaAuthorizationClient;
 import com.coltrack.streamservice.service.MediaCredentialService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -10,6 +11,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.beans.factory.annotation.Autowired;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/internal/media-auth")
@@ -17,10 +20,18 @@ import org.springframework.web.bind.annotation.RestController;
 public class MediaMtxAuthController {
     private final MediaCredentialService credentials;
     private final MediaCredentialProperties properties;
+    private final AgentManagerMediaAuthorizationClient manager;
 
     public MediaMtxAuthController(MediaCredentialService credentials, MediaCredentialProperties properties) {
+        this(credentials, properties, null);
+    }
+
+    @Autowired
+    public MediaMtxAuthController(MediaCredentialService credentials, MediaCredentialProperties properties,
+                                  AgentManagerMediaAuthorizationClient manager) {
         this.credentials = credentials;
         this.properties = properties;
+        this.manager = manager;
     }
 
     @PostMapping("/authorize")
@@ -42,9 +53,25 @@ public class MediaMtxAuthController {
                     && ("rtsp".equals(request.protocol()) || "hls".equals(request.protocol()));
         if (!protocolAllowed) return ResponseEntity.status(401).build();
         try {
-            return credentials.authorize(request.user(), request.password(), action, request.path())
-                    ? ResponseEntity.noContent().build()
-                    : ResponseEntity.status(401).build();
+            if (!credentials.authorize(request.user(), request.password(), action, request.path()))
+                return ResponseEntity.status(401).build();
+            if (action == MediaCredentialAction.PUBLISH) {
+                UUID credentialId;
+                try { credentialId = UUID.fromString(request.user()); }
+                catch (RuntimeException notAScopedCredential) { return ResponseEntity.noContent().build(); }
+                var binding = credentials.agentBinding(credentialId);
+                if (binding.isPresent()) {
+                    var edge = binding.get();
+                    if (manager == null || !manager.isCurrentAssignment(edge.tenantId(), edge.agentId(), edge.cameraId(),
+                            edge.sessionEpoch(), edge.assignmentGeneration())) return ResponseEntity.status(401).build();
+                    UUID connectionId;
+                    try { connectionId = UUID.fromString(request.id()); }
+                    catch (RuntimeException missingMediaMtxConnectionId) { return ResponseEntity.status(401).build(); }
+                    if (!credentials.recordAuthorizedAgentConnection(credentialId, connectionId))
+                        return ResponseEntity.status(401).build();
+                }
+            }
+            return ResponseEntity.noContent().build();
         } catch (RuntimeException rejected) {
             // MediaMTX receives the same denial for invalid credentials and authorization dependency errors.
             return ResponseEntity.status(401).build();

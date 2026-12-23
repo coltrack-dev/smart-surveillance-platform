@@ -30,6 +30,18 @@ public final class TenantWorkloadJwt {
     public static final String SCOPE_CLAIM = "scope";
     public static final String OWNERSHIP_LOOKUP_SCOPE = "camera.ownership.read";
     public static final String AGENT_MANAGER_ISSUER = "https://agent-manager-service.internal";
+    public static final String MEDIA_AGENT_ID_CLAIM = "agent_id";
+    public static final String MEDIA_CAMERA_ID_CLAIM = "camera_id";
+    public static final String MEDIA_SESSION_EPOCH_CLAIM = "session_epoch";
+    public static final String MEDIA_ASSIGNMENT_GENERATION_CLAIM = "assignment_generation";
+    public static final String MEDIA_SCOPE_CLAIM = "scope";
+    public static final String STREAM_SERVICE_MEDIA_AUDIENCE = "stream-service";
+    public static final String AGENT_MANAGER_MEDIA_AUDIENCE = "agent-manager-service";
+    public static final String MEDIA_ISSUE_SCOPE = "agent.media.issue";
+    public static final String MEDIA_RENEW_SCOPE = "agent.media.renew";
+    public static final String MEDIA_REVOKE_SCOPE = "agent.media.revoke";
+    public static final String MEDIA_OBSERVED_SCOPE = "agent.media.observed";
+    public static final String MEDIA_ASSIGNMENT_CHECK_SCOPE = "agent.media.assignment.read";
 
     private TenantWorkloadJwt() {}
 
@@ -79,6 +91,42 @@ public final class TenantWorkloadJwt {
         return decoder;
     }
 
+    /** Decoder for a narrowly scoped Agent Manager or Stream Service workload assertion. */
+    public static JwtDecoder scopedWorkloadDecoder(byte[] secret, String expectedIssuer, String expectedAudience) {
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(new SecretKeySpec(secret, "HmacSHA256"))
+                .macAlgorithm(MacAlgorithm.HS256).build();
+        OAuth2TokenValidator<Jwt> validator = jwt -> expectedIssuer.equals(jwt.getIssuer().toString())
+                && jwt.getAudience().contains(expectedAudience)
+                && validTenant(jwt.getClaim(TENANT_CLAIM))
+                && validUuid(jwt.getClaim(MEDIA_AGENT_ID_CLAIM))
+                && validUuid(jwt.getClaim(MEDIA_CAMERA_ID_CLAIM))
+                && nonNegativeLong(jwt.getClaim(MEDIA_SESSION_EPOCH_CLAIM))
+                && positiveLong(jwt.getClaim(MEDIA_ASSIGNMENT_GENERATION_CLAIM))
+                && jwt.getClaim(MEDIA_SCOPE_CLAIM) instanceof String scope && scope.startsWith("agent.media.")
+                ? OAuth2TokenValidatorResult.success()
+                : OAuth2TokenValidatorResult.failure(new org.springframework.security.oauth2.core.OAuth2Error("invalid_token"));
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefault(), validator));
+        return decoder;
+    }
+
+    public static String issueMediaAssertion(JwtEncoder encoder, String issuer, String audience,
+                                             UUID tenantId, UUID agentId, UUID cameraId,
+                                             long sessionEpoch, long assignmentGeneration,
+                                             String scope, java.time.Instant now) {
+        if (tenantId == null || agentId == null || cameraId == null || sessionEpoch < 0
+                || assignmentGeneration < 1 || scope == null || !scope.startsWith("agent.media."))
+            throw new IllegalArgumentException("Invalid media workload assertion");
+        JwtClaimsSet claims = JwtClaimsSet.builder().issuer(issuer).subject(agentId.toString())
+                .audience(List.of(audience)).issuedAt(now).expiresAt(now.plusSeconds(30))
+                .claim(TENANT_CLAIM, tenantId.toString())
+                .claim(MEDIA_AGENT_ID_CLAIM, agentId.toString())
+                .claim(MEDIA_CAMERA_ID_CLAIM, cameraId.toString())
+                .claim(MEDIA_SESSION_EPOCH_CLAIM, sessionEpoch)
+                .claim(MEDIA_ASSIGNMENT_GENERATION_CLAIM, assignmentGeneration)
+                .claim(MEDIA_SCOPE_CLAIM, scope).build();
+        return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();
+    }
+
     public static String issue(JwtEncoder encoder, UUID tenantId, java.time.Instant now) {
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer(ISSUER).subject("stream-service").audience(List.of(AUDIENCE))
@@ -117,5 +165,18 @@ public final class TenantWorkloadJwt {
     private static boolean validTenant(Object claim) {
         if (!(claim instanceof String value)) return false;
         try { UUID.fromString(value); return true; } catch (IllegalArgumentException ignored) { return false; }
+    }
+
+    private static boolean validUuid(Object claim) {
+        if (!(claim instanceof String value)) return false;
+        try { UUID.fromString(value); return true; } catch (IllegalArgumentException ignored) { return false; }
+    }
+
+    private static boolean nonNegativeLong(Object claim) {
+        return claim instanceof Number number && number.longValue() >= 0;
+    }
+
+    private static boolean positiveLong(Object claim) {
+        return claim instanceof Number number && number.longValue() > 0;
     }
 }

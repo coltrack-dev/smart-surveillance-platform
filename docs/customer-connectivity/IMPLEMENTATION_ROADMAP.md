@@ -42,6 +42,8 @@ Phase A.3 was initially blocked by missing SSH access, then resumed with the app
 
 **D.2 secure control plane implemented (2026-12-23):** Local Agent Manager PKI issues short-lived client certificates only after enrollment proof, with certificate public-key binding and tenant/agent SAN. Management operations support rotation with new-key proof-of-possession and revocation; admission checks the certificate fingerprint against current persisted identity and lifecycle. Enrollment creation and redemption have database-backed rate limits. `/control/v1` is outbound initiated and requires TLS client certificate validation; it carries authenticated heartbeat, desired-state snapshots, commands, acknowledgements and certificate renewal. PostgreSQL migrations add certificate, rate-limit and durable command-outbox state. PostgreSQL Testcontainers tests cover migration, constraints, rollback, scoped role grants, concurrent enrollment/sessions, expiry/revocation, assignment and command fencing. This is an implementation/test milestone; production PKI key custody, trusted TLS termination, operational grants/secrets, Stream Service capability integration and a Rust agent remain release gates.
 
+**D.3 customer-edge media grants and reconciliation implemented (2026-12-23):** Existing Stream Service media credentials now bind edge grants to tenant, agent, camera, canonical publish path, assignment generation and Agent Manager session epoch. Version 1.0 control messages request, renew and revoke capabilities and report observed publication state. Stream Service validates current assignment through a scoped service JWT, owns 90-second leases and every-2-second reconciliation, and uses the private MediaMTX Control API to terminate exact publisher sessions. Migration V7 adds grant fencing and durable publisher-session observations. Focused PostgreSQL and bounded MediaMTX 1.13.1 runtime validation cover fencing, duplicate publishers, revoke/kick and API-failure recovery. See the D.3 acceptance entry and protocol contract in `AGENT_MANAGER_SERVICE.md`.
+
 ### E. Control service and reconciliation
 
 - Add authenticated outbound session, heartbeat, command store/outbox, acknowledgements, generation fencing and offline status.
@@ -50,7 +52,7 @@ Phase A.3 was initially blocked by missing SSH access, then resumed with the app
 
 **Exit:** duplicate, stale, delayed and replayed commands cannot change a newer state; offline transitions recover without manual database edits.
 
-**E status:** Agent Manager control channel foundation implemented with `/control/v1`, heartbeat timeout, epoch fencing, durable command outbox, reconnect snapshot reconciliation and idempotent acknowledgements. Camera Start/Stop execution, observed-state reporting and media capability issuance remain future integration work. Stream Service remains the owner of media grants and MediaMTX session reconciliation.
+**E status:** Agent Manager control channel, heartbeat timeout, epoch fencing, durable command outbox, reconnect snapshot reconciliation and idempotent acknowledgements are implemented. Version 1.0 also supports media capability request/renew/revoke and observed publication reports; Stream Service owns grants and MediaMTX session reconciliation. Camera Start/Stop execution and production Rust interoperability remain future work.
 
 ### F. Secure media ingress
 

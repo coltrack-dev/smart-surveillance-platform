@@ -3,6 +3,7 @@ package com.coltrack.streamservice.repository;
 import com.coltrack.streamservice.media.MediaCredentialAction;
 import com.coltrack.streamservice.media.MediaCredentialRecord;
 import com.coltrack.streamservice.media.MediaCredentialState;
+import com.coltrack.streamservice.media.MediaCredentialSession;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.RowMapper;
@@ -25,7 +26,9 @@ public class MediaCredentialRepository {
             rs.getTimestamp("created_at").toInstant(), rs.getString("created_by"), rs.getString("updated_by"),
             instant(rs.getTimestamp("activated_at")), instant(rs.getTimestamp("expires_at")),
             instant(rs.getTimestamp("retirement_at")), instant(rs.getTimestamp("retired_at")),
-            instant(rs.getTimestamp("expired_at")), instant(rs.getTimestamp("revoked_at")), rs.getTimestamp("updated_at").toInstant());
+            instant(rs.getTimestamp("expired_at")), instant(rs.getTimestamp("revoked_at")), rs.getTimestamp("updated_at").toInstant(),
+            rs.getObject("agent_id", UUID.class), nullableLong(rs, "assignment_generation"), nullableLong(rs, "session_epoch"),
+            rs.getString("observed_state"), rs.getString("observed_session_id"), instant(rs.getTimestamp("observed_at")));
 
     private final JdbcTemplate jdbc;
 
@@ -48,15 +51,18 @@ public class MediaCredentialRepository {
                 INSERT INTO media_credentials
                     (credential_id, camera_id, tenant_id, action, generation, secret_hash, secret_nonce,
                      secret_ciphertext, state, created_at, created_by, updated_by, activated_at, expires_at,
-                     retirement_at, retired_at, expired_at, revoked_at, updated_at, active_slot, overlap_slot)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     retirement_at, retired_at, expired_at, revoked_at, updated_at, active_slot, overlap_slot,
+                     agent_id, assignment_generation, session_epoch, observed_state, observed_session_id, observed_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, record.credentialId(), record.cameraId(), record.tenantId(), record.action().name(),
                 record.generation(), record.secretHash(), record.secretNonce(), record.secretCiphertext(),
                 record.state().name(), Timestamp.from(record.createdAt()), record.createdBy(), record.updatedBy(),
                 timestamp(record.activatedAt()), timestamp(record.expiresAt()), timestamp(record.retirementAt()),
                 timestamp(record.retiredAt()), timestamp(record.expiredAt()), timestamp(record.revokedAt()), Timestamp.from(record.updatedAt()),
                 record.state() == MediaCredentialState.ACTIVE ? Boolean.TRUE : null,
-                record.state() == MediaCredentialState.OVERLAP ? Boolean.TRUE : null);
+                record.state() == MediaCredentialState.OVERLAP ? Boolean.TRUE : null,
+                record.agentId(), record.assignmentGeneration(), record.sessionEpoch(), record.observedState(),
+                record.observedSessionId(), timestamp(record.observedAt()));
     }
 
     public Optional<MediaCredentialRecord> find(UUID credentialId) {
@@ -86,6 +92,107 @@ public class MediaCredentialRepository {
                 SELECT * FROM media_credentials WHERE camera_id = ? AND action = ?
                 ORDER BY generation DESC
                 """, ROW_MAPPER, cameraId, action.name());
+    }
+
+    public List<MediaCredentialRecord> findAgentGrants(UUID agentId, UUID cameraId) {
+        return jdbc.query("SELECT * FROM media_credentials WHERE agent_id = ? AND camera_id = ? ORDER BY generation DESC",
+                ROW_MAPPER, agentId, cameraId);
+    }
+
+    public List<MediaCredentialRecord> findOpenAgentGrants() {
+        return jdbc.query("SELECT * FROM media_credentials WHERE agent_id IS NOT NULL AND state IN ('PREPARED','ACTIVE','OVERLAP') ORDER BY expires_at",
+                ROW_MAPPER);
+    }
+
+    public int observeAuthorizedPublisher(UUID connectionId, UUID credentialId, UUID tenantId, UUID agentId,
+                                          UUID cameraId, long assignmentGeneration, long sessionEpoch, Instant now) {
+        return jdbc.update("""
+                INSERT INTO media_credential_sessions
+                    (connection_id, credential_id, tenant_id, agent_id, camera_id, assignment_generation,
+                     session_epoch, state, created_at, updated_at)
+                SELECT ?, credential_id, tenant_id, agent_id, camera_id, assignment_generation, session_epoch,
+                       'CONNECTING', ?, ?
+                FROM media_credentials
+                WHERE credential_id = ? AND tenant_id = ? AND agent_id = ? AND camera_id = ?
+                  AND assignment_generation = ? AND session_epoch = ? AND action = 'PUBLISH'
+                  AND state = 'ACTIVE' AND expires_at > ?
+                ON CONFLICT (connection_id) DO UPDATE SET updated_at = EXCLUDED.updated_at, state = 'CONNECTING'
+                WHERE media_credential_sessions.credential_id = EXCLUDED.credential_id
+                  AND media_credential_sessions.agent_id = EXCLUDED.agent_id
+                  AND media_credential_sessions.session_epoch = EXCLUDED.session_epoch
+                  AND media_credential_sessions.assignment_generation = EXCLUDED.assignment_generation
+                """, connectionId, Timestamp.from(now), Timestamp.from(now), credentialId, tenantId, agentId,
+                cameraId, assignmentGeneration, sessionEpoch, Timestamp.from(now));
+    }
+
+    public List<MediaCredentialSession> findAgentSessionsNeedingReconciliation() {
+        return jdbc.query("""
+                SELECT s.connection_id, s.credential_id, s.tenant_id, s.agent_id, s.camera_id,
+                       s.assignment_generation, s.session_epoch, s.rtsp_session_id, s.state
+                FROM media_credential_sessions s
+                WHERE s.state <> 'CLOSED'
+                ORDER BY s.updated_at
+                """, (rs, row) -> new MediaCredentialSession(rs.getObject("connection_id", UUID.class),
+                rs.getObject("credential_id", UUID.class), rs.getObject("tenant_id", UUID.class),
+                rs.getObject("agent_id", UUID.class), rs.getObject("camera_id", UUID.class),
+                rs.getLong("assignment_generation"), rs.getLong("session_epoch"),
+                rs.getObject("rtsp_session_id", UUID.class), rs.getString("state")));
+    }
+
+    public int resolveRtspSession(UUID connectionId, UUID sessionId, Instant now) {
+        return jdbc.update("""
+                UPDATE media_credential_sessions SET rtsp_session_id = ?, state = 'PUBLISHING', updated_at = ?
+                WHERE connection_id = ? AND state <> 'CLOSED'
+                """, sessionId, Timestamp.from(now), connectionId);
+    }
+
+    public int closeAgentSession(UUID connectionId, Instant now) {
+        return jdbc.update("""
+                UPDATE media_credential_sessions SET state = 'CLOSED', closed_at = ?, updated_at = ?
+                WHERE connection_id = ? AND state <> 'CLOSED'
+                """, Timestamp.from(now), Timestamp.from(now), connectionId);
+    }
+
+    public List<MediaCredentialSession> findSessionsForCredential(UUID credentialId) {
+        return jdbc.query("""
+                SELECT connection_id, credential_id, tenant_id, agent_id, camera_id, assignment_generation,
+                       session_epoch, rtsp_session_id, state
+                FROM media_credential_sessions WHERE credential_id = ? AND state <> 'CLOSED'
+                ORDER BY created_at
+                """, (rs, row) -> new MediaCredentialSession(rs.getObject("connection_id", UUID.class),
+                rs.getObject("credential_id", UUID.class), rs.getObject("tenant_id", UUID.class),
+                rs.getObject("agent_id", UUID.class), rs.getObject("camera_id", UUID.class),
+                rs.getLong("assignment_generation"), rs.getLong("session_epoch"),
+                rs.getObject("rtsp_session_id", UUID.class), rs.getString("state")), credentialId);
+    }
+
+    public boolean hasOpenPublisherSessions(UUID cameraId) {
+        Integer count = jdbc.queryForObject("""
+                SELECT count(*) FROM media_credential_sessions
+                WHERE camera_id = ? AND state <> 'CLOSED'
+                """, Integer.class, cameraId);
+        return count != null && count > 0;
+    }
+
+    public int renewAgentLease(UUID credentialId, UUID agentId, UUID cameraId, long assignmentGeneration,
+                               long sessionEpoch, Instant now, Instant expiresAt, String actorId) {
+        return jdbc.update("""
+                UPDATE media_credentials SET expires_at = ?, updated_by = ?, updated_at = ?
+                WHERE credential_id = ? AND agent_id = ? AND camera_id = ? AND action = 'PUBLISH'
+                  AND assignment_generation = ? AND session_epoch = ? AND state = 'ACTIVE'
+                  AND expires_at > ?
+                """, Timestamp.from(expiresAt), actorId, Timestamp.from(now), credentialId, agentId,
+                cameraId, assignmentGeneration, sessionEpoch, Timestamp.from(now));
+    }
+
+    public int observeAgentGrant(UUID credentialId, UUID agentId, UUID cameraId, long assignmentGeneration,
+                                 long sessionEpoch, String state, String sessionId, Instant now) {
+        return jdbc.update("""
+                UPDATE media_credentials SET observed_state = ?, observed_session_id = ?, observed_at = ?, updated_at = ?
+                WHERE credential_id = ? AND agent_id = ? AND camera_id = ? AND action = 'PUBLISH'
+                  AND assignment_generation = ? AND session_epoch = ? AND state = 'ACTIVE'
+                """, state, sessionId, Timestamp.from(now), Timestamp.from(now), credentialId, agentId,
+                cameraId, assignmentGeneration, sessionEpoch);
     }
 
     public int activate(UUID credentialId, Instant now, String actorId) {
@@ -186,4 +293,8 @@ public class MediaCredentialRepository {
 
     private static Timestamp timestamp(Instant value) { return value == null ? null : Timestamp.from(value); }
     private static Instant instant(Timestamp value) { return value == null ? null : value.toInstant(); }
+    private static Long nullableLong(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
+        long value = rs.getLong(column);
+        return rs.wasNull() ? null : value;
+    }
 }

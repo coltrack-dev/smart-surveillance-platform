@@ -15,6 +15,9 @@ public class MediaCredentialProperties {
     private String encryptionKey = "";
     /** Exact MediaMTX source address on the dedicated internal callback network; blank denies callback use. */
     private String callbackPeerAddress = "";
+    private String controlApiUrl = "";
+    private String controlApiUsername = "";
+    private String controlApiPassword = "";
 
     public String getMode() { return mode; }
     public void setMode(String mode) { this.mode = mode; }
@@ -25,6 +28,12 @@ public class MediaCredentialProperties {
     public void setEncryptionKey(String encryptionKey) { this.encryptionKey = encryptionKey; }
     public String getCallbackPeerAddress() { return callbackPeerAddress; }
     public void setCallbackPeerAddress(String callbackPeerAddress) { this.callbackPeerAddress = callbackPeerAddress; }
+    public String getControlApiUrl() { return controlApiUrl; }
+    public void setControlApiUrl(String controlApiUrl) { this.controlApiUrl = controlApiUrl; }
+    public String getControlApiUsername() { return controlApiUsername; }
+    public void setControlApiUsername(String controlApiUsername) { this.controlApiUsername = controlApiUsername; }
+    public String getControlApiPassword() { return controlApiPassword; }
+    public void setControlApiPassword(String controlApiPassword) { this.controlApiPassword = controlApiPassword; }
 
     @PostConstruct
     void validate() {

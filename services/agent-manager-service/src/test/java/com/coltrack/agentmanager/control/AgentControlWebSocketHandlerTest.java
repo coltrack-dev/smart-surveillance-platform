@@ -3,6 +3,7 @@ package com.coltrack.agentmanager.control;
 import com.coltrack.agentmanager.service.AgentCertificateService;
 import com.coltrack.agentmanager.service.AgentCommandOutbox;
 import com.coltrack.agentmanager.service.AgentManagerService;
+import com.coltrack.agentmanager.client.StreamMediaCapabilityClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.socket.CloseStatus;
@@ -68,6 +69,32 @@ class AgentControlWebSocketHandlerTest {
         handler.handleTextMessage(socket, new TextMessage("{\"protocolVersion\":\"1.0\",\"type\":\"HEARTBEAT\",\"sessionEpoch\":10}"));
         verify(socket).close(CloseStatus.POLICY_VIOLATION);
         verify(control, never()).heartbeat(any());
+    }
+
+    @Test
+    void mediaCapabilityRequestIsBoundToCurrentWebSocketEpochAndReturnsPublishOnlyLease() throws Exception {
+        UUID agentId = UUID.randomUUID(), tenantId = UUID.randomUUID(), cameraId = UUID.randomUUID();
+        String fingerprint = "ef".repeat(32);
+        var context = new AgentControlSessionService.OpenedSession(agentId, tenantId, fingerprint, 21, List.of(), List.of());
+        AgentControlSessionService control = mock(AgentControlSessionService.class);
+        when(control.open(fingerprint)).thenReturn(context);
+        var capability = new StreamMediaCapabilityClient.PublicationCapability(UUID.randomUUID(), "credential-user",
+                "synthetic-publish-secret", tenantId + "/" + cameraId, 3, 9, 21, Instant.now().plusSeconds(90));
+        when(control.publicationCapability(context, cameraId, 9, false)).thenReturn(capability);
+        WebSocketSession socket = socketWithIdentity(agentId, tenantId, fingerprint);
+        var sent = new ArrayList<TextMessage>();
+        doAnswer(invocation -> { sent.add(invocation.getArgument(0)); return null; }).when(socket).sendMessage(any(TextMessage.class));
+        var handler = new AgentControlWebSocketHandler(control, new AgentControlConnectionRegistry(), new ObjectMapper().findAndRegisterModules());
+        handler.afterConnectionEstablished(socket);
+
+        handler.handleTextMessage(socket, new TextMessage("{\"protocolVersion\":\"1.0\",\"type\":\"MEDIA_CAPABILITY_REQUEST\",\"sessionEpoch\":21,\"cameraId\":\""
+                + cameraId + "\",\"assignmentGeneration\":9}"));
+
+        verify(control).publicationCapability(context, cameraId, 9, false);
+        assertTrue(sent.getLast().getPayload().contains("MEDIA_CAPABILITY"));
+        assertTrue(sent.getLast().getPayload().contains("synthetic-publish-secret"));
+        assertTrue(sent.getLast().getPayload().contains("renewAfterSeconds"));
+        verify(socket, never()).close(any(CloseStatus.class));
     }
 
     private static WebSocketSession socketWithIdentity(UUID agentId, UUID tenantId, String fingerprint) {

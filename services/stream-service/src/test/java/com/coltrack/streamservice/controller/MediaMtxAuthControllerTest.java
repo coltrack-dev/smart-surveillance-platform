@@ -2,9 +2,11 @@ package com.coltrack.streamservice.controller;
 
 import com.coltrack.streamservice.media.MediaCredentialAction;
 import com.coltrack.streamservice.media.MediaCredentialProperties;
+import com.coltrack.streamservice.client.AgentManagerMediaAuthorizationClient;
 import com.coltrack.streamservice.service.MediaCredentialService;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.junit.jupiter.api.Test;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -53,6 +55,32 @@ class MediaMtxAuthControllerTest {
         properties.setCallbackPeerAddress("");
         assertEquals(403, controller.authorize(body, requestFrom("172.30.250.2")).getStatusCode().value());
         verifyNoInteractions(credentials);
+    }
+
+    @Test
+    void edgePublishCallbackRequiresCurrentManagerAssignmentAndPersistsExactConnectionReference() {
+        UUID tenant = UUID.randomUUID(), agent = UUID.randomUUID(), camera = UUID.randomUUID(), credential = UUID.randomUUID();
+        UUID connection = UUID.randomUUID();
+        var binding = new MediaCredentialService.AgentCredentialBinding(tenant, agent, camera, credential,
+                4L, 8L, 2, tenant + "/" + camera, com.coltrack.streamservice.media.MediaCredentialState.ACTIVE,
+                java.time.Instant.now().plusSeconds(90), null);
+        AgentManagerMediaAuthorizationClient manager = mock(AgentManagerMediaAuthorizationClient.class);
+        MediaMtxAuthController secured = new MediaMtxAuthController(credentials, properties, manager);
+        when(credentials.authorize(credential.toString(), "secret-value", MediaCredentialAction.PUBLISH, tenant + "/" + camera)).thenReturn(true);
+        when(credentials.agentBinding(credential)).thenReturn(java.util.Optional.of(binding));
+
+        when(manager.isCurrentAssignment(tenant, agent, camera, 8, 4)).thenReturn(false);
+        assertEquals(401, secured.authorize(new MediaMtxAuthController.AuthRequest(credential.toString(), "secret-value", null,
+                "127.0.0.1", "publish", tenant + "/" + camera, "rtsp", connection.toString(), null, null),
+                requestFrom("172.30.250.2")).getStatusCode().value());
+        verify(credentials, never()).recordAuthorizedAgentConnection(any(), any());
+
+        when(manager.isCurrentAssignment(tenant, agent, camera, 8, 4)).thenReturn(true);
+        when(credentials.recordAuthorizedAgentConnection(credential, connection)).thenReturn(true);
+        assertEquals(204, secured.authorize(new MediaMtxAuthController.AuthRequest(credential.toString(), "secret-value", null,
+                "127.0.0.1", "publish", tenant + "/" + camera, "rtsp", connection.toString(), null, null),
+                requestFrom("172.30.250.2")).getStatusCode().value());
+        verify(credentials).recordAuthorizedAgentConnection(credential, connection);
     }
 
     private static MediaMtxAuthController.AuthRequest request(String action, String protocol, String path) {

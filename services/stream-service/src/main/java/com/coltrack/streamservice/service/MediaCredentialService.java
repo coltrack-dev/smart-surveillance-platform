@@ -6,6 +6,7 @@ import com.coltrack.streamservice.media.IssuedMediaCredential;
 import com.coltrack.streamservice.media.MediaCredentialAction;
 import com.coltrack.streamservice.media.MediaCredentialRecord;
 import com.coltrack.streamservice.media.MediaCredentialState;
+import com.coltrack.streamservice.media.MediaCredentialSession;
 import com.coltrack.streamservice.repository.MediaCredentialRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -16,6 +17,7 @@ import java.time.Instant;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.Optional;
 
 @Service
 public class MediaCredentialService {
@@ -58,6 +60,137 @@ public class MediaCredentialService {
         }
         return new IssuedMediaCredential(id, cameraId, owner.tenantId(), action, generation,
                 record.canonicalPath(), secret.secret());
+    }
+
+    /** Issues or renews one 90-second publish-only edge capability under the existing credential ledger. */
+    @Transactional
+    public Optional<AgentPublicationGrant> issueOrRenewAgentPublication(UUID tenantId, UUID agentId, UUID cameraId,
+                                                                         long assignmentGeneration, long sessionEpoch) {
+        if (tenantId == null || agentId == null || cameraId == null || assignmentGeneration < 1 || sessionEpoch < 0)
+            throw new MediaCredentialException();
+        CameraOwnershipDto owner = activeOwner(cameraId);
+        if (!tenantId.equals(owner.tenantId())) throw new MediaCredentialException();
+        credentials.lockProvisioningScope(cameraId, MediaCredentialAction.PUBLISH);
+        Instant now = clock.instant();
+        credentials.retireDue(cameraId, MediaCredentialAction.PUBLISH, now, "agent-media-reconcile");
+        credentials.expireDue(cameraId, MediaCredentialAction.PUBLISH, now, "agent-media-reconcile");
+        List<MediaCredentialRecord> scope = credentials.lockScope(cameraId, MediaCredentialAction.PUBLISH);
+        MediaCredentialRecord active = scope.stream().filter(row -> row.state() == MediaCredentialState.ACTIVE)
+                .findFirst().orElse(null);
+        if (active != null) {
+            boolean sameBinding = agentId.equals(active.agentId()) && tenantId.equals(active.tenantId())
+                    && Long.valueOf(assignmentGeneration).equals(active.assignmentGeneration())
+                    && Long.valueOf(sessionEpoch).equals(active.sessionEpoch());
+            if (!sameBinding) {
+                if (active.agentId() == null) throw new MediaCredentialConflictException();
+                credentials.revoke(active.credentialId(), now, "agent-media-fence");
+                return Optional.empty();
+            }
+            Instant leaseEnd = now.plusSeconds(90);
+            if (credentials.renewAgentLease(active.credentialId(), agentId, cameraId, assignmentGeneration,
+                    sessionEpoch, now, leaseEnd, "agent-media-renew") != 1) throw new MediaCredentialConflictException();
+            MediaCredentialRecord renewed = credentials.find(active.credentialId()).orElseThrow(MediaCredentialException::new);
+            return Optional.of(new AgentPublicationGrant(issued(renewed, crypto.decrypt(renewed)),
+                    assignmentGeneration, sessionEpoch, leaseEnd));
+        }
+        if (credentials.hasOpenPublisherSessions(cameraId)) return Optional.empty();
+        int generation = scope.stream().mapToInt(MediaCredentialRecord::generation).max().orElse(0) + 1;
+        UUID id = UUID.randomUUID();
+        Instant leaseEnd = now.plusSeconds(90);
+        MediaCredentialCrypto.SecretMaterial secret = crypto.generate(id, cameraId, tenantId,
+                MediaCredentialAction.PUBLISH, generation);
+        MediaCredentialRecord record = new MediaCredentialRecord(id, cameraId, tenantId, MediaCredentialAction.PUBLISH,
+                generation, secret.hash(), secret.nonce(), secret.ciphertext(), MediaCredentialState.PREPARED,
+                now, "agent-manager", "agent-manager", null, leaseEnd, null, null, null, null, now,
+                agentId, assignmentGeneration, sessionEpoch, null, null, null);
+        credentials.create(record);
+        if (credentials.activate(id, now, "agent-manager") != 1) throw new MediaCredentialConflictException();
+        MediaCredentialRecord activeRecord = credentials.find(id).orElseThrow(MediaCredentialException::new);
+        return Optional.of(new AgentPublicationGrant(issued(activeRecord, secret.secret()),
+                assignmentGeneration, sessionEpoch, leaseEnd));
+    }
+
+    @Transactional
+    public void revokeAgentPublication(UUID tenantId, UUID agentId, UUID cameraId) {
+        if (tenantId == null || agentId == null || cameraId == null) throw new MediaCredentialException();
+        credentials.lockProvisioningScope(cameraId, MediaCredentialAction.PUBLISH);
+        for (MediaCredentialRecord row : credentials.findAgentGrants(agentId, cameraId)) {
+            if (tenantId.equals(row.tenantId()) && row.state() != MediaCredentialState.REVOKED
+                    && row.state() != MediaCredentialState.RETIRED && row.state() != MediaCredentialState.EXPIRED) {
+                credentials.revoke(row.credentialId(), clock.instant(), "agent-manager-revoke");
+            }
+        }
+    }
+
+    @Transactional
+    public boolean observeAgentPublication(UUID tenantId, UUID agentId, UUID cameraId, long assignmentGeneration,
+                                          long sessionEpoch, UUID credentialId, String state, String sessionId) {
+        if (credentialId == null || !List.of("CONNECTING", "PUBLISHING", "STOPPED", "FAILED").contains(state)
+                || (sessionId != null && (sessionId.isBlank() || sessionId.length() > 128))) return false;
+        Optional<MediaCredentialRecord> row = credentials.find(credentialId);
+        if (row.isEmpty() || !tenantId.equals(row.get().tenantId())) return false;
+        return credentials.observeAgentGrant(credentialId, agentId, cameraId, assignmentGeneration,
+                sessionEpoch, state, sessionId, clock.instant()) == 1;
+    }
+
+    public Optional<AgentCredentialBinding> agentBinding(UUID credentialId) {
+        return credentials.find(credentialId).filter(row -> row.agentId() != null)
+                .map(row -> new AgentCredentialBinding(row.tenantId(), row.agentId(), row.cameraId(),
+                        row.credentialId(), row.assignmentGeneration(), row.sessionEpoch(), row.generation(), row.canonicalPath(),
+                        row.state(), row.expiresAt(), row.observedSessionId()));
+    }
+
+    public boolean hasCurrentCameraOwner(UUID tenantId, UUID cameraId) {
+        try { return tenantId != null && tenantId.equals(activeOwner(cameraId).tenantId()); }
+        catch (RuntimeException unavailableOrUnowned) { return false; }
+    }
+
+    public List<AgentCredentialBinding> openAgentBindings() {
+        return credentials.findOpenAgentGrants().stream().map(row -> new AgentCredentialBinding(row.tenantId(),
+                row.agentId(), row.cameraId(), row.credentialId(), row.assignmentGeneration(), row.sessionEpoch(), row.generation(),
+                row.canonicalPath(), row.state(), row.expiresAt(), row.observedSessionId())).toList();
+    }
+
+    @Transactional
+    public boolean recordAuthorizedAgentConnection(UUID credentialId, UUID connectionId) {
+        if (connectionId == null) return false;
+        MediaCredentialRecord row = credentials.find(credentialId).orElse(null);
+        if (row == null || row.agentId() == null || row.action() != MediaCredentialAction.PUBLISH) return false;
+        Instant now = clock.instant();
+        return credentials.observeAuthorizedPublisher(connectionId, credentialId, row.tenantId(), row.agentId(),
+                row.cameraId(), row.assignmentGeneration(), row.sessionEpoch(), now) == 1;
+    }
+
+    @Transactional
+    public void fenceAgentGrant(UUID credentialId, String reason) {
+        MediaCredentialRecord row = credentials.find(credentialId).orElse(null);
+        if (row == null || row.agentId() == null || row.state() == MediaCredentialState.REVOKED
+                || row.state() == MediaCredentialState.RETIRED || row.state() == MediaCredentialState.EXPIRED) return;
+        Instant now = clock.instant();
+        if (row.expiresAt() != null && !row.expiresAt().isAfter(now)) credentials.expire(credentialId, now, reason);
+        else credentials.revoke(credentialId, now, reason);
+    }
+
+    public List<MediaCredentialSession> sessionsForAgentGrant(UUID credentialId) {
+        return credentials.findSessionsForCredential(credentialId);
+    }
+
+    public boolean hasOpenPublisherSessions(UUID cameraId) {
+        return credentials.hasOpenPublisherSessions(cameraId);
+    }
+
+    public List<MediaCredentialSession> sessionsNeedingReconciliation() {
+        return credentials.findAgentSessionsNeedingReconciliation();
+    }
+
+    @Transactional
+    public void recordResolvedRtspSession(UUID connectionId, UUID sessionId) {
+        credentials.resolveRtspSession(connectionId, sessionId, clock.instant());
+    }
+
+    @Transactional
+    public void recordClosedAgentSession(UUID connectionId) {
+        credentials.closeAgentSession(connectionId, clock.instant());
     }
 
     /** Prepare exactly one replacement while the current generation remains active. */
@@ -259,6 +392,12 @@ public class MediaCredentialService {
     private static void requireActor(String actorId) {
         if (actorId == null || actorId.isBlank() || actorId.length() > 160) throw new MediaCredentialException();
     }
+
+    public record AgentPublicationGrant(IssuedMediaCredential credential, long assignmentGeneration,
+                                        long sessionEpoch, Instant leaseExpiresAt) {}
+    public record AgentCredentialBinding(UUID tenantId, UUID agentId, UUID cameraId, UUID credentialId, Long assignmentGeneration,
+                                         Long sessionEpoch, int credentialGeneration, String canonicalPath,
+                                         MediaCredentialState state, Instant leaseExpiresAt, String observedSessionId) {}
 
     private IssuedMediaCredential issued(MediaCredentialRecord record, String secret) {
         return new IssuedMediaCredential(record.credentialId(), record.cameraId(), record.tenantId(),

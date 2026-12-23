@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.web.client.HttpClientErrorException;
 
 @Component
 public class AgentControlWebSocketHandler extends TextWebSocketHandler {
@@ -74,6 +75,10 @@ public class AgentControlWebSocketHandler extends TextWebSocketHandler {
                 }
                 case "COMMAND_ACK" -> acknowledge(socket, context, message);
                 case "CERTIFICATE_RENEW" -> renew(socket, context);
+                case "MEDIA_CAPABILITY_REQUEST" -> mediaCapability(socket, context, message, false);
+                case "MEDIA_LEASE_RENEW" -> mediaCapability(socket, context, message, true);
+                case "MEDIA_CAPABILITY_REVOKE" -> revokeMedia(socket, context, message);
+                case "PUBLICATION_STATE" -> reportPublication(socket, context, message);
                 default -> socket.close(CloseStatus.POLICY_VIOLATION);
             }
         } catch (Exception malformedOrStale) {
@@ -111,6 +116,48 @@ public class AgentControlWebSocketHandler extends TextWebSocketHandler {
                 "certificatePem", certificate.certificatePem(), "serialNumber", certificate.serialNumber(),
                 "fingerprint", certificate.fingerprint(), "expiresAt", certificate.expiresAt()));
         socket.close(new CloseStatus(4002, "Install renewed client certificate and reconnect"));
+    }
+
+    private void mediaCapability(WebSocketSession socket, AgentControlSessionService.OpenedSession context,
+                                 JsonNode message, boolean renewal) throws Exception {
+        UUID cameraId = UUID.fromString(text(message, "cameraId"));
+        long generation = number(message, "assignmentGeneration");
+        try {
+            var capability = control.publicationCapability(context, cameraId, generation, renewal);
+            send(socket, Map.ofEntries(Map.entry("protocolVersion", PROTOCOL_VERSION), Map.entry("type", "MEDIA_CAPABILITY"),
+                    Map.entry("sessionEpoch", context.epoch()), Map.entry("cameraId", cameraId),
+                    Map.entry("assignmentGeneration", capability.assignmentGeneration()),
+                    Map.entry("credentialGeneration", capability.credentialGeneration()),
+                    Map.entry("credentialId", capability.credentialId()), Map.entry("username", capability.username()),
+                    Map.entry("password", capability.password()), Map.entry("canonicalPath", capability.canonicalPath()),
+                    Map.entry("leaseExpiresAt", capability.leaseExpiresAt()), Map.entry("renewAfterSeconds", 30)));
+        } catch (HttpClientErrorException.Conflict pendingReconciliation) {
+            send(socket, Map.of("protocolVersion", PROTOCOL_VERSION, "type", "MEDIA_CAPABILITY_PENDING",
+                    "sessionEpoch", context.epoch(), "cameraId", cameraId, "assignmentGeneration", generation,
+                    "retryAfterSeconds", 2));
+        }
+    }
+
+    private void revokeMedia(WebSocketSession socket, AgentControlSessionService.OpenedSession context,
+                             JsonNode message) throws Exception {
+        UUID cameraId = UUID.fromString(text(message, "cameraId"));
+        long generation = number(message, "assignmentGeneration");
+        control.revokePublication(context, cameraId, generation);
+        send(socket, Map.of("protocolVersion", PROTOCOL_VERSION, "type", "MEDIA_CAPABILITY_REVOKED",
+                "sessionEpoch", context.epoch(), "cameraId", cameraId, "assignmentGeneration", generation));
+    }
+
+    private void reportPublication(WebSocketSession socket, AgentControlSessionService.OpenedSession context,
+                                   JsonNode message) throws Exception {
+        UUID cameraId = UUID.fromString(text(message, "cameraId"));
+        long generation = number(message, "assignmentGeneration");
+        UUID credentialId = UUID.fromString(text(message, "credentialId"));
+        String state = text(message, "state");
+        String sessionId = optionalText(message, "mediaSessionId");
+        control.reportPublication(context, cameraId, generation, credentialId, state, sessionId);
+        send(socket, Map.of("protocolVersion", PROTOCOL_VERSION, "type", "PUBLICATION_STATE_ACK",
+                "sessionEpoch", context.epoch(), "cameraId", cameraId, "assignmentGeneration", generation,
+                "credentialId", credentialId));
     }
 
     private AgentControlSessionService.OpenedSession context(WebSocketSession socket) {

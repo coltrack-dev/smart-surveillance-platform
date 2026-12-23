@@ -3,6 +3,7 @@ package com.coltrack.streamservice.controller;
 import com.coltrack.streamservice.media.MediaCredentialConfiguration;
 import com.coltrack.streamservice.security.StreamingResourceSecurityConfiguration;
 import com.coltrack.streamservice.service.MediaCredentialService;
+import com.coltrack.streamservice.client.AgentManagerMediaAuthorizationClient;
 import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -24,6 +25,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "app.security.oidc.issuer-uri=https://issuer.example/realms/streaming",
         "app.security.oidc.jwk-set-uri=https://issuer.example/realms/streaming/protocol/openid-connect/certs",
         "app.security.oidc.audience=streaming-api",
+        "streaming.internal.workload-secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "streaming.media-credentials.callback-peer-address=172.30.250.2"
 })
 @Import({StreamingResourceSecurityConfiguration.class, MediaCredentialConfiguration.class,
@@ -37,6 +39,9 @@ class MediaMtxAuthHttpSecurityTest {
 
     @MockitoBean
     MediaCredentialService credentials;
+
+    @MockitoBean
+    AgentManagerMediaAuthorizationClient manager;
 
     @MockitoBean
     JdbcTemplate jdbcTemplate;

@@ -27,7 +27,8 @@ import java.util.Map;
                 "app.security.mode=oidc",
                 "app.security.oidc.issuer-uri=https://issuer.example/realms/streaming",
                 "app.security.oidc.jwk-set-uri=https://issuer.example/realms/streaming/protocol/openid-connect/certs",
-                "app.security.oidc.audience=streaming-api"
+                "app.security.oidc.audience=streaming-api",
+                "streaming.internal.workload-secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
         })
 @Import({StreamingResourceSecurityConfiguration.class,
         StreamingResourceSecurityConfigurationTest.ProbeController.class})

@@ -150,6 +150,27 @@ class AgentManagerServiceTest {
     }
 
     @Test
+    void mediaAuthorizationRequiresCurrentLiveSessionAndAssignedGeneration() {
+        UUID cameraId = UUID.randomUUID();
+        var agent = redeem(service.createEnrollment(tenant, actor, "edge-media-auth").credential());
+        when(cameras.isOwnedBy(cameraId, tenant)).thenReturn(true);
+        service.assign(tenant, actor, agent.agentId(), cameraId);
+        long epoch = service.openAuthenticatedSession(tenant, agent.agentId(), agent.certificate().fingerprint());
+        long generation = service.desired(tenant, agent.agentId(), cameraId).generation();
+
+        assertTrue(service.isCurrentMediaAssignment(tenant, agent.agentId(), cameraId, epoch, generation));
+        assertFalse(service.isCurrentMediaAssignment(UUID.randomUUID(), agent.agentId(), cameraId, epoch, generation));
+        assertFalse(service.isCurrentMediaAssignment(tenant, agent.agentId(), cameraId, epoch - 1, generation));
+        assertFalse(service.isCurrentMediaAssignment(tenant, agent.agentId(), UUID.randomUUID(), epoch, generation));
+
+        long reconnectedEpoch = service.openAuthenticatedSession(tenant, agent.agentId(), agent.certificate().fingerprint());
+        assertFalse(service.isCurrentMediaAssignment(tenant, agent.agentId(), cameraId, epoch, generation));
+        assertTrue(service.isCurrentMediaAssignment(tenant, agent.agentId(), cameraId, reconnectedEpoch, generation));
+        service.closeAuthenticatedSession(tenant, agent.agentId(), reconnectedEpoch);
+        assertFalse(service.isCurrentMediaAssignment(tenant, agent.agentId(), cameraId, reconnectedEpoch, generation));
+    }
+
+    @Test
     void disableAndRevokeFenceSessionsAndPreventAssignments() {
         var agent = redeem(service.createEnrollment(tenant, actor, "edge-lifecycle").credential());
         long epoch = service.openAuthenticatedSession(tenant, agent.agentId(), "fingerprint-1");

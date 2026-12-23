@@ -3,6 +3,7 @@ package com.coltrack.agentmanager.control;
 import com.coltrack.agentmanager.service.AgentCertificateService;
 import com.coltrack.agentmanager.service.AgentCommandOutbox;
 import com.coltrack.agentmanager.service.AgentManagerService;
+import com.coltrack.agentmanager.client.StreamMediaCapabilityClient;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -13,11 +14,14 @@ public class AgentControlSessionService {
     private final AgentCertificateService certificates;
     private final AgentManagerService agents;
     private final AgentCommandOutbox commands;
+    private final StreamMediaCapabilityClient media;
 
-    public AgentControlSessionService(AgentCertificateService certificates, AgentManagerService agents, AgentCommandOutbox commands) {
+    public AgentControlSessionService(AgentCertificateService certificates, AgentManagerService agents,
+                                      AgentCommandOutbox commands, StreamMediaCapabilityClient media) {
         this.certificates = certificates;
         this.agents = agents;
         this.commands = commands;
+        this.media = media;
     }
 
     public OpenedSession open(String certificateFingerprint) {
@@ -47,6 +51,37 @@ public class AgentControlSessionService {
 
     public void close(OpenedSession session) {
         agents.closeAuthenticatedSession(session.tenantId(), session.agentId(), session.epoch());
+    }
+
+    public StreamMediaCapabilityClient.PublicationCapability publicationCapability(OpenedSession session,
+            UUID cameraId, long assignmentGeneration, boolean renewal) {
+        requireCurrentAssignment(session, cameraId, assignmentGeneration);
+        return renewal
+                ? media.renew(session.tenantId(), session.agentId(), cameraId, session.epoch(), assignmentGeneration)
+                : media.issue(session.tenantId(), session.agentId(), cameraId, session.epoch(), assignmentGeneration);
+    }
+
+    public void revokePublication(OpenedSession session, UUID cameraId, long assignmentGeneration) {
+        requireCurrentSession(session);
+        media.revoke(session.tenantId(), session.agentId(), cameraId, session.epoch(), assignmentGeneration);
+    }
+
+    public void reportPublication(OpenedSession session, UUID cameraId, long assignmentGeneration,
+                                  UUID credentialId, String state, String mediaSessionId) {
+        requireCurrentAssignment(session, cameraId, assignmentGeneration);
+        media.report(session.tenantId(), session.agentId(), cameraId, session.epoch(), assignmentGeneration,
+                credentialId, state, mediaSessionId);
+    }
+
+    private void requireCurrentAssignment(OpenedSession session, UUID cameraId, long generation) {
+        requireCurrentSession(session);
+        if (!agents.isCurrentMediaAssignment(session.tenantId(), session.agentId(), cameraId,
+                session.epoch(), generation)) throw new AgentManagerService.AgentNotFoundException();
+    }
+
+    private void requireCurrentSession(OpenedSession session) {
+        if (session == null || !agents.isCurrentAuthenticatedSession(session.tenantId(), session.agentId(), session.epoch()))
+            throw new AgentManagerService.AgentNotFoundException();
     }
 
     public record OpenedSession(UUID agentId, UUID tenantId, String certificateFingerprint, long epoch,

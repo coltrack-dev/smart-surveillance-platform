@@ -55,4 +55,27 @@ class TenantWorkloadJwtTest {
         String tenantWorkload = TenantWorkloadJwt.issue(encoder, UUID.randomUUID(), Instant.now());
         assertThrows(JwtException.class, () -> decoder.decode(tenantWorkload));
     }
+
+    @Test
+    void scopedMediaWorkloadAssertionsBindAudienceOperationAgentCameraEpochAndGeneration() {
+        byte[] secret = new byte[32];
+        var encoder = TenantWorkloadJwt.encoder(secret);
+        UUID tenant = UUID.randomUUID();
+        UUID agent = UUID.randomUUID();
+        UUID camera = UUID.randomUUID();
+        String token = TenantWorkloadJwt.issueMediaAssertion(encoder, TenantWorkloadJwt.AGENT_MANAGER_ISSUER,
+                TenantWorkloadJwt.STREAM_SERVICE_MEDIA_AUDIENCE, tenant, agent, camera, 7, 12,
+                TenantWorkloadJwt.MEDIA_ISSUE_SCOPE, Instant.now());
+        var decoder = TenantWorkloadJwt.scopedWorkloadDecoder(secret, TenantWorkloadJwt.AGENT_MANAGER_ISSUER,
+                TenantWorkloadJwt.STREAM_SERVICE_MEDIA_AUDIENCE);
+        var jwt = decoder.decode(token);
+
+        assertEquals(tenant.toString(), jwt.getClaimAsString(TenantWorkloadJwt.TENANT_CLAIM));
+        assertEquals(agent.toString(), jwt.getClaimAsString(TenantWorkloadJwt.MEDIA_AGENT_ID_CLAIM));
+        assertEquals(camera.toString(), jwt.getClaimAsString(TenantWorkloadJwt.MEDIA_CAMERA_ID_CLAIM));
+        assertEquals(7L, ((Number) jwt.getClaim(TenantWorkloadJwt.MEDIA_SESSION_EPOCH_CLAIM)).longValue());
+        assertEquals(12L, ((Number) jwt.getClaim(TenantWorkloadJwt.MEDIA_ASSIGNMENT_GENERATION_CLAIM)).longValue());
+        assertThrows(JwtException.class, () -> TenantWorkloadJwt.scopedWorkloadDecoder(secret,
+                TenantWorkloadJwt.AGENT_MANAGER_ISSUER, TenantWorkloadJwt.AGENT_MANAGER_MEDIA_AUDIENCE).decode(token));
+    }
 }
