@@ -9,6 +9,8 @@ class TenantPermissionsTest {
     void ownerAndAdminCanManageResources() {
         for (Role role : new Role[]{Role.OWNER, Role.ADMIN}) {
             assertTrue(TenantPermissions.allows(role, "camera.manage"));
+            assertTrue(TenantPermissions.allows(role, "agent.manage"));
+            assertTrue(TenantPermissions.allows(role, "agent.read"));
             assertTrue(TenantPermissions.allows(role, "stream.manage"));
             assertTrue(TenantPermissions.allows(role, "broadcast.manage"));
         }
@@ -22,6 +24,8 @@ class TenantPermissionsTest {
         assertTrue(TenantPermissions.allows(Role.VIEWER, "camera.read"));
         assertTrue(TenantPermissions.allows(Role.VIEWER, "playback.view"));
         assertFalse(TenantPermissions.allows(Role.VIEWER, "camera.manage"));
+        assertFalse(TenantPermissions.allows(Role.VIEWER, "agent.manage"));
+        assertFalse(TenantPermissions.allows(Role.VIEWER, "agent.read"));
         assertFalse(TenantPermissions.allows(Role.VIEWER, "stream.manage"));
         assertFalse(TenantPermissions.allows(Role.VIEWER, "broadcast.manage"));
     }

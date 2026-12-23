@@ -1,0 +1,294 @@
+package com.coltrack.agentmanager.service;
+
+import com.coltrack.agentmanager.camera.CameraOwnershipClient;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.KeyFactory;
+import java.security.Signature;
+import java.security.spec.X509EncodedKeySpec;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+@Service
+public class AgentManagerService {
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final Duration HEARTBEAT_FRESHNESS = Duration.ofSeconds(90);
+    private final JdbcTemplate jdbc;
+    private final CameraOwnershipClient cameras;
+    private final Duration enrollmentTtl;
+
+    public AgentManagerService(JdbcTemplate jdbc, CameraOwnershipClient cameras,
+                               @Value("${agent-manager.enrollment-ttl:PT15M}") Duration enrollmentTtl) {
+        if (enrollmentTtl.isNegative() || enrollmentTtl.isZero() || enrollmentTtl.compareTo(Duration.ofMinutes(15)) > 0)
+            throw new IllegalArgumentException("Enrollment TTL must be between zero and 15 minutes");
+        this.jdbc = jdbc;
+        this.cameras = cameras;
+        this.enrollmentTtl = enrollmentTtl;
+    }
+
+    @Transactional
+    public EnrollmentCreated createEnrollment(UUID tenantId, UUID actorId, String name) {
+        requireName(name);
+        byte[] raw = new byte[32];
+        RANDOM.nextBytes(raw);
+        String credential = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+        UUID id = UUID.randomUUID();
+        Instant now = Instant.now();
+        jdbc.update("""
+                INSERT INTO agent_manager.enrollments (id, tenant_id, agent_name, token_hash, expires_at, created_by, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, id, tenantId, name.trim(), digest(credential), now.plus(enrollmentTtl), actorId, now);
+        audit(tenantId, null, "ENROLLMENT_CREATED", actorId, Map.of("enrollmentId", id.toString()));
+        return new EnrollmentCreated(id, credential, now.plus(enrollmentTtl));
+    }
+
+    @Transactional
+    public EnrollmentRedeemed redeemEnrollment(String credential, String encodedPublicKey, String encodedProof) {
+        if (credential == null || credential.length() < 40 || credential.length() > 128)
+            throw new InvalidEnrollmentException();
+        byte[] publicKeyBytes;
+        byte[] proofBytes;
+        try {
+            publicKeyBytes = Base64.getUrlDecoder().decode(encodedPublicKey);
+            proofBytes = Base64.getUrlDecoder().decode(encodedProof);
+        } catch (RuntimeException invalidEncoding) {
+            throw new InvalidEnrollmentException();
+        }
+        if (publicKeyBytes.length > 1024 || proofBytes.length > 256) throw new InvalidEnrollmentException();
+        String publicKey = Base64.getUrlEncoder().withoutPadding().encodeToString(publicKeyBytes);
+        String keyFingerprint = digest(publicKey);
+        verifyProof(credential, keyFingerprint, publicKeyBytes, proofBytes);
+        Map<String, Object> enrollment;
+        try {
+            enrollment = jdbc.queryForMap("""
+                    SELECT id, tenant_id, agent_name, expires_at, consumed_at
+                    FROM agent_manager.enrollments WHERE token_hash = ? FOR UPDATE
+                    """, digest(credential));
+        } catch (EmptyResultDataAccessException missing) {
+            throw new InvalidEnrollmentException();
+        }
+        Instant now = Instant.now();
+        Instant expiry = asInstant(enrollment.get("expires_at"));
+        if (enrollment.get("consumed_at") != null || !expiry.isAfter(now)) throw new InvalidEnrollmentException();
+        UUID enrollmentId = (UUID) enrollment.get("id");
+        UUID tenantId = (UUID) enrollment.get("tenant_id");
+        UUID agentId = UUID.randomUUID();
+        String agentName = (String) enrollment.get("agent_name");
+        jdbc.update("UPDATE agent_manager.enrollments SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL", now, enrollmentId);
+        jdbc.update("""
+                INSERT INTO agent_manager.agents (id, tenant_id, name, lifecycle_state, enrollment_public_key,
+                    enrollment_key_fingerprint, created_at, updated_at)
+                VALUES (?, ?, ?, 'PENDING_MTLS', ?, ?, ?, ?)
+                """, agentId, tenantId, agentName, publicKey, keyFingerprint, now, now);
+        audit(tenantId, agentId, "AGENT_ENROLLED_PENDING_MTLS", null, Map.of("enrollmentId", enrollmentId.toString()));
+        return new EnrollmentRedeemed(agentId, tenantId, agentName, "PENDING_MTLS", keyFingerprint);
+    }
+
+    public List<AgentView> list(UUID tenantId) {
+        return jdbc.query("""
+                SELECT id, tenant_id, name, lifecycle_state, control_session_epoch, last_heartbeat_at
+                FROM agent_manager.agents WHERE tenant_id = ? ORDER BY created_at DESC
+                """, (rs, row) -> agentView(rs.getObject("id", UUID.class), rs.getObject("tenant_id", UUID.class),
+                rs.getString("name"), rs.getString("lifecycle_state"), rs.getLong("control_session_epoch"),
+                rs.getTimestamp("last_heartbeat_at") == null ? null : rs.getTimestamp("last_heartbeat_at").toInstant()), tenantId);
+    }
+
+    public AgentView get(UUID tenantId, UUID agentId) {
+        try {
+            return jdbc.queryForObject("""
+                    SELECT id, tenant_id, name, lifecycle_state, control_session_epoch, last_heartbeat_at
+                    FROM agent_manager.agents WHERE tenant_id = ? AND id = ?
+                    """, (rs, row) -> agentView(rs.getObject("id", UUID.class), rs.getObject("tenant_id", UUID.class),
+                    rs.getString("name"), rs.getString("lifecycle_state"), rs.getLong("control_session_epoch"),
+                    rs.getTimestamp("last_heartbeat_at") == null ? null : rs.getTimestamp("last_heartbeat_at").toInstant()), tenantId, agentId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new AgentNotFoundException();
+        }
+    }
+
+    @Transactional
+    public void assign(UUID tenantId, UUID actorId, UUID agentId, UUID cameraId) {
+        requireAssignableAgent(tenantId, agentId);
+        if (!cameras.isOwnedBy(cameraId, tenantId)) throw new CameraOwnershipException();
+        int inserted;
+        try {
+            inserted = jdbc.update("""
+                    INSERT INTO agent_manager.agent_camera_assignments (tenant_id, agent_id, camera_id)
+                    VALUES (?, ?, ?)
+                    """, tenantId, agentId, cameraId);
+        } catch (DuplicateKeyException alreadyAssigned) {
+            inserted = 0;
+        }
+        if (inserted > 0) audit(tenantId, agentId, "CAMERA_ASSIGNED", actorId, Map.of("cameraId", cameraId.toString()));
+    }
+
+    @Transactional
+    public void unassign(UUID tenantId, UUID actorId, UUID agentId, UUID cameraId) {
+        int deleted = jdbc.update("DELETE FROM agent_manager.agent_camera_assignments WHERE tenant_id = ? AND agent_id = ? AND camera_id = ?",
+                tenantId, agentId, cameraId);
+        if (deleted == 0) throw new AssignmentNotFoundException();
+        audit(tenantId, agentId, "CAMERA_UNASSIGNED", actorId, Map.of("cameraId", cameraId.toString()));
+    }
+
+    @Transactional
+    public AssignmentView setDesiredState(UUID tenantId, UUID actorId, UUID agentId, UUID cameraId, String desiredState) {
+        if (!"RUNNING".equals(desiredState) && !"STOPPED".equals(desiredState)) throw new IllegalArgumentException("Unsupported desired state");
+        requireAssignableAgent(tenantId, agentId);
+        int updated = jdbc.update("""
+                UPDATE agent_manager.agent_camera_assignments
+                SET desired_state = ?, desired_generation = desired_generation + 1, updated_at = now()
+                WHERE tenant_id = ? AND agent_id = ? AND camera_id = ? AND desired_state <> ?
+                """, desiredState, tenantId, agentId, cameraId, desiredState);
+        if (updated > 0) audit(tenantId, agentId, "DESIRED_STATE_CHANGED", actorId,
+                Map.of("cameraId", cameraId.toString(), "desiredState", desiredState));
+        return desired(tenantId, agentId, cameraId);
+    }
+
+    public List<AssignmentView> desired(UUID tenantId, UUID agentId) {
+        get(tenantId, agentId);
+        return jdbc.query("""
+                SELECT camera_id, desired_state, desired_generation, updated_at
+                FROM agent_manager.agent_camera_assignments WHERE tenant_id = ? AND agent_id = ? ORDER BY camera_id
+                """, (rs, row) -> new AssignmentView(rs.getObject("camera_id", UUID.class), rs.getString("desired_state"),
+                rs.getLong("desired_generation"), rs.getTimestamp("updated_at").toInstant()), tenantId, agentId);
+    }
+
+    public AssignmentView desired(UUID tenantId, UUID agentId, UUID cameraId) {
+        try {
+            return jdbc.queryForObject("""
+                    SELECT camera_id, desired_state, desired_generation, updated_at
+                    FROM agent_manager.agent_camera_assignments WHERE tenant_id = ? AND agent_id = ? AND camera_id = ?
+                    """, (rs, row) -> new AssignmentView(rs.getObject("camera_id", UUID.class), rs.getString("desired_state"),
+                    rs.getLong("desired_generation"), rs.getTimestamp("updated_at").toInstant()), tenantId, agentId, cameraId);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new AssignmentNotFoundException();
+        }
+    }
+
+    @Transactional
+    public AgentView lifecycle(UUID tenantId, UUID actorId, UUID agentId, String state) {
+        if (!"DISABLED".equals(state) && !"REVOKED".equals(state)) throw new IllegalArgumentException("Unsupported lifecycle state");
+        int updated = jdbc.update("""
+                UPDATE agent_manager.agents SET lifecycle_state = ?, control_session_epoch = control_session_epoch + 1, updated_at = now()
+                WHERE tenant_id = ? AND id = ? AND lifecycle_state <> 'REVOKED'
+                """, state, tenantId, agentId);
+        if (updated == 0) get(tenantId, agentId);
+        else audit(tenantId, agentId, "AGENT_" + state, actorId, Map.of());
+        return get(tenantId, agentId);
+    }
+
+    /** Called only by the future mTLS-authenticated control-session adapter. */
+    @Transactional
+    public long openAuthenticatedSession(UUID tenantId, UUID agentId, String certificateFingerprint) {
+        if (certificateFingerprint == null || certificateFingerprint.isBlank()) throw new IllegalArgumentException("Fingerprint required");
+        try {
+            Map<String, Object> agent = jdbc.queryForMap("""
+                    SELECT lifecycle_state, identity_fingerprint, control_session_epoch FROM agent_manager.agents
+                    WHERE tenant_id = ? AND id = ? FOR UPDATE
+                    """, tenantId, agentId);
+            String currentState = (String) agent.get("lifecycle_state");
+            String currentFingerprint = (String) agent.get("identity_fingerprint");
+            long currentEpoch = ((Number) agent.get("control_session_epoch")).longValue();
+            if (!("PENDING_MTLS".equals(currentState) || "ACTIVE".equals(currentState))
+                    || (currentFingerprint != null && !MessageDigest.isEqual(
+                    currentFingerprint.getBytes(StandardCharsets.US_ASCII), certificateFingerprint.getBytes(StandardCharsets.US_ASCII)))) {
+                throw new AgentNotFoundException();
+            }
+            int updated = jdbc.update("""
+                    UPDATE agent_manager.agents SET lifecycle_state = 'ACTIVE', identity_fingerprint = ?,
+                        control_session_epoch = control_session_epoch + 1, connected_at = now(), updated_at = now()
+                    WHERE tenant_id = ? AND id = ? AND control_session_epoch = ?
+                    """, certificateFingerprint, tenantId, agentId, currentEpoch);
+            if (updated != 1) throw new AgentNotFoundException();
+            return currentEpoch + 1;
+        } catch (EmptyResultDataAccessException missingOrRevoked) {
+            throw new AgentNotFoundException();
+        }
+    }
+
+    /** Called only by the future mTLS-authenticated control-session adapter; stale epochs cannot refresh state. */
+    @Transactional
+    public boolean recordAuthenticatedHeartbeat(UUID tenantId, UUID agentId, long epoch) {
+        return jdbc.update("""
+                UPDATE agent_manager.agents SET last_heartbeat_at = now(), updated_at = now()
+                WHERE tenant_id = ? AND id = ? AND lifecycle_state = 'ACTIVE' AND control_session_epoch = ?
+                """, tenantId, agentId, epoch) == 1;
+    }
+
+    private AgentView agentView(UUID id, UUID tenantId, String name, String state, long epoch, Instant lastSeen) {
+        boolean connected = "ACTIVE".equals(state) && lastSeen != null && lastSeen.plus(HEARTBEAT_FRESHNESS).isAfter(Instant.now());
+        return new AgentView(id, tenantId, name, state, connected ? "CONNECTED" : "OFFLINE", epoch, lastSeen);
+    }
+
+    private void requireAssignableAgent(UUID tenantId, UUID agentId) {
+        Integer active = jdbc.queryForObject("SELECT count(*) FROM agent_manager.agents WHERE tenant_id = ? AND id = ? AND lifecycle_state IN ('PENDING_MTLS', 'ACTIVE')",
+                Integer.class, tenantId, agentId);
+        if (active == null || active == 0) throw new AgentNotFoundException();
+    }
+
+    private void audit(UUID tenantId, UUID agentId, String event, UUID actorId, Map<String, String> metadata) {
+        jdbc.update("""
+                INSERT INTO agent_manager.lifecycle_events (tenant_id, agent_id, event_type, actor_id, metadata)
+                VALUES (?, ?, ?, ?, ?)
+                """, tenantId, agentId, event, actorId, toJson(metadata));
+    }
+
+    private static String toJson(Map<String, String> metadata) {
+        return "{" + metadata.entrySet().stream().map(e -> "\"" + e.getKey() + "\":\"" + e.getValue().replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
+                .collect(java.util.stream.Collectors.joining(",")) + "}";
+    }
+
+    private static String digest(String credential) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(credential.getBytes(StandardCharsets.US_ASCII));
+            return java.util.HexFormat.of().formatHex(hash);
+        } catch (Exception impossible) { throw new IllegalStateException(impossible); }
+    }
+
+    private static void verifyProof(String credential, String keyFingerprint, byte[] publicKeyBytes, byte[] proofBytes) {
+        try {
+            var key = KeyFactory.getInstance("Ed25519").generatePublic(new X509EncodedKeySpec(publicKeyBytes));
+            Signature verifier = Signature.getInstance("Ed25519");
+            verifier.initVerify(key);
+            verifier.update(("AGENT_MANAGER_ENROLLMENT_V1\n" + credential + "\n" + keyFingerprint).getBytes(StandardCharsets.US_ASCII));
+            if (!verifier.verify(proofBytes)) throw new InvalidEnrollmentException();
+        } catch (InvalidEnrollmentException invalid) {
+            throw invalid;
+        } catch (Exception invalid) {
+            throw new InvalidEnrollmentException();
+        }
+    }
+
+    private static Instant asInstant(Object value) {
+        if (value instanceof java.sql.Timestamp timestamp) return timestamp.toInstant();
+        if (value instanceof java.time.OffsetDateTime offsetDateTime) return offsetDateTime.toInstant();
+        if (value instanceof Instant instant) return instant;
+        throw new IllegalStateException("Unsupported database timestamp type");
+    }
+
+    private static void requireName(String name) {
+        if (name == null || name.isBlank() || name.trim().length() > 120) throw new IllegalArgumentException("Agent name is required and limited to 120 characters");
+    }
+
+    public record EnrollmentCreated(UUID enrollmentId, String credential, Instant expiresAt) {}
+    public record EnrollmentRedeemed(UUID agentId, UUID tenantId, String name, String state, String enrollmentKeyFingerprint) {}
+    public record AgentView(UUID agentId, UUID tenantId, String name, String lifecycleState, String connectivityState,
+                            long controlSessionEpoch, Instant lastHeartbeatAt) {}
+    public record AssignmentView(UUID cameraId, String desiredState, long generation, Instant updatedAt) {}
+    public static class InvalidEnrollmentException extends RuntimeException {}
+    public static class AgentNotFoundException extends RuntimeException {}
+    public static class CameraOwnershipException extends RuntimeException {}
+    public static class AssignmentNotFoundException extends RuntimeException {}
+}

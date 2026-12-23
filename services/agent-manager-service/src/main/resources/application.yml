@@ -1,0 +1,38 @@
+spring:
+  application:
+    name: agent-manager-service
+  datasource:
+    url: ${AGENT_MANAGER_DATABASE_URL:jdbc:postgresql://localhost:5432/surveillance}
+    username: ${AGENT_MANAGER_DATABASE_USERNAME:surveillance}
+    password: ${AGENT_MANAGER_DATABASE_PASSWORD:}
+  flyway:
+    schemas: agent_manager
+    default-schema: agent_manager
+    create-schemas: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${APP_SECURITY_OIDC_ISSUER_URI:}
+
+server:
+  port: ${AGENT_MANAGER_PORT:8092}
+
+app:
+  security:
+    mode: oidc
+
+agent-manager:
+  enrollment-ttl: ${AGENT_MANAGER_ENROLLMENT_TTL:PT15M}
+  camera-service-url: ${CAMERA_SERVICE_URL:http://camera-service:8080}
+  internal-workload-secret: ${AGENT_MANAGER_INTERNAL_WORKLOAD_SECRET:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true

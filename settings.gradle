@@ -31,6 +31,7 @@ include(
         'services:search-service',
         'services:stream-service',
         'services:identity-service',
+        'services:agent-manager-service',
         "services:websocket-service"
 )
 

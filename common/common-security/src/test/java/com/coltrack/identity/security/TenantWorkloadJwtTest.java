@@ -40,4 +40,19 @@ class TenantWorkloadJwtTest {
         assertNull(ownershipJwt.getClaim(TenantWorkloadJwt.TENANT_CLAIM));
         assertThrows(JwtException.class, () -> TenantWorkloadJwt.decoder(secret).decode(token));
     }
+
+    @Test
+    void ownershipLookupAcceptsOnlyTheRegisteredManagerServiceIssuers() {
+        byte[] secret = new byte[32];
+        var encoder = TenantWorkloadJwt.encoder(secret);
+        var decoder = TenantWorkloadJwt.ownershipLookupDecoder(secret);
+
+        var stream = decoder.decode(TenantWorkloadJwt.issueOwnershipLookup(encoder, Instant.now()));
+        var manager = decoder.decode(TenantWorkloadJwt.issueAgentManagerOwnershipLookup(encoder, Instant.now()));
+        assertEquals(TenantWorkloadJwt.ISSUER, stream.getIssuer().toString());
+        assertEquals(TenantWorkloadJwt.AGENT_MANAGER_ISSUER, manager.getIssuer().toString());
+
+        String tenantWorkload = TenantWorkloadJwt.issue(encoder, UUID.randomUUID(), Instant.now());
+        assertThrows(JwtException.class, () -> decoder.decode(tenantWorkload));
+    }
 }

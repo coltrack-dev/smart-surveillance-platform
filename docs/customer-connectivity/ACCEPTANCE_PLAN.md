@@ -50,7 +50,7 @@ Do not run broad integration/load/soak work before isolated functional and secur
 
 ## Phase A disposition
 
-Phase A.1 established RTSPS CA/hostname validation on native FFmpeg 8.0.1, per-camera SRT/RTSPS MediaMTX auth, cross-tenant denial, authenticated HLS and targeted active session kick. FFmpeg 7.1.1 RTSPS identity verification failed. FFmpeg CLI argv and SRT failure diagnostics exposed synthetic credentials. Media path used same-L2 VMs; NAT/CGNAT traversal, UDP blocking/loss, reconnect and extended stability are NOT RUN. No production service changed. Keep Agent Manager and Customer Edge Agent implementation stopped pending review and separate approval.
+Phase A.1 established RTSPS CA/hostname validation on native FFmpeg 8.0.1, per-camera SRT/RTSPS MediaMTX auth, cross-tenant denial, authenticated HLS and targeted active session kick. FFmpeg 7.1.1 RTSPS identity verification failed. FFmpeg CLI argv and SRT failure diagnostics exposed synthetic credentials. Phase A.3 later qualified controlled laboratory NAT; real ISP CGNAT remains NOT RUN. Agent Manager implementation is authorized under work package D; Customer Edge Agent implementation remains deferred until manager identity/control contracts and local secret custody are ready.
 
 ## Phase A.1.2 gate
 
@@ -59,3 +59,9 @@ A.1.2's isolated MediaMTX 1.13.1 adapter passed 12 checks with real publisher se
 ## Phase A.3 gate
 
 **Gate result: PASS / CLOSED for the tested controlled laboratory topology.** The actual NAT path/source translation, outbound-only RTSPS/TCP, authenticated HLS decode, no-transcode profile, controlled interruption recovery, publisher termination/cleanup and mandatory security negatives passed. Prior A.1.1 secure publisher behavior was reused where unchanged and actively exercised over the NAT path. Do not describe this result as real ISP CGNAT qualification. SRT, UDP packet loss, long stability, optimization and capacity remain outside this phase.
+
+## Agent Manager foundation acceptance (2026-12-23)
+
+**Status: PARTIAL / FOUNDATION ONLY.** The management service and its H2/Flyway migration test pass. `AgentManagerServiceTest` covers tenant-scoped retrieval, one-time enrollment digest/expiry/replay, Ed25519 proof rejection, concurrent redemption, camera ownership, assignment and desired generation, disable/revoke and stale session epoch. `AgentManagerControllerTest` covers permission denial before service access and tenant resolution through membership. Existing `TenantWorkloadJwtTest` and `TenantPermissionsTest` cover the scoped workload issuer and `agent.read`/`agent.manage` permission rules. Camera Service's existing internal ownership endpoint remains the sole camera owner authority.
+
+The phase is not fully accepted for production onboarding: no PostgreSQL Testcontainers run was possible under the current Docker socket permissions; the migration was run against H2 in PostgreSQL compatibility mode. Production mTLS certificate issuance/rotation/revocation, key-to-certificate binding, authenticated heartbeat/control API, WebSocket delivery, enrollment edge rate limits, PostgreSQL grants and Stream Service media capability integration remain BLOCKED/NOT IMPLEMENTED. No temporary insecure control protocol is part of this foundation.

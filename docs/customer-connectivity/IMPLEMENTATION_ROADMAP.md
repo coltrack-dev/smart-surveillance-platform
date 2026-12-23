@@ -38,6 +38,10 @@ Phase A.3 was initially blocked by missing SSH access, then resumed with the app
 
 **Exit:** tenant/agent/camera authorization matrix passes; enrollment replay/expiry/revocation tests pass.
 
+**D.1 foundation implemented (2026-12-23):** Added the Spring Boot `agent-manager-service` within the existing hosted Java architecture. It now owns tenant-scoped agent enrollment/registry, agent-camera assignment, desired state, generation, connectivity projection, session epoch, disable/revoke lifecycle and redacted audit events. Enrollment is 256-bit, single-use, stored as a SHA-256 digest, expires within 15 minutes, and requires Ed25519 proof of possession. Camera ownership is checked through Camera Service's existing internal endpoint using a distinct, short-lived Agent Manager workload identity. Focused H2/Flyway tests cover migration, concurrent redemption, expiry/replay, invalid proof, tenant isolation, Camera ownership, assignment generation, lifecycle fencing and denied API permission. This completes the management foundation only; it does not close all of work package D.
+
+**D.2 remaining:** enforce enrollment endpoint rate limits at the platform edge; deploy isolated PostgreSQL schema grants and workload secret; issue/rotate/revoke mTLS certificates bound to the enrolled key; expose mTLS-authenticated heartbeat/status/control-session APIs; and add production Agent capability issuance integrated with Stream Service. No reusable bootstrap bearer or temporary unauthenticated control protocol is issued.
+
 ### E. Control service and reconciliation
 
 - Add authenticated outbound session, heartbeat, command store/outbox, acknowledgements, generation fencing and offline status.
@@ -45,6 +49,8 @@ Phase A.3 was initially blocked by missing SSH access, then resumed with the app
 - Reconcile Agent desired vs observed state after reconnect and restart.
 
 **Exit:** duplicate, stale, delayed and replayed commands cannot change a newer state; offline transitions recover without manual database edits.
+
+**E status:** not implemented. The database and service model provide a fenced control-session epoch and heartbeat write method for the future authenticated adapter, but there is no mTLS session endpoint, WebSocket channel, command outbox/acknowledgement or reconciling dispatcher yet. Stream Service still owns media grants and MediaMTX session reconciliation.
 
 ### F. Secure media ingress
 

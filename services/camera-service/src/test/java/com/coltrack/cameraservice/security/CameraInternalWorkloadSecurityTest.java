@@ -74,10 +74,14 @@ class CameraInternalWorkloadSecurityTest {
                 CameraEntity.builder().id(cameraId).tenantId(tenantId).createdAt(Instant.now()).build()));
         String tenantToken = TenantWorkloadJwt.issue(TenantWorkloadJwt.encoder(new byte[32]), tenantId, Instant.now());
         String ownerToken = TenantWorkloadJwt.issueOwnershipLookup(TenantWorkloadJwt.encoder(new byte[32]), Instant.now());
+        String agentManagerToken = TenantWorkloadJwt.issueAgentManagerOwnershipLookup(TenantWorkloadJwt.encoder(new byte[32]), Instant.now());
 
         mvc.perform(get("/internal/cameras/{id}/ownership", cameraId)
                         .header("Authorization", "Bearer " + tenantToken))
                 .andExpect(status().isUnauthorized());
+        mvc.perform(get("/internal/cameras/{id}/ownership", cameraId)
+                        .header("Authorization", "Bearer " + agentManagerToken))
+                .andExpect(status().isOk());
         mvc.perform(get("/internal/cameras/{id}/ownership", cameraId)
                         .header("Authorization", "Bearer " + ownerToken))
                 .andExpect(status().isOk())

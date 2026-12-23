@@ -29,6 +29,7 @@ public final class TenantWorkloadJwt {
     public static final String TENANT_CLAIM = "tenant_id";
     public static final String SCOPE_CLAIM = "scope";
     public static final String OWNERSHIP_LOOKUP_SCOPE = "camera.ownership.read";
+    public static final String AGENT_MANAGER_ISSUER = "https://agent-manager-service.internal";
 
     private TenantWorkloadJwt() {}
 
@@ -66,12 +67,15 @@ public final class TenantWorkloadJwt {
     public static JwtDecoder ownershipLookupDecoder(byte[] secret) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(new SecretKeySpec(secret, "HmacSHA256"))
                 .macAlgorithm(MacAlgorithm.HS256).build();
-        OAuth2TokenValidator<Jwt> issuerAndTimes = JwtValidators.createDefaultWithIssuer(ISSUER);
+        OAuth2TokenValidator<Jwt> issuer = jwt ->
+                (ISSUER.equals(jwt.getIssuer().toString()) || AGENT_MANAGER_ISSUER.equals(jwt.getIssuer().toString()))
+                        ? OAuth2TokenValidatorResult.success()
+                        : OAuth2TokenValidatorResult.failure(new org.springframework.security.oauth2.core.OAuth2Error("invalid_token"));
         OAuth2TokenValidator<Jwt> audienceAndScope = jwt ->
                 jwt.getAudience().contains(AUDIENCE) && OWNERSHIP_LOOKUP_SCOPE.equals(jwt.getClaim(SCOPE_CLAIM))
                         ? OAuth2TokenValidatorResult.success()
                         : OAuth2TokenValidatorResult.failure(new org.springframework.security.oauth2.core.OAuth2Error("invalid_token"));
-        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(issuerAndTimes, audienceAndScope));
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefault(), issuer, audienceAndScope));
         return decoder;
     }
 
@@ -89,6 +93,13 @@ public final class TenantWorkloadJwt {
         return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();
     }
 
+    public static String issueAgentManagerOwnershipLookup(JwtEncoder encoder, java.time.Instant now) {
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .issuer(AGENT_MANAGER_ISSUER).subject("agent-manager-service").audience(List.of(AUDIENCE))
+                .issuedAt(now).expiresAt(now.plusSeconds(60)).claim(SCOPE_CLAIM, OWNERSHIP_LOOKUP_SCOPE).build();
+        return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();
+    }
+
     public static UUID tenantId(Jwt jwt) {
         Object claim = jwt.getClaim(TENANT_CLAIM);
         if (claim instanceof String value) {
@@ -99,7 +110,8 @@ public final class TenantWorkloadJwt {
 
     public static boolean isOwnershipLookup(Jwt jwt) {
         return jwt != null && OWNERSHIP_LOOKUP_SCOPE.equals(jwt.getClaim(SCOPE_CLAIM))
-                && ISSUER.equals(jwt.getIssuer().toString()) && jwt.getAudience().contains(AUDIENCE);
+                && (ISSUER.equals(jwt.getIssuer().toString()) || AGENT_MANAGER_ISSUER.equals(jwt.getIssuer().toString()))
+                && jwt.getAudience().contains(AUDIENCE);
     }
 
     private static boolean validTenant(Object claim) {
