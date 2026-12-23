@@ -1,0 +1,38 @@
+[Unit]
+Description=Customer Edge Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=customer-edge-agent
+Group=customer-edge-agent
+ExecStart=/usr/bin/customer-edge-agent run
+Restart=always
+RestartSec=2
+Environment=AGENT_CONTROL_URL=wss://agent-manager.example/control/v1
+Environment=AGENT_SERVER_CA_FILE=/etc/customer-edge-agent/agent-manager-ca.pem
+Environment=AGENT_MEDIA_BASE_URL=rtsps://media.example:8322
+Environment=AGENT_MEDIA_TLS_NAME=media.example
+Environment=AGENT_STATE_DIR=/var/lib/customer-edge-agent
+LoadCredentialEncrypted=identity:/etc/credstore.encrypted/customer-edge-agent/identity.cred
+LoadCredentialEncrypted=cameras:/etc/credstore.encrypted/customer-edge-agent/cameras.cred
+StateDirectory=customer-edge-agent
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

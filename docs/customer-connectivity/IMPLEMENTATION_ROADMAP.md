@@ -54,6 +54,8 @@ Phase A.3 was initially blocked by missing SSH access, then resumed with the app
 
 **E status:** Agent Manager control channel, heartbeat timeout, epoch fencing, durable command outbox, reconnect snapshot reconciliation and idempotent acknowledgements are implemented. Version 1.0 also supports media capability request/renew/revoke and observed publication reports; Stream Service owns grants and MediaMTX session reconciliation. Camera Start/Stop execution and production Rust interoperability remain future work.
 
+**E.1 Rust Customer Edge Agent MVP implemented (2026-12-24):** Added standalone `agents/customer-edge-agent` without changing `video-ingest-agent`. It implements Ed25519 enrollment proof/certificate binding, host-encrypted systemd identity and local camera credential loading, mTLS WebSocket 1.0, heartbeats, session/assignment fencing, durable idempotent command acknowledgements, 90-second publish-only lease handling, renewal/revocation, reconnect and the qualified stdin-only libavformat publisher component with H.264-only stream copy. Focused Rust tests and builds validate code paths and Java wire fixtures. Release remains **blocked** until the native helper is built against the pinned libavformat development package and the live Java mTLS interoperability test passes. Current Agent Manager does not push outbox updates while the WebSocket stays open, so newly desired `START` work can wait for reconnect; server-side generation fencing still prevents stale publication.
+
 ### F. Secure media ingress
 
 - Prototype RTSPS and SRT caller transport; select one primary and one documented fallback.
