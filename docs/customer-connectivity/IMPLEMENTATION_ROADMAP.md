@@ -1,12 +1,14 @@
 # Customer Camera Connectivity: Implementation Roadmap
 
-This is a proposed sequence after architecture review. It intentionally does not assign a numeric Phase; inspect and update the project roadmap only after the architecture is accepted and scope is scheduled. The Phase A.2 limitations are accepted as inputs to MVP development; this document does not approve a production release.
+This is a proposed sequence after architecture review. It intentionally does not assign a numeric Phase; inspect and update the project roadmap only after the architecture is accepted and scope is scheduled. Phase A.2 limitations are accepted as inputs to MVP development; Phase A.3 remains BLOCKED and the research phase is not closed. This document does not approve implementation or a production release.
 
 ## Phase A disposition and order
 
 The seven audit documents were refined under the in-principle decisions recorded in [Architecture Decisions](ARCHITECTURE_DECISIONS.md). Phase A.1 now verified native FFmpeg 8 RTSPS identity checks, SRT/RTSPS per-path MediaMTX authorization and active session kick. It also found FFmpeg CLI credential exposure. A customer VM exists, but its media route to the central endpoint was same-L2; NAT, UDP-block, loss and reconnect qualification remain open. Keep transport/network qualification ahead of implementation work. No numerical phase is assigned because `docs/saas/PHASE_3_ROADMAP.md` was reviewed and has its own current sequence; Customer Connectivity is not yet placed in it.
 
 Phase A.1 and A.1.1 deliverables are recorded in [transport matrix](MEDIA_TRANSPORT_TEST_MATRIX.md). Phase A.1.2 passed 12 real-publisher MediaMTX lifecycle/fencing/outage checks and Customer VM encrypted credential storage. A read-only follow-up confirmed all temporary VM resources were absent; the original `unit_stop` was a redundant stop of an already-unloaded transient unit. A.1.2 is accepted. Phase A.2 has completed as a performance investigation; its measured limitations are accepted as inputs to MVP development, but its full performance qualification did not pass. See [Phase A.2 qualification](PERFORMANCE_QUALIFICATION.md) for results, deferred debt and release blockers. Production security requirements remain release gates. Keep MVP development separate from approval to deploy or release.
+
+Phase A.3 was attempted on 2026-12-23 but is BLOCKED because VMware-Ryzen rejected the configured SSH identities and the runtime cannot inspect local network interfaces/routes. No NAT, publisher or playback test ran. The existing customer-to-platform same-L2 route is not a substitute for NAT qualification. Resume A.3 only with safe SSH access to the existing VMware-Ryzen and Customer VM; do not provision another VM or use iMac staging. Keep Agent Manager and Customer Edge Agent implementation stopped until mandatory controlled-NAT and security checks pass.
 
 ## Work packages
 

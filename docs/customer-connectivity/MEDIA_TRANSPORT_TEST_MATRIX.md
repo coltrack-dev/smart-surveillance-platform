@@ -150,3 +150,23 @@ Phase A.2 runtime qualification remains NOT RUN and is not accepted. The direct-
 | A2-STABILITY, `runtime-d18ece69cd.json` | FAIL | 3600 s, 20 viewers; 0 segment/decode errors and 0 sequence gaps, but max timestamp gap was 2.400 s. Frame ratio 0.99902; startup p95 4.169 s. Customer VM CPU p95 was 100%; full resource gate is NOT RUN for unavailable publisher FDs. |
 
 Phase A.2 is closed as a completed performance investigation. The full performance qualification remains FAIL; its limitations are accepted as inputs to MVP development, not as production performance approval. Deferred debt is HLS segment 404s under reconnect, timestamp gaps above 2 seconds, VM CPU p95 above threshold and unavailable publisher FD measurement. Capacity estimate remains NOT RUN. Secure SRT remains BLOCKED; NAT/CGNAT, UDP-block and packet-loss cases remain deferred to A.3. Production security blockers remain in [SECURITY_MODEL.md](SECURITY_MODEL.md), including production Agent identity/assignment, secure publisher credential integration, customer-side encrypted credential storage and exact-session revocation/reconciliation.
+
+## Phase A.3 — Network qualification attempt (2026-12-23)
+
+**Status: BLOCKED; Phase A.3 is not closed.** The authorized runtime could not authenticate to VMware-Ryzen at `192.168.13.128`. The in-sandbox SSH attempt was denied by the sandbox socket policy; an elevated SSH attempt reached the host but was rejected with `Permission denied (publickey,password)`. All SSH identities configured for this target were unreadable in the runtime. Local netlink inspection was also denied. No customer VM command, Docker command, network configuration or media test was run.
+
+| ID | Test | Result | Evidence / limitation |
+| --- | --- | --- | --- |
+| CC-A3-01 | Inspect current VMware topology and routing | BLOCKED | No current host route/interface output could be collected. Historical A.1 evidence records `.135/24`, gateway `.2`, and `.128` on-link; it is not a current A.3 observation. |
+| CC-A3-02 | Prove media source translation at receiver | NOT RUN | No isolated NAT route or endpoint capture was established. Historical outbound HTTPS NAT does not prove translation of the media flow. |
+| CC-A3-03 | Outbound-only RTSPS/TCP publication through controlled NAT | NOT RUN | Secure A.1.1 publisher and A.2 isolated MediaMTX harness were not launched. |
+| CC-A3-04 | Authenticated HLS delivery and frame decode, without transcode | NOT RUN | No A.3 publisher or viewer session ran. A.1/A.2 results remain historical direct-path evidence. |
+| CC-A3-05 | Controlled interruption, recovery, publisher stop and cleanup | NOT RUN | No media network was interrupted and no run-owned resources were created. |
+| CC-A3-06 | Trusted CA/server identity accepted; invalid CA and mismatched identity rejected | REUSED (A.1/A.1.1) | Prior native FFmpeg 8.0.1 evidence remains valid for unchanged TLS verification behavior; it does not establish the A.3 route. |
+| CC-A3-07 | Invalid publisher credential rejected | REUSED (A.1.1) | Prior secure libavformat publisher evidence remains valid for unchanged publisher behavior; it does not establish NAT traversal. |
+| CC-A3-08 | Cross-tenant path denied | REUSED (A.1.1/A.1.2) | Prior isolated authorization evidence remains valid for unchanged authorization behavior; no A.3 runtime check occurred. |
+| CC-A3-09 | Revoked credential denied on reconnect | REUSED (A.1.1/A.1.2) | Prior isolated lifecycle evidence remains valid for unchanged revocation behavior; no A.3 runtime check occurred. |
+| CC-A3-10 | Credentials absent from argv, environment, logs and evidence | NOT RUN (A.3) | A.1.1 qualified the libavformat publisher channel, but no A.3 process or evidence scan ran. No credential-bearing command was issued in this attempt. |
+| CC-A3-11 | Controlled lab NAT vs real ISP CGNAT | NOT RUN | No NAT topology was established. Real ISP CGNAT remains expressly out of scope. |
+
+Sanitized access outcome and test accounting are recorded in [`runtime-access-blocked.json`](../../acceptance-evidence/customer-connectivity-phase-a3/runtime-access-blocked.json). No SSH connection was made to Customer VM `.135`; no temporary test resources exist from this attempt. The prior same-subnet route is not NAT qualification. SRT, UDP loss, long stability runs, performance optimization, capacity estimation and real ISP CGNAT remain NOT RUN/out of scope.

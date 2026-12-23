@@ -1,0 +1,72 @@
+{
+  "phase": "Customer Connectivity A.3",
+  "status": "BLOCKED",
+  "timestamp_utc": "2026-12-23T10:57:58Z",
+  "repository_revision_before_documentation": "989f011",
+  "environment": {
+    "platform_test_host": "192.168.13.128",
+    "customer_edge_vm": "192.168.13.135",
+    "requested_media_transport": "RTSPS/TCP",
+    "credentials": "No credentials or credential-bearing commands were used"
+  },
+  "access_checks": [
+    {
+      "check": "SSH from sandbox to platform test host",
+      "result": "BLOCKED",
+      "observation": "Socket operation denied by sandbox before SSH authentication"
+    },
+    {
+      "check": "SSH from authorized elevated command to platform test host",
+      "result": "BLOCKED",
+      "observation": "SSH reached host; authentication rejected with Permission denied (publickey,password)"
+    },
+    {
+      "check": "Configured SSH identity readability",
+      "result": "BLOCKED",
+      "observation": "No configured identity was readable in the current runtime"
+    },
+    {
+      "check": "Local interface and route inspection",
+      "result": "BLOCKED",
+      "observation": "ip command could not open netlink socket under sandbox policy"
+    }
+  ],
+  "phase_a3_results": {
+    "current_topology_and_routing": "BLOCKED",
+    "controlled_nat_setup": "NOT RUN",
+    "receiver_side_source_translation": "NOT RUN",
+    "outbound_only_rtsps_tcp_publish": "NOT RUN",
+    "authenticated_hls_decode": "NOT RUN",
+    "no_transcode_verification": "NOT RUN",
+    "controlled_interruption_and_recovery": "NOT RUN",
+    "publisher_termination": "NOT RUN",
+    "credential_process_environment_log_scan": "NOT RUN",
+    "cleanup": "PASS_NOT_APPLICABLE_NO_RESOURCES_CREATED",
+    "historical_security_evidence": "REUSED_NOT_RERUN"
+  },
+  "historical_topology_context": {
+    "source": "Phase A.1 transport matrix; not re-observed during A.3",
+    "customer_vm_subnet": "192.168.13.0/24",
+    "customer_vm_gateway": "192.168.13.2",
+    "platform_test_host_on_link": true,
+    "historical_media_path_to_platform_host_traversed_nat": false,
+    "historical_external_https_egress_showed_upstream_nat": true,
+    "warning": "External HTTPS egress NAT does not prove NAT translation of media traffic"
+  },
+  "scope": {
+    "real_isp_cgnat": "OUT_OF_SCOPE_NOT_RUN",
+    "srt": "OUT_OF_SCOPE_NOT_RUN",
+    "udp_packet_loss": "OUT_OF_SCOPE_NOT_RUN",
+    "long_stability": "OUT_OF_SCOPE_NOT_RUN",
+    "performance_optimization": "OUT_OF_SCOPE_NOT_RUN",
+    "capacity_estimation": "OUT_OF_SCOPE_NOT_RUN"
+  },
+  "safety": {
+    "customer_vm_contacted": false,
+    "production_or_surveillance_resources_changed": false,
+    "firewall_ssh_or_vmware_network_changed": false,
+    "test_resources_created": false,
+    "cleanup_required": false
+  },
+  "disposition": "Phase A.3 and the Customer Connectivity research phase remain OPEN/BLOCKED. No MVP implementation recommendation is supported until mandatory controlled-NAT and security checks pass."
+}

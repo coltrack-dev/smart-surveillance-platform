@@ -4,6 +4,8 @@
 
 **Phase A update:** Phase A.1 was run later on the provisioned customer VM and in isolated Compose. Current outcomes and evidence are in [transport matrix](MEDIA_TRANSPORT_TEST_MATRIX.md). The customer VM and central endpoint share an L2 subnet, so NAT/CGNAT media traversal remains BLOCKED. Do not regard other future gates as completed.
 
+**Phase A.3 update (2026-12-23): BLOCKED.** VMware-Ryzen SSH authentication is unavailable to the current runtime and local route inspection is sandbox-denied. No A.3 network or media workload ran. See the [A.3 results](MEDIA_TRANSPORT_TEST_MATRIX.md#phase-a3--network-qualification-attempt-2026-12-23). Phase A.3 and the research phase remain open; do not proceed to MVP implementation based on this attempt.
+
 ## Test environment
 
 - Use a new, uniquely named Docker Compose project, network and volumes with synthetic tenant, synthetic Cameras, synthetic credentials and synthetic media.
@@ -53,3 +55,7 @@ Phase A.1 established RTSPS CA/hostname validation on native FFmpeg 8.0.1, per-c
 ## Phase A.1.2 gate
 
 A.1.2's isolated MediaMTX 1.13.1 adapter passed 12 checks with real publisher sessions, including lease expiry/revoke under five seconds, fencing and recovery. The 90-second lease profile, Agent stop skew and full platform restart classification remain design targets. New publication failed closed during authorization outage; explicit server-side reconciliation removed active sessions without relying on Agent cooperation. Stale Stop/Kick used exact session identity and generation fencing. The Customer VM credential-store checks passed, including read-only runtime credentials and denial of an unrelated UID in the live unit mount namespace. Supplemental read-only inspection confirmed final cleanup; the recorded `unit_stop` was from a redundant stop after the transient unit had already unloaded. Phase A.1.2 is accepted. Proceed to Phase A.2 performance and network qualification; keep performance/network checks NOT RUN until that phase.
+
+## Phase A.3 gate
+
+Do not mark this gate passed until the actual controlled NAT path and receiving-side translated source are evidenced, followed by outbound-only RTSPS/TCP publication, authenticated HLS frame decode, no-transcode verification, interruption recovery, termination/cleanup, and the required security negatives. A.1/A.1.1/A.1.2 security evidence may be reused only for unchanged behavior and must be labeled historical/reused. A controlled laboratory NAT result must not be described as real ISP CGNAT qualification. SRT, UDP packet loss, long stability, optimization, capacity and real ISP CGNAT are outside this phase.
